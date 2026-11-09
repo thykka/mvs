@@ -134,27 +134,44 @@ fn cargo(args: &[&str]) -> Command {
 }
 
 fn step(name: &str, args: &[&str]) -> Result {
-    println!("xtask: {name}");
-    let status = cargo(args).status().map_err(|e| e.to_string())?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("{name} failed"))
-    }
+    timed_step(name, args, Duration::MAX)
 }
 
-/// Runs a step and kills it if it exceeds `budget`. Exceeding the budget means
-/// the suite must be slimmed down, not the budget raised (see WORKFLOW.md).
+/// Runs a cargo step with its output captured to a log file, which is printed
+/// only if the step fails. This keeps hook output short (token-friendly).
+/// The step is stopped if it exceeds `budget`. Exceeding the budget means the
+/// suite must be slimmed down, not the budget raised (see WORKFLOW.md).
 fn timed_step(name: &str, args: &[&str], budget: Duration) -> Result {
-    println!("xtask: {name} (budget {}s)", budget.as_secs());
+    if budget == Duration::MAX {
+        println!("xtask: {name}");
+    } else {
+        println!("xtask: {name} (budget {}s)", budget.as_secs());
+    }
+    let log_dir = root().join("target").join("xtask");
+    std::fs::create_dir_all(&log_dir).map_err(|e| e.to_string())?;
+    let log_path = log_dir.join(format!("{}.log", name.replace(' ', "-")));
+    let log = std::fs::File::create(&log_path).map_err(|e| e.to_string())?;
+    let log_err = log.try_clone().map_err(|e| e.to_string())?;
+    let fail = |msg: String| -> Result {
+        if let Ok(text) = std::fs::read_to_string(&log_path) {
+            eprintln!("{text}");
+        }
+        Err(msg)
+    };
     let start = Instant::now();
-    let mut child = cargo(args).spawn().map_err(|e| e.to_string())?;
+    let mut child = cargo(args)
+        .stdout(log)
+        .stderr(log_err)
+        .spawn()
+        .map_err(|e| e.to_string())?;
     loop {
         if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
             let took = start.elapsed();
-            println!("xtask: {name} took {:.1}s", took.as_secs_f64());
+            if budget != Duration::MAX {
+                println!("xtask: {name} took {:.1}s", took.as_secs_f64());
+            }
             if !status.success() {
-                return Err(format!("{name} failed"));
+                return fail(format!("{name} failed"));
             }
             if took > budget {
                 return Err(format!("{name} exceeded its {}s budget", budget.as_secs()));
@@ -163,7 +180,7 @@ fn timed_step(name: &str, args: &[&str], budget: Duration) -> Result {
         }
         if start.elapsed() > budget {
             let _ = child.kill();
-            return Err(format!(
+            return fail(format!(
                 "{name} exceeded its {}s budget and was stopped",
                 budget.as_secs()
             ));
