@@ -79,11 +79,11 @@ Add a line here to introduce a new scope.
 ## CI (GitHub Actions)
 
 - **Every push:** `cargo xtask check` and `cargo xtask ci` on Linux, with caching.
-- **Updates to `main`, and a manual trigger:** a cross-compiled Windows `.exe` (`x86_64-pc-windows-gnu`) as a build artifact.
+- **No Windows build in CI.** Windows builds happen locally with `cargo xtask dist`. Windows-only compile errors surface there, because CI only compiles for Linux.
 
 ## Local Windows builds
 
 - **One-time setup:** install Rust (rustup), the Visual Studio Build Tools (C++ workload), and ffmpeg (`winget install ffmpeg`).
 - **Build:** `cargo xtask dist` produces a native MSVC build in `dist/`. It works on any branch.
 - **Install the git hooks:** `cargo xtask install-hooks`. Agent sessions install them automatically through a SessionStart hook.
-- **Cross-build from Linux:** `cargo xtask dist x86_64-pc-windows-gnu`, which needs `mingw-w64`. CI uses this.
+- **Cross-build from Linux:** `cargo xtask dist x86_64-pc-windows-gnu`, which needs `mingw-w64` (installed by the cloud environment's setup script). Useful for checking that Windows-specific code compiles from a cloud session.

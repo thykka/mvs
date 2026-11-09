@@ -17,4 +17,4 @@ A personal tool for building audio-reactive music videos and rendering them to M
 | `cargo xtask check` | Tier 0 checks (pre-commit hook) |
 | `cargo xtask ci` | Tier 1 checks (pre-push hook, CI) |
 
-CI also builds a Windows `.exe` whenever `main` is updated, and on demand from the Actions tab ("Run workflow"). Download it from the run's artifacts.
+CI runs both check tiers on every push. Windows builds are local only.
