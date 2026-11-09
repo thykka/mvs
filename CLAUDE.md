@@ -9,11 +9,24 @@ Native Windows tool (Rust + egui + wgpu + LuaJIT) for building audio-reactive mu
 
 ## Commands
 
-Available once the guardrails skeleton lands (see `docs/ROADMAP.md`, Phase 0).
+Install the git hooks with `cargo xtask install-hooks` (agent sessions install them automatically).
 
 - `cargo xtask check`: Tier 0 (fmt, clippy, unit tests). Runs as the pre-commit hook.
 - `cargo xtask ci`: Tier 1 (integration and determinism). Runs as the pre-push hook and in CI.
 - `cargo test -p <crate> <name>`: targeted tests while developing.
+
+## When something fails
+
+A failure is a **lesson** unless it's the expected result of work in progress
+(a compile error or failing test in code you're currently writing).
+Lessons include: an environment or permission refusal, a doc instruction that
+turned out wrong, a wrong assumption about a tool or API, an accidentally
+tripped guardrail, and anything the user corrects.
+
+On a lesson, before doing anything else:
+1. Check `docs/dev/LESSONS.md` for a matching entry. Increment it, or add one.
+2. Don't retry the same action unchanged. Diagnose first, or change the approach.
+3. When an entry reaches count 2, propose a guardrail or a CLAUDE.md rule to the user.
 
 ## Rules
 

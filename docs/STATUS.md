@@ -23,7 +23,7 @@ _Last updated: 2026-11-09_
 
 ## Known issues
 
-- `CLAUDE.md` still says the commands become available "once the guardrails skeleton lands". The proposed replacement is waiting for the user's approval: "Install the git hooks with `cargo xtask install-hooks` (agent sessions install them automatically)."
+- None.
 
 ## Open questions
 

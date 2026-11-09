@@ -31,4 +31,4 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Count: 2
 - Seen: 2026-11-09 (merging `docs/bootstrap`: 3 attempts), 2026-11-09 (merging `guardrails/skeleton`: 1 attempt)
 - What happened: WORKFLOW.md said to delete the branch after merging, and the agent kept trying to delete remote branches, which the cloud session's git proxy always refuses (403). The repeat wasn't logged here until the user pointed it out: the agent treated each failure as an environment quirk, not as a mistake.
-- Status: proposed. WORKFLOW.md's merge flow is fixed (delete the local branch only; the user deletes old remote branches periodically). A "When something fails" section for CLAUDE.md is proposed and waiting for approval.
+- Status: resolved → WORKFLOW.md merge flow (delete the local branch only; the user deletes old remote branches periodically), plus the CLAUDE.md "When something fails" section, approved 2026-11-09.
