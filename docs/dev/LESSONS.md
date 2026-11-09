@@ -5,7 +5,7 @@ A log of mistakes made during development, so that recurring ones can be prevent
 ## The loop
 
 1. When a mistake happens (one the agent notices itself, or one the user points out), log it here. If an entry in the same category already exists, increment its count.
-2. When a category's count reaches **2**, the agent proposes a fix to the user. If the fix can be checked mechanically, propose a **guardrail** (see `GUARDRAILS.md`); otherwise propose a `CLAUDE.md` rule.
+2. When a category's count reaches **2**, the agent proposes a fix to the user. If the fix can be checked mechanically, propose a **guardrail** (see `docs/dev/GUARDRAILS.md`); otherwise propose a `CLAUDE.md` rule.
 3. **`CLAUDE.md` is only changed after the user explicitly approves.**
 4. Once the fix is in place, mark the entry `resolved →` with a link to the guardrail or rule.
 
@@ -49,4 +49,10 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Count: 1
 - Seen: 2026-11-09 (merging `audio/playback`)
 - What happened: a last docs commit was made on the feature branch after its final push, then rebased and fast-forwarded into `main`. `git branch -d` refused because the remote feature branch didn't have that commit, even though `main` did. Checking `git merge-base --is-ancestor <branch> origin/main` and then using `git branch -D` was correct. Pushing the feature branch before merging avoids it.
+- Status: open
+
+### workflow: guessed a doc path instead of checking the docs map
+- Count: 1
+- Seen: 2026-11-09 (`audio/analysis`, pointed out by the user)
+- What happened: `STATUS.md` says "see `GUARDRAILS.md`" with no folder, and the agent read `docs/GUARDRAILS.md`, which doesn't exist (it's `docs/dev/GUARDRAILS.md`). It recovered with `find` but didn't log the miss. The docs map in `DESIGN.md` has the real paths; check it before opening a doc. Bare doc names in `STATUS.md` and `LESSONS.md` now carry their folder.
 - Status: open
