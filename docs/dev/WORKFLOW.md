@@ -78,7 +78,8 @@ Add a line here to introduce a new scope.
 
 ## CI (GitHub Actions)
 
-- **Every push:** `cargo xtask check` and `cargo xtask ci` on Linux, with caching.
+- **Every push to a feature branch:** `cargo xtask check` and `cargo xtask ci` on Linux, with caching.
+- **Not on `main`:** `main` only receives fast-forwards of branches CI already checked, and pushing `main` runs Tier 1 through the pre-push hook. To check `main` anyway, use "Run workflow" in the Actions tab.
 - **No Windows build in CI.** Windows builds happen locally with `cargo xtask dist`. Windows-only compile errors surface there, because CI only compiles for Linux.
 
 ## Local Windows builds
