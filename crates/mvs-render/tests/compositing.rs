@@ -59,6 +59,7 @@ fn blend(s: [f32; 4], d: [f32; 4], mode: BlendMode) -> [f32; 4] {
         BlendMode::Add => s[i] + d[i],
         BlendMode::Screen => s[i] + d[i] - s[i] * d[i],
         BlendMode::Multiply => s[i] * d[i] + s[i] * (1.0 - da) + d[i] * (1.0 - sa),
+        BlendMode::Difference => s[i] + d[i] - 2.0 * (s[i] * da).min(d[i] * sa),
     };
     [c(0), c(1), c(2), sa + da * (1.0 - sa)]
 }
@@ -90,6 +91,7 @@ fn name(mode: BlendMode, linear: bool) -> String {
         BlendMode::Add => "add",
         BlendMode::Screen => "screen",
         BlendMode::Multiply => "multiply",
+        BlendMode::Difference => "difference",
     };
     format!("{mode}_{}.png", if linear { "linear" } else { "srgb" })
 }
@@ -159,6 +161,7 @@ fn blend_modes_match_reference_images() {
         BlendMode::Add,
         BlendMode::Screen,
         BlendMode::Multiply,
+        BlendMode::Difference,
     ];
     for mode in modes {
         for linear in [true, false] {

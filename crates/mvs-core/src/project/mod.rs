@@ -263,6 +263,8 @@ pub enum BlendMode {
     Add,
     Screen,
     Multiply,
+    /// `|s − d|` where both are opaque; for edge and motion detection effects.
+    Difference,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

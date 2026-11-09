@@ -11,7 +11,7 @@ struct Params {
     edge_scale: f32,
     // Opacity × fade.
     alpha: f32,
-    // 0 normal, 1 add, 2 screen, 3 multiply.
+    // 0 normal, 1 add, 2 screen, 3 multiply, 4 difference.
     mode: u32,
     _pad0: u32,
     _pad1: u32,
@@ -37,6 +37,7 @@ fn blend(s: vec4<f32>, d: vec4<f32>, mode: u32) -> vec4<f32> {
         case 1u: { rgb = s.rgb + d.rgb; }
         case 2u: { rgb = s.rgb + d.rgb - s.rgb * d.rgb; }
         case 3u: { rgb = s.rgb * d.rgb + s.rgb * (1.0 - d.a) + d.rgb * (1.0 - s.a); }
+        case 4u: { rgb = s.rgb + d.rgb - 2.0 * min(s.rgb * d.a, d.rgb * s.a); }
         default: { rgb = s.rgb + d.rgb * (1.0 - s.a); }
     }
     return vec4<f32>(rgb, a);

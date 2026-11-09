@@ -56,7 +56,7 @@ fn unit(rng: &mut SeededRng) -> f64 {
 }
 
 fn param(layer: &Layer, rng: &mut SeededRng) -> (String, Value) {
-    let blends = ["normal", "add", "screen", "multiply"];
+    let blends = ["normal", "add", "screen", "multiply", "difference"];
     let fits = [
         "contain",
         "cover",
@@ -66,7 +66,7 @@ fn param(layer: &Layer, rng: &mut SeededRng) -> (String, Value) {
     ];
     let (path, value) = match (pick(rng, 7), &layer.content) {
         (0, _) => ("compositing.opacity", json!(unit(rng))),
-        (1, _) => ("compositing.blend", json!(blends[pick(rng, 4)])),
+        (1, _) => ("compositing.blend", json!(blends[pick(rng, blends.len())])),
         (2, _) => ("compositing.transform.x", json!(unit(rng) * 500.0)),
         (3, _) => ("enabled", json!(rng.next_u64().is_multiple_of(2))),
         (4, _) => ("name", json!(format!("layer {}", pick(rng, 100)))),

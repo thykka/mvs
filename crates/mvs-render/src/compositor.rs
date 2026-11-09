@@ -67,6 +67,7 @@ fn blend_index(mode: BlendMode) -> u32 {
         BlendMode::Add => 1,
         BlendMode::Screen => 2,
         BlendMode::Multiply => 3,
+        BlendMode::Difference => 4,
     }
 }
 
