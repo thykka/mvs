@@ -12,9 +12,9 @@ Load an MP3 or FLAC file, play it in sync with the preview, and give every layer
 
 - symphonia decodes the whole file into memory on a background thread, with progress in the UI.
 - Samples are stored as planar `f32` at the file's native sample rate. Mono becomes stereo, and more than two channels are downmixed to stereo.
-- Gapless trimming is enabled, so MP3 encoder delay and padding are removed.
+- Gapless trimming is enabled, so MP3 encoder delay and padding are removed. (symphonia 0.6 always applies it, from each packet's trim fields.)
 - Memory is about 23 MB per stereo minute at 48 kHz, so a 2-hour DJ mix is about 2.8 GB, which is fine with 64 GB of RAM.
-- A **peak overview** (min/max per 256 samples) is built at load time for the timeline waveform strip.
+- A **peak overview** (min/max per 256 samples, over both channels so out-of-phase content still shows) is built at load time for the timeline waveform strip.
 
 ### Playback and clock
 
@@ -22,8 +22,15 @@ Load an MP3 or FLAC file, play it in sync with the preview, and give every layer
 - The audio callback advances an atomic **sample counter**. The **audio clock** is that counter minus the device's reported output latency, converted to project time.
 - While playing, the preview always renders the frame at the audio clock. While paused, the playhead is the clock.
 - During head and tail padding, the output is silence and the clock keeps running.
-- **Seeking** moves the playback position. The next callback starts there, with a 5 ms fade to avoid clicks.
-- **Scrubbing** (dragging the playhead) plays a short snippet, about 60 ms, at the new position each time the playhead moves to a new frame. Snippets are rate-limited to one every 30 ms and fade in and out over 5 ms.
+- The clock never reads earlier than the point playback last started or jumped from, so it doesn't run backwards while the device drains audio written before a seek. When the device rate differs from the file's, the resampler's delay is skipped after every jump, so the clock and the sound stay aligned.
+- **Pausing** fades out over 5 ms and leaves the playhead where the listener was (the written position minus the output latency), so play resumes there.
+- **Seeking** moves the playback position. While playing, the sound fades out over 5 ms, then starts at the new position with a 5 ms fade-in, so neither edge clicks.
+- At the end of the tail padding, playback stops and stays paused at the project end.
+- **Scrubbing** (dragging the playhead) plays a short snippet, about 60 ms, at the new position each time the playhead moves to a new frame. Snippets are rate-limited to one every 30 ms (counted in device frames; only the latest pending position plays) and fade in and out over 5 ms. Scrubbing while playing acts as a seek.
+
+### Implementation
+
+The `mvs-audio` crate: `decode` (symphonia, background `DecodeJob`, downmix), `peaks`, `clock` (pure clock math), `engine` (the device-free playback state machine that runs in the callback, unit tested by rendering into slices) and `output` (thin cpal glue). On Linux, cpal needs the ALSA headers (`libasound2-dev`); CI and the cloud environment install them.
 
 ### Analysis
 
