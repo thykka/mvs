@@ -1,0 +1,532 @@
+//! The project model (`features/project-model.md`): plain data that every
+//! other feature reads, saved as `.mvs.json`.
+//!
+//! The project changes only through [`Project::apply`] (see [`command`]), and
+//! the app holds it in a [`history::Document`] for undo and redo.
+
+pub mod command;
+pub mod file;
+pub mod history;
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::tempo::Tempo;
+use crate::time::Timing;
+
+pub use command::{Command, CommandError};
+pub use file::{LoadError, Loaded, Warning};
+pub use history::Document;
+
+/// A modulator, stored as plain JSON until the modulation feature gives it a
+/// type (`features/modulation.md` → Data model).
+// TODO(modulation): replace with the typed `Modulator` struct.
+pub type Modulator = Value;
+
+/// Per-project layer ID. Never reused: see [`Project::alloc_layer_id`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct LayerId(pub u64);
+
+impl std::fmt::Display for LayerId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Project {
+    pub output: Output,
+    /// `None` until an audio file is chosen.
+    pub audio: Option<AudioRef>,
+    pub padding: Padding,
+    pub tempo: Tempo,
+    pub analysis: Analysis,
+    pub export: ExportSettings,
+    /// The next ID [`Project::alloc_layer_id`] hands out. Saved, so IDs stay
+    /// unique across save and load. Not changed by commands, so undo never
+    /// hands an ID out twice.
+    pub next_layer_id: u64,
+    /// Bottom to top.
+    pub layers: Vec<Layer>,
+}
+
+impl Default for Project {
+    fn default() -> Self {
+        Self {
+            output: Output::default(),
+            audio: None,
+            padding: Padding::default(),
+            tempo: Tempo::default(),
+            analysis: Analysis::default(),
+            export: ExportSettings::default(),
+            next_layer_id: 1,
+            layers: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Output {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    /// Composite in linear light (on) or classic sRGB blending (off).
+    pub linear_blending: bool,
+}
+
+impl Default for Output {
+    fn default() -> Self {
+        Self {
+            width: 1920,
+            height: 1080,
+            fps: 30,
+            linear_blending: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AudioRef {
+    /// Media path: relative to the project folder, with `/` (see [`crate::media_path`]).
+    pub path: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Padding {
+    pub head: f64,
+    pub tail: f64,
+}
+
+/// Band split frequencies for the bass, mid and treble features (`audio.md`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Analysis {
+    pub bass_mid_hz: f64,
+    pub mid_treble_hz: f64,
+}
+
+impl Default for Analysis {
+    fn default() -> Self {
+        Self {
+            bass_mid_hz: 250.0,
+            mid_treble_hz: 4000.0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ExportSettings {
+    pub encoder: Encoder,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Encoder {
+    /// H.264 on the GPU.
+    #[default]
+    Nvenc,
+    /// H.264 on the CPU, the "max quality" option.
+    X264,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Layer {
+    pub id: LayerId,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default = "yes")]
+    pub enabled: bool,
+    /// Chosen randomly when the layer is created, then stored. All of the
+    /// layer's randomness derives from it.
+    #[serde(default)]
+    pub seed: u64,
+    #[serde(default)]
+    pub timing: Timing,
+    #[serde(default)]
+    pub compositing: Compositing,
+    /// The effect stack. Its filters arrive in Phase 2.
+    // TODO(render): typed effects when the first filter lands.
+    #[serde(default)]
+    pub effects: Vec<Value>,
+    /// Parameter path (`compositing.opacity`, `content.params.count`) → modulator.
+    #[serde(default)]
+    pub modulation: BTreeMap<String, Modulator>,
+    pub content: Content,
+}
+
+fn yes() -> bool {
+    true
+}
+
+impl Layer {
+    /// A new layer covering the whole track, with default compositing.
+    pub fn new(id: LayerId, name: impl Into<String>, seed: u64, content: Content) -> Self {
+        Self {
+            id,
+            name: name.into(),
+            enabled: true,
+            seed,
+            timing: Timing::default(),
+            compositing: Compositing::default(),
+            effects: Vec::new(),
+            modulation: BTreeMap::new(),
+            content,
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        let id = self.id;
+        let t = &self.timing;
+        let finite = [t.in_, t.fade_in, t.fade_out, t.out.unwrap_or(0.0)];
+        if finite.iter().any(|v| !v.is_finite()) {
+            return Err(format!("layer {id}: timing values must be finite numbers"));
+        }
+        if t.in_ < 0.0 || t.fade_in < 0.0 || t.fade_out < 0.0 {
+            return Err(format!("layer {id}: timing values can't be negative"));
+        }
+        if t.out.is_some_and(|out| out < t.in_) {
+            return Err(format!("layer {id}: timing.out is before timing.in"));
+        }
+        let c = &self.compositing;
+        let tr = &c.transform;
+        let values = [
+            c.opacity,
+            tr.x,
+            tr.y,
+            tr.scale,
+            tr.rotation,
+            tr.anchor_x,
+            tr.anchor_y,
+        ];
+        if values.iter().any(|v| !v.is_finite()) {
+            return Err(format!(
+                "layer {id}: compositing values must be finite numbers"
+            ));
+        }
+        if let Content::Image(img) = &self.content
+            && !(img.blur.is_finite() && img.dim.is_finite())
+        {
+            return Err(format!("layer {id}: content values must be finite numbers"));
+        }
+        Ok(())
+    }
+
+    /// Media paths this layer references.
+    pub fn media_paths(&self) -> Vec<&str> {
+        match &self.content {
+            Content::Image(img) => vec![img.path.as_str()],
+            Content::Script(s) => vec![s.path.as_str()],
+        }
+    }
+
+    fn media_paths_mut(&mut self) -> Vec<&mut String> {
+        match &mut self.content {
+            Content::Image(img) => vec![&mut img.path],
+            Content::Script(s) => vec![&mut s.path],
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Compositing {
+    pub opacity: f64,
+    pub blend: BlendMode,
+    /// Cut off content transformed past the canvas edge (`compositor.md`).
+    pub clip: bool,
+    pub transform: Transform,
+}
+
+impl Default for Compositing {
+    fn default() -> Self {
+        Self {
+            opacity: 1.0,
+            blend: BlendMode::Normal,
+            clip: true,
+            transform: Transform::default(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BlendMode {
+    #[default]
+    Normal,
+    Add,
+    Screen,
+    Multiply,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Transform {
+    pub x: f64,
+    pub y: f64,
+    pub scale: f64,
+    /// Degrees.
+    pub rotation: f64,
+    pub anchor_x: f64,
+    pub anchor_y: f64,
+}
+
+impl Default for Transform {
+    fn default() -> Self {
+        Self {
+            x: 0.0,
+            y: 0.0,
+            scale: 1.0,
+            rotation: 0.0,
+            anchor_x: 0.5,
+            anchor_y: 0.5,
+        }
+    }
+}
+
+/// What a layer draws. More types (text, video) are added as new variants.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Content {
+    Image(ImageContent),
+    Script(ScriptContent),
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ImageContent {
+    pub path: String,
+    pub fit: Fit,
+    /// Blur radius in units, for `blur_extend`.
+    pub blur: f64,
+    /// Darkening of the blurred copy, for `blur_extend`.
+    pub dim: f64,
+}
+
+impl Default for ImageContent {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            fit: Fit::Contain,
+            blur: 40.0,
+            dim: 0.6,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Fit {
+    #[default]
+    Contain,
+    Cover,
+    Stretch,
+    BlurExtend,
+    MirrorExtend,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ScriptContent {
+    /// The project's own copy of the script.
+    pub path: String,
+    /// Values set for the script's declared `params`. A missing entry uses the
+    /// script's default.
+    pub params: BTreeMap<String, Value>,
+}
+
+impl Project {
+    /// Hands out a fresh layer ID. Not a command and not undoable, which is
+    /// what keeps IDs from being reused.
+    pub fn alloc_layer_id(&mut self) -> LayerId {
+        let id = LayerId(self.next_layer_id);
+        self.next_layer_id += 1;
+        id
+    }
+
+    pub fn layer(&self, id: LayerId) -> Option<&Layer> {
+        self.layers.iter().find(|l| l.id == id)
+    }
+
+    pub fn layer_index(&self, id: LayerId) -> Option<usize> {
+        self.layers.iter().position(|l| l.id == id)
+    }
+
+    /// `padding.head + audio_len + padding.tail`. `audio_len` comes from the
+    /// decoded audio; the project doesn't store it.
+    pub fn duration(&self, audio_len: f64) -> f64 {
+        self.padding.head + audio_len + self.padding.tail
+    }
+
+    /// Audio time at project time `t`.
+    pub fn audio_time(&self, t: f64) -> f64 {
+        t - self.padding.head
+    }
+
+    /// Fractional beat at project time `t`.
+    pub fn beat_at(&self, t: f64) -> f64 {
+        self.tempo.beat_at(self.audio_time(t))
+    }
+
+    /// Fractional bar at project time `t`.
+    pub fn bar_at(&self, t: f64) -> f64 {
+        self.tempo.bar_at(self.audio_time(t))
+    }
+
+    /// Project time of a beat.
+    pub fn time_at_beat(&self, beat: f64) -> f64 {
+        self.tempo.time_at_beat(beat) + self.padding.head
+    }
+
+    /// Every media path with the layer that uses it (`None` for the audio).
+    pub fn media_paths(&self) -> Vec<(Option<LayerId>, &str)> {
+        let audio = self.audio.iter().map(|a| (None, a.path.as_str()));
+        let layers = self
+            .layers
+            .iter()
+            .flat_map(|l| l.media_paths().into_iter().map(|p| (Some(l.id), p)));
+        audio.chain(layers).collect()
+    }
+
+    /// A copy with every media path moved from one project folder to another
+    /// (see [`crate::media_path::rebase`]). Saving uses it with
+    /// `from_dir == to_dir` to make absolute paths relative.
+    pub fn with_media_rebased(&self, from_dir: &str, to_dir: &str) -> Project {
+        let mut p = self.clone();
+        let rebase = |path: &mut String| {
+            if !path.is_empty() {
+                *path = crate::media_path::rebase(path, from_dir, to_dir);
+            }
+        };
+        if let Some(a) = &mut p.audio {
+            rebase(&mut a.path);
+        }
+        for layer in &mut p.layers {
+            for path in layer.media_paths_mut() {
+                rebase(path);
+            }
+        }
+        p
+    }
+
+    /// Checks the invariants that loading and commands rely on.
+    pub fn validate(&self) -> Result<(), String> {
+        let o = &self.output;
+        if !(1..=16384).contains(&o.width) || !(1..=16384).contains(&o.height) {
+            return Err(format!(
+                "output size {}×{} is out of range",
+                o.width, o.height
+            ));
+        }
+        if !(1..=240).contains(&o.fps) {
+            return Err(format!("output.fps {} is out of range", o.fps));
+        }
+        let p = &self.padding;
+        if !(p.head.is_finite() && p.tail.is_finite() && p.head >= 0.0 && p.tail >= 0.0) {
+            return Err("padding must be zero or more seconds".into());
+        }
+        self.tempo.validate()?;
+        let a = &self.analysis;
+        if !(a.bass_mid_hz > 0.0 && a.bass_mid_hz < a.mid_treble_hz && a.mid_treble_hz.is_finite())
+        {
+            return Err("analysis: need 0 < bass_mid_hz < mid_treble_hz".into());
+        }
+        let mut ids = std::collections::BTreeSet::new();
+        for layer in &self.layers {
+            if !ids.insert(layer.id) {
+                return Err(format!("layer ID {} is used twice", layer.id));
+            }
+            if layer.id.0 >= self.next_layer_id {
+                return Err(format!(
+                    "layer ID {} isn't below next_layer_id {}",
+                    layer.id, self.next_layer_id
+                ));
+            }
+            layer.validate()?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ids_are_never_reused() {
+        let mut p = Project::default();
+        let a = p.alloc_layer_id();
+        let b = p.alloc_layer_id();
+        assert_ne!(a, b);
+        assert_eq!(p.next_layer_id, 3);
+    }
+
+    #[test]
+    fn duration_and_beats_use_padding() {
+        let p = Project {
+            padding: Padding {
+                head: 2.0,
+                tail: 3.0,
+            },
+            ..Project::default()
+        };
+        assert_eq!(p.duration(60.0), 65.0);
+        assert_eq!(p.audio_time(2.5), 0.5);
+        assert_eq!(p.beat_at(2.0), 0.0, "beat 0 at the end of the head padding");
+        assert_eq!(p.beat_at(3.0), 2.0);
+        assert_eq!(p.bar_at(4.0), 1.0);
+        assert_eq!(p.time_at_beat(2.0), 3.0);
+    }
+
+    #[test]
+    fn validation_catches_duplicate_and_unallocated_ids() {
+        let mut p = Project::default();
+        let id = p.alloc_layer_id();
+        let layer = Layer::new(id, "a", 1, Content::Image(ImageContent::default()));
+        p.layers.push(layer.clone());
+        assert!(p.validate().is_ok());
+        p.layers.push(layer);
+        assert!(p.validate().unwrap_err().contains("used twice"));
+        p.layers.pop();
+        p.next_layer_id = 1;
+        assert!(p.validate().unwrap_err().contains("next_layer_id"));
+    }
+
+    #[test]
+    fn validation_catches_bad_timing() {
+        let mut p = Project::default();
+        let id = p.alloc_layer_id();
+        let mut layer = Layer::new(id, "a", 1, Content::Image(ImageContent::default()));
+        layer.timing.in_ = 3.0;
+        layer.timing.out = Some(2.0);
+        p.layers.push(layer);
+        assert!(p.validate().unwrap_err().contains("before"));
+    }
+
+    #[test]
+    fn rebasing_media() {
+        let mut p = Project {
+            audio: Some(AudioRef {
+                path: "/music/a.flac".into(),
+            }),
+            ..Project::default()
+        };
+        let id = p.alloc_layer_id();
+        let img = ImageContent {
+            path: "img/bg.png".into(),
+            ..ImageContent::default()
+        };
+        p.layers.push(Layer::new(id, "bg", 1, Content::Image(img)));
+        let moved = p.with_media_rebased("/proj", "/music");
+        assert_eq!(
+            moved.media_paths(),
+            vec![(None, "a.flac"), (Some(id), "../proj/img/bg.png")]
+        );
+    }
+}

@@ -1,0 +1,124 @@
+{
+  "format": "mvs-project",
+  "version": 1,
+  "output": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "linear_blending": true
+  },
+  "audio": {
+    "path": "audio/track.flac"
+  },
+  "padding": {
+    "head": 1.5,
+    "tail": 2.0
+  },
+  "tempo": {
+    "bpm": 128.0,
+    "first_beat": 0.234,
+    "beats_per_bar": 4
+  },
+  "analysis": {
+    "bass_mid_hz": 250.0,
+    "mid_treble_hz": 4000.0
+  },
+  "export": {
+    "encoder": "nvenc"
+  },
+  "next_layer_id": 4,
+  "layers": [
+    {
+      "id": 1,
+      "name": "Background",
+      "enabled": true,
+      "seed": 2895234,
+      "timing": {
+        "in": 0.0,
+        "out": null,
+        "fade_in": 0.0,
+        "fade_out": 0.0
+      },
+      "compositing": {
+        "opacity": 1.0,
+        "blend": "normal",
+        "clip": true,
+        "transform": {
+          "x": 0.0,
+          "y": 0.0,
+          "scale": 1.0,
+          "rotation": 0.0,
+          "anchor_x": 0.5,
+          "anchor_y": 0.5
+        }
+      },
+      "effects": [],
+      "modulation": {},
+      "content": {
+        "type": "image",
+        "path": "img/bg.png",
+        "fit": "blur_extend",
+        "blur": 40.0,
+        "dim": 0.6
+      }
+    },
+    {
+      "id": 3,
+      "name": "Spectrum",
+      "enabled": true,
+      "seed": 77120391,
+      "timing": {
+        "in": 1.5,
+        "out": 182.25,
+        "fade_in": 2.0,
+        "fade_out": 4.0
+      },
+      "compositing": {
+        "opacity": 0.85,
+        "blend": "screen",
+        "clip": false,
+        "transform": {
+          "x": 0.0,
+          "y": 240.0,
+          "scale": 1.25,
+          "rotation": -3.5,
+          "anchor_x": 0.5,
+          "anchor_y": 1.0
+        }
+      },
+      "effects": [],
+      "modulation": {
+        "compositing.opacity": {
+          "amount": 0.5,
+          "average": {
+            "window": 0.0
+          },
+          "bipolar": false,
+          "curve": {
+            "easing": "quad_out",
+            "in_max": 1.0,
+            "in_min": 0.0,
+            "invert": false
+          },
+          "slew": {
+            "attack": 0.01,
+            "release": 0.25
+          },
+          "source": {
+            "feature": "bass",
+            "type": "audio"
+          }
+        }
+      },
+      "content": {
+        "type": "script",
+        "path": "scripts/spectrum_bars.lua",
+        "params": {
+          "color": "#ff0080",
+          "count": 64,
+          "speed": 1.5
+        }
+      }
+    }
+  ]
+}
