@@ -39,6 +39,7 @@ One plain-data project model that all other features read, saved as human-readab
   "audio": { "path": "audio/track.flac" },
   "padding": { "head": 0.0, "tail": 0.0 },
   "tempo": { "bpm": 120.0, "first_beat": 0.0, "beats_per_bar": 4 },
+  "analysis": { "bass_mid_hz": 250.0, "mid_treble_hz": 4000.0 },
   "export": { "encoder": "nvenc" },
   "layers": [
     {
@@ -48,7 +49,7 @@ One plain-data project model that all other features read, saved as human-readab
       "seed": 2895234,
       "timing": { "in": 0.0, "out": null, "fade_in": 0.0, "fade_out": 0.0 },
       "compositing": {
-        "opacity": 1.0, "blend": "normal",
+        "opacity": 1.0, "blend": "normal", "clip": true,
         "transform": { "x": 0.0, "y": 0.0, "scale": 1.0, "rotation": 0.0, "anchor_x": 0.5, "anchor_y": 0.5 }
       },
       "effects": [],
@@ -68,7 +69,7 @@ One plain-data project model that all other features read, saved as human-readab
 - **Versioning:**
   - A newer `version` than the app knows is refused with a clear message.
   - Older versions load through a chain of migration functions, `v1→v2→…`.
-  - Unknown fields are an error, not silently dropped, so data is never lost without notice.
+  - Unknown fields produce a **warning** that lists them, and the project still loads. The warning says that saving will drop those fields.
 
 ### Commands and undo
 
@@ -101,6 +102,7 @@ One plain-data project model that all other features read, saved as human-readab
 - Changing fps from 30 to 60 keeps all layer timings in seconds.
 - Moving the project folder to another drive still finds all media.
 - Opening a file from a newer version shows an error and changes nothing.
+- A file with an unknown field opens with a warning that names the field.
 
 ## Guardrails and tests
 
@@ -114,10 +116,3 @@ Implement these before the feature code:
   - the fade factor
   - `beat_at`/`time_at_beat` inverses
   - path relativization, including Windows drive letters and `..`
-
-## Open decisions
-
-The recommended choice is applied in this spec.
-
-1. **Autosave:** none in the MVP. Instead, when the project is dirty, a recovery copy `<name>.mvs.json.autosave` is written every 2 minutes and offered on the next open if it's newer than the project. *Alternative:* real autosave, or nothing at all.
-2. **Unknown fields on load:** an error, which is strict. *Alternative:* ignore them with a warning.

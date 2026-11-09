@@ -74,11 +74,13 @@ The model leaves room for later layer types (video clips) and keyframed paramete
     color = {"#ff0080", type="color"},
   }
   ```
+- **Coordinates:** the origin is the canvas center by default, with y pointing down. `meta.origin = "topleft"` gives the classic setup.
 - **Each layer picks one of two drawing modes:**
   - **Vector mode** draws GPU-batched, instanced primitives: lines, shapes, polylines, sprites, images, text, blend modes and transforms. It stays fast at full resolution.
   - **Pixel mode** draws into a CPU framebuffer, PICO-8 style:
-    - `pget`/`pset` and direct array access through the FFI
-    - software-drawn primitives (`line`, `circfill`, `rectfill`, `spr`…)
+    - `pget`/`pset`, plus `peek`/`poke` by buffer index
+    - an edge mode for out-of-range access: wrap (default) or clip. Out-of-range access is never an error.
+    - software-drawn primitives (`line`, `circfill`, `rectfill`, `image`…), and TTF text without smoothing
     - a per-layer resolution, scaled up with nearest or smooth filtering
     - an optional palette (indexed colors with palette swapping)
     - read access to the previous frame
@@ -110,7 +112,7 @@ The model leaves room for later layer types (video clips) and keyframed paramete
   - tempo LFOs (sine, saw, square, a pulse on each beat)
   - **seeded random** at a tempo-based rate (1/16 … 4 bars), as sample-and-hold or smooth glide, with a seed per modulator
 - **Modulation chain**, where every stage is optional with sensible defaults:
-  **source → slew (attack/release) → moving average (window) → curve and input range → amount → added to the base value**
+  **source → slew (attack/release) → moving average (window) → input range, easing, invert → unipolar or bipolar → amount → added to the base value**
 - Parameters without modulation cost nothing.
 
 ## Rendering

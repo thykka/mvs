@@ -19,8 +19,8 @@ Render the whole project, frame by frame, into an MP4 ready for YouTube. The res
 
 ### Render
 
-- **The project is cloned when export starts.** The user can keep editing; the export uses the snapshot.
-- Export uses **fresh state** for everything: new script runtimes, new modulation filters, and a new layer texture pool. It runs on a background thread with its own wgpu device queue submission, separate from the preview.
+- **Export is modal.** Editing is blocked and the preview pauses until export finishes or is cancelled.
+- Export uses **fresh state** for everything: new script runtimes, new modulation filters, and a new layer texture pool. It runs on a background thread, so the progress dialog stays responsive.
 - It renders frames `0 … N−1` with the frame-exact times from `project-model.md`, at full resolution and with no catch-up cap or skipping.
 - Each frame is read back as RGBA8 (double-buffered) and written to ffmpeg's stdin.
 - **Progress:** a frame counter, an ETA and the current speed (×realtime).
@@ -67,11 +67,3 @@ Implement these before the feature code:
   - bitrate scaling with fps
   - encoder flags
 - Not tested: ffmpeg's encoding.
-
-## Open decisions
-
-The recommended choice is applied in this spec.
-
-1. **Editing during export:** allowed, because export renders a snapshot. *Alternative:* lock the project while exporting.
-2. **Head padding with MP3:** forces an AAC re-encode. *Alternative:* an edit-list offset, which keeps the copy but has uncertain support across players and YouTube.
-3. **Export range:** whole project only in the MVP. *Alternative:* in/out range export for quick tests.

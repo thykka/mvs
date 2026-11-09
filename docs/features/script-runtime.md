@@ -19,6 +19,10 @@ meta = {
   resolution = {480, 270},           -- pixel mode only; default = canvas
   filter = "nearest",                -- pixel mode upscale: "nearest" | "smooth"
   seek = "reset",                    -- "reset" (default) | "resimulate"
+  origin = "center",                 -- "center" (default) | "topleft"
+  edges = "wrap",                    -- pixel mode: "wrap" (default) | "clip"
+  persist = false,                   -- vector mode: keep the canvas between frames
+  palette = false,                   -- pixel mode: indexed colors
 }
 params = {
   count = {200, min = 1, max = 5000},           -- number; integer if default and step are integers
@@ -47,7 +51,7 @@ function draw() end        -- drawing only
 | `t` | Layer time in seconds (project time − layer in) |
 | `frame` | Frame number since the layer's in point |
 | `fps`, `dt` | Project fps, and `1/fps` |
-| `W`, `H` | Canvas size in drawing coordinates (`script-drawing.md`) |
+| `W`, `H` | Canvas size in drawing coordinates. The origin is the center by default (`script-drawing.md`). |
 | `params` | Read-only table of effective (modulated) parameter values |
 | `audio` | `rms`, `bass`, `mid`, `treble`, `spectrum[1..128]`, `waveform[1..1024]`, `spectrum_raw[1..1024]`, `band(lo_hz, hi_hz)` |
 | `tempo` | `bpm`, `beat` (fractional), `bar`, `beat_phase`, `bar_phase` |
@@ -126,12 +130,3 @@ Implement these before the feature code:
   - hot-reload state preservation and param merging
   - error recovery
   - watchdog trips on an infinite loop (with the JIT off in the test, so it trips quickly)
-
-## Open decisions
-
-The recommended choice is applied in this spec.
-
-1. **Hot reload semantics:** keep state and replace functions (live coding), with a Reset button. *Alternative:* full reset on every save.
-2. **Multi-file scripts:** single file only in the MVP. *Alternative:* a sandboxed `require` limited to the library folder.
-3. **Library workflow:** edit the project copy, with explicit "Update from library" and "Save to library" actions. *Alternative:* projects reference library files directly (no copies), which the design ruled out.
-4. **Watchdog limits:** 2 s in preview, 10 s in export.

@@ -15,7 +15,8 @@ Render one frame of the project on the GPU, for any time and at any scale, the s
   - At 4K, 1 unit is 2 pixels.
   - At ½ preview scale, 1 unit is 0.5 pixels.
 - Layouts therefore survive changes to resolution and preview scale. Text sizes, blur radii, line widths and positions are all in units.
-- **Layer transforms** use the canvas center as `x = y = 0`, with y pointing down. Script canvases use top-left as `(0, 0)` (see `script-drawing.md`).
+- **The origin is the canvas center**, `x = y = 0`, with y pointing down. This holds for layer transforms and, by default, for script drawing (`script-drawing.md`).
+- **Changing the aspect ratio** changes how many units are visible (16:9 is 1920×1080 units, vertical is 1080×1920), but never stretches anything, and content near the center stays in place.
 
 ### Frame pipeline
 
@@ -27,7 +28,11 @@ For frame time `t`:
    3. Composite it onto the **accumulator** (RGBA16F) as a transformed quad: position, scale and rotation around the anchor. Opacity is multiplied by the fade factor.
 3. Convert the accumulator to the **output texture** (RGBA8 sRGB) for display or readback.
 
-Layer textures come from a pool and are reused between frames. Content that rotates or moves outside the canvas is clipped.
+Layer textures come from a pool and are reused between frames.
+
+**Clipping** is a per-layer toggle (`compositing.clip`), on by default:
+- **On:** the layer texture is canvas-sized, so content transformed past the edge is cut off.
+- **Off:** the layer texture gets a margin of 50% of the canvas on each side, so content scaled down, rotated or moved in from outside stays intact. It costs 4× the texture memory, only for that layer.
 
 ### Color
 
@@ -71,6 +76,7 @@ All on premultiplied alpha; `s` is the source and `d` is the destination.
 - A layout made at 1080p looks the same at 4K, at vertical 1080×1920 (centered content), and at ½ preview scale.
 - Toggling linear blending visibly changes add and screen blends, and nothing else.
 - Opacity, fades and transforms behave as specified.
+- A layer scaled to 50% with clipping off shows content that was outside the canvas at 100%.
 
 ## Guardrails and tests
 
@@ -80,14 +86,7 @@ Implement these before the feature code:
 - **Unit tests:**
   - `fit_rect` for all modes and aspect ratios
   - transform matrix (anchor, rotation, scale)
+  - layer texture size and offset with clipping on and off
   - the unit-scale formula
   - sRGB ↔ linear conversion
 - Not tested: wgpu itself, or image decoding.
-
-## Open decisions
-
-The recommended choice is applied in this spec.
-
-1. **Spatial unit:** 1 unit = 1 px at 1080 short side. *Alternatives:* raw output pixels, which are simplest but break when the resolution changes, or normalized 0…1 coordinates.
-2. **Layer transform origin:** the canvas center. *Alternative:* top-left.
-3. **Clipping:** content transformed outside the canvas is clipped. *Alternative:* oversized layer textures, which cost more memory and are rarely needed.

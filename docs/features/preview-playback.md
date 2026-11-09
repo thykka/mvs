@@ -11,7 +11,10 @@ Play the project in real time, as well as the machine allows, in sync with the a
 ### Window layout
 
 - The **preview canvas** is in the center, letterboxed to the project's aspect ratio.
-- The **transport bar** sits under it: play/pause, time as `mm:ss.ff` plus the frame number, and a preview scale selector (1, ½, ¼).
+- The **transport bar** sits under it, with:
+  - play/pause
+  - the position as **bar:beat** (primary, for example `17:3`, 1-based from the first beat), `mm:ss.ff`, and the frame number
+  - a preview scale selector (1, ½, ¼)
 - A **stats** readout shows rendered fps, frame ms and skipped frames.
 - The layer list, inspector and timeline strip have their own ROADMAP lines and dock around the canvas.
 
@@ -24,7 +27,7 @@ Stateful content (script `update` calls and modulation filters) always advances 
   - Then draw frame `n` once.
 - **Catch-up cap:** at most 8 steps per tick. If more are needed, the remaining frames are skipped and state jumps forward. Preview state can then differ from export; the stats readout counts these "drift" events.
 - **Paused:** stepping with `→`/`←` moves one frame. Forward steps simulate; backward steps count as a seek.
-- **Seek** (scrubbing, clicking the timeline, `←`, Home): stateful layers follow their seek mode. Reset is the default; re-simulate is optional (see `script-runtime.md`). Modulation filters warm up (see `modulation.md`).
+- **Seek** (scrubbing, clicking the timeline, `←`, Home): dragging plays scrub audio snippets (`audio.md`). Stateful layers follow their seek mode. Reset is the default; re-simulate is optional (see `script-runtime.md`). Modulation filters warm up (see `modulation.md`).
 
 ### Scheduling
 
@@ -52,13 +55,8 @@ Stateful content (script `update` calls and modulation filters) always advances 
 
 ## Guardrails and tests
 
-- **Unit tests** on a pure function `plan_tick(last_simulated, target, cap)` that returns the frames to step, the frame to draw, and any drift.
+- **Unit tests:**
+  - a pure function `plan_tick(last_simulated, target, cap)` that returns the frames to step, the frame to draw, and any drift (cap = 8)
+  - bar:beat formatting, including before the first beat
 - **Equivalence:** stepping frames 0…N one at a time gives the same state hash as export's loop (shares #5's harness).
 - No UI tests.
-
-## Open decisions
-
-The recommended choice is applied in this spec.
-
-1. **Catch-up cap:** 8 steps per tick, then drift. *Alternative:* never drift, slowing playback instead. That breaks audio sync, so it's not recommended.
-2. **Time display:** `mm:ss.ff` plus the frame number. *Alternative:* add bar:beat.

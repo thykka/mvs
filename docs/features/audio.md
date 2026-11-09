@@ -23,19 +23,19 @@ Load an MP3 or FLAC file, play it in sync with the preview, and give every layer
 - While playing, the preview always renders the frame at the audio clock. While paused, the playhead is the clock.
 - During head and tail padding, the output is silence and the clock keeps running.
 - **Seeking** moves the playback position. The next callback starts there, with a 5 ms fade to avoid clicks.
-- There is no audio while scrubbing in the MVP (see Open decisions).
+- **Scrubbing** (dragging the playhead) plays a short snippet, about 60 ms, at the new position each time the playhead moves to a new frame. Snippets are rate-limited to one every 30 ms and fade in and out over 5 ms.
 
 ### Analysis
 
 **Frame-exact definition:** analysis for frame `n` uses a window centered on audio time `t_n - padding.head`. Windows that extend past either end of the audio are zero-padded. Preview and export call the same pure function with the same samples, so they get the same results.
 
-**Analysis track:** after decoding, and whenever fps changes, a background job precomputes per frame:
+**Analysis track:** after decoding, and whenever fps or a crossover changes, a background job precomputes per frame:
 
 | Field | Definition |
 |---|---|
 | `spectrum` | 128 log-spaced bands from 20 Hz to 20 kHz, magnitude in dB mapped from −80…0 dB to 0…1 |
 | `rms` | RMS of the mono mix over the 2048-sample window, mapped from −60…0 dBFS to 0…1 |
-| `bass`, `mid`, `treble` | Band energy over 20–250 Hz, 250–4000 Hz and 4–20 kHz, mapped like `spectrum` |
+| `bass`, `mid`, `treble` | Band energy over 20 Hz–`bass_mid_hz`, `bass_mid_hz`–`mid_treble_hz` and `mid_treble_hz`–20 kHz, mapped like `spectrum`. The crossovers are project settings (`project-model.md`), defaulting to 250 Hz and 4 kHz, and are edited in the project settings panel. |
 
 - **FFT:** 2048 samples, Hann window, using `realfft`.
 - **Cost:** a 5-minute track at 60 fps is 18k frames and takes well under a second to compute. Storage is about 0.5 KB per frame, so even a 2-hour mix at 60 fps is about 220 MB.
@@ -52,6 +52,8 @@ Load an MP3 or FLAC file, play it in sync with the preview, and give every layer
 - A 100 Hz sine reads high `bass` and near-zero `treble`; silence reads 0 everywhere.
 - Analysis for frame `n` is bit-identical whether it's computed during preview or export.
 - The waveform strip appears within a second of decoding finishing.
+- Dragging the playhead plays short, click-free snippets of the audio under it.
+- Changing a crossover frequency updates `bass`, `mid` and `treble` within a second.
 
 ## Guardrails and tests
 
@@ -63,11 +65,3 @@ Load an MP3 or FLAC file, play it in sync with the preview, and give every layer
 - **Clock math:** samples to project time, with latency and padding.
 - **Peak overview:** correct min/max for a known signal.
 - Not tested: symphonia's decoding, cpal's device handling, rubato's resampling.
-
-## Open decisions
-
-The recommended choice is applied in this spec.
-
-1. **Window alignment:** **centered** on the frame time, so visuals hit exactly on the sound. *Alternative:* causal, ending at the frame time, which looks like a real-time visualizer: slightly late, but natural.
-2. **Scrub audio:** none in the MVP. *Alternative:* play short snippets while dragging the playhead.
-3. **Band edges** for bass, mid and treble: 20–250 Hz, 250–4000 Hz, 4–20 kHz. These could become project settings later.

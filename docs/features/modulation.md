@@ -17,12 +17,19 @@ A layer's `modulation` maps a parameter path to a `Modulator`:
   "source": { "type": "audio", "feature": "bass" },
   "slew": { "attack": 0.01, "release": 0.25 },
   "average": { "window": 0.0 },
-  "curve": { "in_min": 0.0, "in_max": 1.0, "power": 1.0, "invert": false },
+  "curve": { "in_min": 0.0, "in_max": 1.0, "easing": "quad_out", "invert": false },
+  "bipolar": false,
   "amount": 0.5
 }
 ```
 
-**Effective value** = `base + amount × shaped`, clamped to the parameter's range. Integer parameters are rounded after clamping. Only scalar parameters (numbers and integers) are modulatable in the MVP.
+**Effective value:**
+- Unipolar: `base + amount × shaped`, so modulation pushes one way from the base.
+- Bipolar: `base + amount × (2 × shaped − 1)`, so modulation swings around the base.
+
+The result is clamped to the parameter's range. Integer parameters are rounded after clamping. Only scalar parameters (numbers and integers) are modulatable in the MVP.
+
+**`bipolar` defaults by source** when a modulator is created: `false` for audio sources, and `true` for LFO and random sources. It can be toggled at any time.
 
 ### Sources
 
@@ -43,8 +50,17 @@ All sources produce values in 0…1:
 Each stage is skipped when it's set to neutral.
 1. **Slew:** a one-pole filter with separate attack and release time constants in seconds, stepped once per frame with `dt = 1/fps`. Neutral when both are 0.
 2. **Average:** the mean of the slewed values over the last `window` seconds (a ring buffer of per-frame values). Neutral when `window` is 0.
-3. **Curve:** map `in_min…in_max` to 0…1 and clamp, then apply `x^power`, then invert if set.
-4. **Amount:** scale and add to the base value.
+3. **Curve:**
+   1. Map `in_min…in_max` to 0…1 and clamp.
+   2. Apply the easing.
+   3. Invert if set.
+
+   Neutral with the default range, `linear` and no invert.
+4. **Polarity and amount:** see "Effective value" above.
+
+**Easings:** `linear`, plus the families `sine`, `quad`, `cubic`, `quart`, `quint`, `expo`, `circ`, `back`, `elastic` and `bounce`, each as `_in`, `_out` or `_in_out` (for example `cubic_in_out`). That's 31 easings in total, using the standard Penner definitions.
+
+`back` and `elastic` overshoot 0…1 on purpose. Their output isn't clamped before the amount is applied; only the final parameter value is clamped to its range.
 
 ### Evaluation and state
 
@@ -57,13 +73,19 @@ Each stage is skipped when it's set to neutral.
 ### UI
 
 - Every numeric parameter in the inspector has a modulation button.
-- The button opens an inline editor: source picker, chain stages (collapsed when neutral) and amount.
+- The button opens an inline editor with:
+  - a source picker
+  - the chain stages, collapsed when neutral
+  - an easing dropdown with a small curve preview
+  - a bipolar toggle
+  - the amount
 - A small live meter shows the shaped signal and the effective value.
 
 ## Acceptance criteria
 
 - Opacity follows the bass with a snappy attack and slow release, as tuned in the inspector.
 - A pulse LFO at rate 1 hits exactly on the beat grid.
+- A bipolar sine LFO on rotation, with base 0° and amount 30°, swings between −30° and +30°.
 - Random at rate 1 changes value once per beat. Smooth mode glides, and the same seed reproduces the same pattern.
 - Seeking mid-track shows the same modulated values (within tolerance) as playing up to that point.
 - A project with no modulators shows no per-frame modulation cost.
@@ -71,20 +93,14 @@ Each stage is skipped when it's set to neutral.
 ## Guardrails and tests
 
 Implement these before the feature code:
-- **New #16, seek equivalence:** a modulator with slew and average, warmed up after a seek to frame N, matches a continuous run from frame 0 to within ε. Reused for script re-simulate in `script-runtime.md`.
+- **#16 Seek equivalence:** a modulator with slew and average, warmed up after a seek to frame N, matches a continuous run from frame 0 to within ε. Reused for script re-simulate in `script-runtime.md`.
 - **Unit tests:**
   - slew step response (attack and release times)
   - moving average
-  - curve mapping, power and invert
+  - input range and invert
+  - every easing hits its endpoints, `f(0) = 0` and `f(1) = 1`
+  - unipolar and bipolar mapping
   - LFO phase against beats and first-beat offset
   - random determinism, and changes exactly at step boundaries
   - clamping and integer rounding
 - **Determinism:** a fixed evaluation order (sorted keys), with no hash maps (guardrail #3).
-
-## Open decisions
-
-The recommended choice is applied in this spec.
-
-1. **Modulatable types:** scalars only. *Alternative:* colors too, for example hue or brightness modulation. That's better added with effects in Phase 2.
-2. **Curve model:** in-range, then power, then invert. *Alternative:* a drawable curve editor, which is more UI work.
-3. **Polarity:** sources are unipolar (0…1). For bipolar movement, use a negative amount or invert. *Alternative:* a per-modulator bipolar toggle that maps to −1…1.
