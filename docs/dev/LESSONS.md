@@ -32,3 +32,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-09 (merging `docs/bootstrap`: 3 attempts), 2026-11-09 (merging `guardrails/skeleton`: 1 attempt)
 - What happened: WORKFLOW.md said to delete the branch after merging, and the agent kept trying to delete remote branches, which the cloud session's git proxy always refuses (403). The repeat wasn't logged here until the user pointed it out: the agent treated each failure as an environment quirk, not as a mistake.
 - Status: resolved → WORKFLOW.md merge flow (delete the local branch only; the user deletes old remote branches periodically), plus the CLAUDE.md "When something fails" section, approved 2026-11-09.
+
+### workflow: pre-commit checks the working tree, not the staged commit
+- Count: 1
+- Seen: 2026-11-09 (`project/project-model`)
+- What happened: splitting work into scoped commits, the agent staged only the `timeline` files, but the pre-commit hook's `cargo xtask check` compiled the whole working tree, including an untracked test that needed the not-yet-staged `project` module, so the commit failed. The fix was `git stash push --keep-index --include-untracked`, then commit, then `git stash pop`.
+- Status: open
