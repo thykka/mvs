@@ -26,20 +26,20 @@ Status values: `planned`, `partial`, `active`.
 | 4 | Lua sandbox: no `os.time`, `os.clock` or `io`, and the global `math.random` is replaced by a seeded, frame-time-based version | Script determinism | Runtime | — | active |
 | 5 | Determinism test: export a test project twice, and render frame N from a fresh start twice; frame hashes must match bit-for-bit (tiny resolution). The harness (`mvs_core::determinism`) and a script-level test are active; the export-level test lands with export. | Deterministic export | Test | 1 | partial |
 | 6 | Example scripts load and run about 60 frames headless with no errors, deterministically | Script API stays working | Test | 1 | planned |
-| 7 | Undo round-trip: random commands followed by undoing all of them equals the original project (capped cases) | Undo correctness | Property test | 1 | planned |
-| 8 | Project file round-trip: save → load → save are equal, with a schema version present | File format stability | Test | 1 | planned |
+| 7 | Undo round-trip: random commands followed by undoing all of them equals the original project, and redoing all of them equals the edited state (capped at 200 cases). The harness (`mvs_core::testkit::undo`) is active; the project test lands with the command layer. | Undo correctness | Property test | 1 | partial |
+| 8 | Project file round-trip: save → load → save are equal, with a schema version present. The harness (`mvs_core::testkit::roundtrip`) is active; the project test lands with the project model. | File format stability | Test | 1 | partial |
 | 9 | API definitions freshness: generated LuaLS definitions match the committed file | Docs can't drift from the API | xtask | 1 | planned |
 | 10 | A few tiny (64×64) reference images for compositing math: blend modes, linear vs sRGB | Our color pipeline | Test | 1 | planned |
 | 11 | Tier time budgets on test execution, excluding compilation: Tier 0 under 30 s, Tier 1 under 2 min. A tier that exceeds its budget is stopped and fails. | The test suite stays lean | xtask | 0/1 | active |
 | 12 | Warning (not a failure) when `crates/` or `xtask/` changed but `docs/STATUS.md` didn't, compared with `main` | Docs stay current | xtask (pre-push) | 1 | active |
 | 13 | Hook-bypass guard: the Claude Code PreToolUse hook blocks git invocations that skip hooks | The other guardrails can't be skipped | Claude Code hook | — | active |
 | 14 | `unsafe_code = "deny"` workspace-wide; `dbg!` and `todo!` denied by clippy | Safety, no leftover debug code | Lints | 0 | active |
-| 15 | Old project fixtures: a committed `project_v<N>.mvs.json` for every schema version must keep loading through the migrations | Old projects keep opening | Test | 1 | planned |
-| 16 | Seek equivalence: modulation warm-up and script resimulate after a seek match a continuous run from frame 0 (modulation within ε, scripts by hash) | Seeking shows what export renders | Test | 1 | planned |
-| 17 | Contained unsafe: `#[allow(unsafe_code)]` is only allowed in files on an allowlist in xtask (initially only the pixel-buffer module) | Memory safety outside one audited spot | xtask | 0 | planned |
+| 15 | Old project fixtures: a committed `crates/mvs-core/tests/fixtures/project_v<N>.mvs.json` for every schema version must keep loading through the migrations. The harness (`mvs_core::testkit::fixtures`) is active; the fixtures land with the project model. | Old projects keep opening | Test | 1 | partial |
+| 16 | Seek equivalence: modulation warm-up and script resimulate after a seek match a continuous run from frame 0 (modulation within ε, scripts by hash). The harness (`mvs_core::testkit::seek`) is active; the tests land with modulation and the script runtime. | Seeking shows what export renders | Test | 1 | partial |
+| 17 | Contained unsafe: `unsafe_code` may appear (outside comments) only in files on `UNSAFE_ALLOWLIST` in xtask, which starts empty; the pixel-buffer module joins it when written. Also fails if a crate opts out of the workspace lints, the workspace drops `unsafe_code = "deny"`, or an allowlist entry is stale. | Memory safety outside one audited spot | xtask | 0 | active |
 
 ## Adding a guardrail
 
 1. Add a row to the table, with status `planned`.
-2. Implement it, then change the status to `active`.
+2. Implement it, then change the status to `active`. A guardrail whose feature doesn't exist yet gets its harness first, in `mvs_core::testkit` with self-tests that prove it catches bugs, and status `partial` until the feature's test uses it.
 3. If it came from `LESSONS.md`, link the lesson entry.
