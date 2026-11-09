@@ -1,2 +1,8 @@
 [alias]
 xtask = "run --quiet --package xtask --"
+
+# LuaJIT (built by mlua's vendored build) uses the static C runtime, so link the
+# whole app statically to avoid mixing C runtimes (LNK4098). This also removes
+# the Visual C++ Redistributable dependency.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
