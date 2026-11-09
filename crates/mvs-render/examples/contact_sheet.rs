@@ -1,5 +1,6 @@
 //! Renders a contact sheet of the compositor for a visual check by eye:
-//! `cargo run -p mvs-render --example contact_sheet -- [out.png]`.
+//! `cargo run -p mvs-render --example contact_sheet -- [out.png]`. Without a
+//! path, it writes `target/contact_sheet.png` in the workspace.
 //!
 //! Rows, top to bottom:
 //! 1-5. Blend modes (normal, add, screen, multiply, difference). Left: linear
@@ -11,6 +12,8 @@
 //!      rotation around the top-left anchor plus a move.
 //! 7.   Units: one layout at 16:9, at ½ preview scale (shown 2× enlarged),
 //!      and at 9:16.
+
+use std::path::{Path, PathBuf};
 
 use mvs_core::project::{BlendMode, Compositing};
 use mvs_render::content::{Fill, FillRect};
@@ -157,7 +160,10 @@ fn enlarge(f: &Frame, k: u32) -> Frame {
 fn main() {
     let out = std::env::args()
         .nth(1)
-        .unwrap_or_else(|| "contact_sheet.png".into());
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/contact_sheet.png")
+        });
     let gpu = Gpu::headless().expect("GPU adapter");
     eprintln!(
         "adapter: {} ({:?})",
@@ -257,5 +263,6 @@ fn main() {
         y += row.iter().map(|f| f.height).max().unwrap_or(0) + GAP;
     }
     sheet.save(&out).expect("write the contact sheet");
-    eprintln!("wrote {out}");
+    let shown = std::fs::canonicalize(&out).unwrap_or(out);
+    eprintln!("wrote {}", shown.display());
 }
