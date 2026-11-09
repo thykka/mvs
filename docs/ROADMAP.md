@@ -16,24 +16,24 @@ Each phase begins with a short design interview, and its results are written int
 
 ## Phase 1: MVP
 
-- [ ] `project`: project model, `.mvs.json` save/load, schema version, relative media paths
-- [ ] `project`: command layer with undo/redo
-- [ ] `audio`: MP3/FLAC decoding, playback, audio clock
-- [ ] `audio`: frame-exact analysis (spectrum, waveform, RMS, bands)
-- [ ] `timeline`: duration with head/tail padding, BPM and first-beat offset, beat/bar math
-- [ ] `render`: compositor (16F buffers, linear blending toggle, opacity, blend modes, transform, fades, empty effect stack)
-- [ ] `ui`: app shell (preview canvas, play/pause/scrub, preview scale, frame skipping)
-- [ ] `image-layers`: image layer with contain/cover/stretch/blur-extend/mirror-extend
-- [ ] `export`: offline deterministic render piped to ffmpeg (NVENC/x264, MP3 copied unchanged, FLAC → AAC 384k)
+- [ ] `project`: project model, `.mvs.json` save/load, schema version, relative media paths ([spec](features/project-model.md))
+- [ ] `project`: command layer with undo/redo ([spec](features/project-model.md))
+- [ ] `audio`: MP3/FLAC decoding, playback, audio clock ([spec](features/audio.md))
+- [ ] `audio`: frame-exact analysis (spectrum, waveform, RMS, bands) ([spec](features/audio.md))
+- [ ] `timeline`: duration with head/tail padding, BPM and first-beat offset, beat/bar math ([spec](features/project-model.md))
+- [ ] `render`: compositor (16F buffers, linear blending toggle, opacity, blend modes, transform, fades, empty effect stack) ([spec](features/compositor.md))
+- [ ] `ui`: app shell (preview canvas, play/pause/scrub, preview scale, frame skipping) ([spec](features/preview-playback.md))
+- [ ] `image-layers`: image layer with contain/cover/stretch/blur-extend/mirror-extend ([spec](features/compositor.md))
+- [ ] `export`: offline deterministic render piped to ffmpeg (NVENC/x264, MP3 copied unchanged, FLAC → AAC 384k) ([spec](features/export.md))
 - [ ] `text-layers`: text layer (fonts, styling, outline/shadow, timing, fades)
 - [ ] `ui`: layer list and inspector
 - [ ] `timeline`: waveform strip with draggable in/out bars and beat grid
-- [ ] `modulation`: sources (audio features, tempo LFOs, seeded random) and the processing chain
-- [ ] `script`: Lua runtime (sandbox, lifecycle, params → inspector, hot reload, error overlay, watchdog, seek modes)
-- [ ] `script`: vector mode API
-- [ ] `script`: pixel mode API (palette, previous frame)
-- [ ] `script`: library folder, per-project copies, "update from library"
-- [ ] `script`: generated LuaLS definitions and `docs/scripting/API.md`
+- [ ] `modulation`: sources (audio features, tempo LFOs, seeded random) and the processing chain ([spec](features/modulation.md))
+- [ ] `script`: Lua runtime (sandbox, lifecycle, params → inspector, hot reload, error overlay, watchdog, seek modes) ([spec](features/script-runtime.md))
+- [ ] `script`: vector mode API ([spec](features/script-drawing.md))
+- [ ] `script`: pixel mode API (palette, previous frame) ([spec](features/script-drawing.md))
+- [ ] `script`: library folder, per-project copies, "update from library" ([spec](features/script-runtime.md))
+- [ ] `script`: generated LuaLS definitions and `docs/scripting/API.md` ([spec](features/script-runtime.md))
 - [ ] `script`: example scripts (spectrum bars, oscilloscope, pixel-mode particles and feedback)
 
 ## Phase 2: Effects

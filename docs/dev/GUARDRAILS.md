@@ -34,6 +34,9 @@ Status values: `planned`, `partial`, `active`.
 | 12 | Warning (not a failure) when `crates/` or `xtask/` changed but `docs/STATUS.md` didn't, compared with `main` | Docs stay current | xtask (pre-push) | 1 | active |
 | 13 | Hook-bypass guard: the Claude Code PreToolUse hook blocks git invocations that skip hooks | The other guardrails can't be skipped | Claude Code hook | — | active |
 | 14 | `unsafe_code = "deny"` workspace-wide; `dbg!` and `todo!` denied by clippy | Safety, no leftover debug code | Lints | 0 | active |
+| 15 | Old project fixtures: a committed `project_v<N>.mvs.json` for every schema version must keep loading through the migrations | Old projects keep opening | Test | 1 | planned |
+| 16 | Seek equivalence: modulation warm-up and script resimulate after a seek match a continuous run from frame 0 (modulation within ε, scripts by hash) | Seeking shows what export renders | Test | 1 | planned |
+| 17 | Contained unsafe: `#[allow(unsafe_code)]` is only allowed in files on an allowlist in xtask (initially only the pixel-buffer module) | Memory safety outside one audited spot | xtask | 0 | planned |
 
 ## Adding a guardrail
 

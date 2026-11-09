@@ -5,21 +5,18 @@ _Last updated: 2026-11-09_
 ## Done
 
 - Design interview and living docs.
-- Guardrails skeleton (Phase 0):
-  - Workspace crates: `mvs-core` (pure logic: determinism hashing, seeded RNG), `mvs-script` (sandboxed LuaJIT runtime), `mvs-app` (a placeholder egui/wgpu window), `xtask`.
-  - `cargo xtask check|ci|dist|install-hooks`, with time budgets on test execution.
-  - Git hooks, Claude Code hooks, the clippy determinism bans, and the CI workflow.
-  - Personal cloud environment "mvs", with a setup script that installs MinGW, the software Vulkan driver and the Windows Rust target, then fetches crates. The script is unproven until a fresh session starts on it.
-  - The Windows cross-build (`x86_64-pc-windows-gnu`) works, LuaJIT included. The `.exe` depends only on system DLLs.
-  - A native MSVC build runs on the user's Windows machine. The static C runtime is linked to match LuaJIT (fixes LNK4098).
+- Guardrails skeleton (Phase 0). See `ROADMAP.md`.
+- MVP feature specs drafted (branch `docs/mvp-specs`): `project-model`, `audio`, `compositor`, `preview-playback`, `export`, `modulation`, `script-runtime`, `script-drawing`. The text layer, layer list and inspector, waveform strip and example scripts need no spec beyond `DESIGN.md` and their roadmap line.
 
 ## In progress
 
-- Nothing.
+- User review of the specs, including each spec's "Open decisions" section. The specs are being compared with another session's version on branch `claude/upbeat-ptolemy-84blji`.
 
 ## Next up
 
-1. MVP feature specs in `docs/features/` for the features that need design.
+1. Settle the open decisions in the chosen specs.
+2. Implement the guardrails the specs require (#5 at export level, #7, #8, #15, #16, #17), before any feature code.
+3. MVP implementation in ROADMAP order, starting with `project-model`.
 
 ## Known issues
 
@@ -27,4 +24,4 @@ _Last updated: 2026-11-09_
 
 ## Open questions
 
-- None.
+- See the "Open decisions" sections in `docs/features/*.md`.

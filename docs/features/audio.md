@@ -1,0 +1,73 @@
+# Audio: decoding, playback and analysis
+
+_Roadmap: Phase 1 / `audio` (decoding, playback, clock) and `audio` (frame-exact analysis)_
+
+## Goal
+
+Load an MP3 or FLAC file, play it in sync with the preview, and give every layer and modulator analysis data that is identical in preview and export.
+
+## Behavior
+
+### Decoding
+
+- symphonia decodes the whole file into memory on a background thread, with progress in the UI.
+- Samples are stored as planar `f32` at the file's native sample rate. Mono becomes stereo, and more than two channels are downmixed to stereo.
+- Gapless trimming is enabled, so MP3 encoder delay and padding are removed.
+- Memory is about 23 MB per stereo minute at 48 kHz, so a 2-hour DJ mix is about 2.8 GB, which is fine with 64 GB of RAM.
+- A **peak overview** (min/max per 256 samples) is built at load time for the timeline waveform strip.
+
+### Playback and clock
+
+- **cpal** opens the default output device. If its sample rate differs from the file's, playback is resampled with `rubato`. Analysis always uses the original samples.
+- The audio callback advances an atomic **sample counter**. The **audio clock** is that counter minus the device's reported output latency, converted to project time.
+- While playing, the preview always renders the frame at the audio clock. While paused, the playhead is the clock.
+- During head and tail padding, the output is silence and the clock keeps running.
+- **Seeking** moves the playback position. The next callback starts there, with a 5 ms fade to avoid clicks.
+- There is no audio while scrubbing in the MVP (see Open decisions).
+
+### Analysis
+
+**Frame-exact definition:** analysis for frame `n` uses a window centered on audio time `t_n - padding.head`. Windows that extend past either end of the audio are zero-padded. Preview and export call the same pure function with the same samples, so they get the same results.
+
+**Analysis track:** after decoding, and whenever fps changes, a background job precomputes per frame:
+
+| Field | Definition |
+|---|---|
+| `spectrum` | 128 log-spaced bands from 20 Hz to 20 kHz, magnitude in dB mapped from −80…0 dB to 0…1 |
+| `rms` | RMS of the mono mix over the 2048-sample window, mapped from −60…0 dBFS to 0…1 |
+| `bass`, `mid`, `treble` | Band energy over 20–250 Hz, 250–4000 Hz and 4–20 kHz, mapped like `spectrum` |
+
+- **FFT:** 2048 samples, Hann window, using `realfft`.
+- **Cost:** a 5-minute track at 60 fps is 18k frames and takes well under a second to compute. Storage is about 0.5 KB per frame, so even a 2-hour mix at 60 fps is about 220 MB.
+- **On demand** (not stored), for the current frame only:
+  - `waveform`: 1024 mono samples centered on `t`
+  - `spectrum_raw`: 1024 linear-magnitude FFT bins
+  - `band(lo_hz, hi_hz)`: computed from `spectrum_raw`
+
+**Analysis is stateless.** Smoothing over time is the job of the modulation chain or the script, not of the analysis, so seeking stays trivial.
+
+## Acceptance criteria
+
+- MP3 and FLAC files at 44.1 and 48 kHz play correctly, with no drift against the preview over a 10-minute track.
+- A 100 Hz sine reads high `bass` and near-zero `treble`; silence reads 0 everywhere.
+- Analysis for frame `n` is bit-identical whether it's computed during preview or export.
+- The waveform strip appears within a second of decoding finishing.
+
+## Guardrails and tests
+
+- **Unit tests on synthetic signals:**
+  - a sine at a known frequency lands in the expected band and log-spectrum band
+  - silence gives zeros
+  - a full-scale square wave gives `rms ≈ 1`
+- **Determinism:** two analysis tracks computed from the same samples hash identically (part of #5).
+- **Clock math:** samples to project time, with latency and padding.
+- **Peak overview:** correct min/max for a known signal.
+- Not tested: symphonia's decoding, cpal's device handling, rubato's resampling.
+
+## Open decisions
+
+The recommended choice is applied in this spec.
+
+1. **Window alignment:** **centered** on the frame time, so visuals hit exactly on the sound. *Alternative:* causal, ending at the frame time, which looks like a real-time visualizer: slightly late, but natural.
+2. **Scrub audio:** none in the MVP. *Alternative:* play short snippets while dragging the playhead.
+3. **Band edges** for bass, mid and treble: 20–250 Hz, 250–4000 Hz, 4–20 kHz. These could become project settings later.

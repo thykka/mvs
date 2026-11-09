@@ -20,4 +20,7 @@ What the user sees and does, and the data model touched.
 
 ## Guardrails and tests
 Which guardrails and tests this feature needs. They're implemented before the feature code.
+
+## Open decisions
+Choices that are the user's to make, with the recommended option applied in the spec and the alternatives listed. Remove each one once the user settles it.
 ```
