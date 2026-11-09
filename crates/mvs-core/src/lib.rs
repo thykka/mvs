@@ -2,4 +2,6 @@
 
 pub mod determinism;
 pub mod rng;
+pub mod tempo;
 pub mod testkit;
+pub mod time;
