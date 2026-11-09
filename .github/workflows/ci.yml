@@ -19,5 +19,7 @@ jobs:
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+      # cpal (audio output) links ALSA on Linux.
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - run: cargo xtask check
       - run: cargo xtask ci
