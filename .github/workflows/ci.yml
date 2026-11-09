@@ -3,6 +3,9 @@ name: ci
 
 on:
   push:
+    # main only receives fast-forwards of branches already checked here,
+    # and pushing main runs Tier 1 in the pre-push hook.
+    branches-ignore: [main]
   workflow_dispatch:
 
 jobs:
