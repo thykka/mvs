@@ -1,10 +1,12 @@
 //! Audio for mvs (`features/audio.md`): decoding MP3 and FLAC into memory,
-//! the peak overview for the waveform strip, playback with the audio clock.
+//! the peak overview for the waveform strip, playback with the audio clock,
+//! and frame-exact analysis.
 //!
 //! Everything except [`output`] is pure and device-free, so it's unit tested
 //! with synthetic signals. [`output`] is the thin cpal glue around
 //! [`engine::Engine`].
 
+pub mod analysis;
 pub mod clock;
 pub mod decode;
 pub mod engine;

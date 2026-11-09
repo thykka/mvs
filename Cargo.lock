@@ -1418,6 +1418,8 @@ name = "mvs-audio"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "mvs-core",
+ "realfft",
  "rubato",
  "symphonia",
 ]
