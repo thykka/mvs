@@ -4,23 +4,27 @@ _Last updated: 2026-11-09_
 
 ## Done
 
-- Design interview completed, with all decisions recorded in `DESIGN.md`.
-- Living docs bootstrapped (branch `docs/bootstrap`).
+- Design interview and living docs (merged into `main`).
+- Guardrails skeleton (branch `guardrails/skeleton`):
+  - Workspace crates: `mvs-core` (pure logic: determinism hashing, seeded RNG), `mvs-script` (sandboxed LuaJIT runtime), `mvs-app` (a placeholder egui/wgpu window), `xtask`.
+  - `cargo xtask check|ci|dist|install-hooks`, with time budgets on test execution.
+  - Git hooks, Claude Code hooks, the clippy determinism bans, and the CI workflow.
+  - The Windows cross-build (`x86_64-pc-windows-gnu`) works, LuaJIT included. The `.exe` depends only on system DLLs.
 
 ## In progress
 
-- Docs review: waiting for the user to review and merge `docs/bootstrap`.
+- Review of `guardrails/skeleton`: the user tries the Windows build (via a local `cargo xtask dist`, or the CI artifact after merge).
 
 ## Next up
 
-1. Guardrails skeleton (Phase 0 in `ROADMAP.md`) on its own branch.
-2. Saved setup script for the cloud environment (Rust, MinGW, software Vulkan, ffmpeg).
-3. MVP feature specs in `docs/features/` for the features that need design.
+1. Saved setup script for the cloud environment (Rust target, MinGW, software Vulkan).
+2. MVP feature specs in `docs/features/` for the features that need design.
 
 ## Known issues
 
-- None yet.
+- `CLAUDE.md` still says the commands become available "once the guardrails skeleton lands". That line needs an approved edit after this branch merges.
+- The Windows `.exe` hasn't been run on real Windows yet.
 
 ## Open questions
 
-- Can LuaJIT, built through `mlua`, cross-compile to `x86_64-pc-windows-gnu` reliably in CI? This gets checked during the skeleton. If it's fragile, CI drops the Windows build and only local `cargo xtask dist` builds remain.
+- None.

@@ -21,4 +21,8 @@ A log of mistakes made during development, so that recurring ones can be prevent
 
 ## Entries
 
-_None yet._
+### guardrails: pattern-matching guard was too broad
+- Count: 1
+- Seen: 2026-11-09 (`guardrails/skeleton`)
+- What happened: the first version of the hook-bypass guard grepped the whole Bash command text, so it blocked a docs edit that only mentioned `--no-verify`. It was narrowed to inspect only git invocations.
+- Status: open

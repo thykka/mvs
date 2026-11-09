@@ -5,13 +5,13 @@ Each phase begins with a short design interview, and its results are written int
 ## Phase 0: Foundations
 
 - [x] Design interview and living docs
-- [ ] Cargo workspace skeleton (crate layout)
-- [ ] `cargo xtask` commands: `check` (Tier 0), `ci` (Tier 1), `dist` (local Windows build), each with a time budget
-- [ ] Git hooks (pre-commit runs `check`, pre-push runs `ci`) with a one-line install
-- [ ] Claude Code hooks (rustfmt after edits; commit and push blocked on failed checks)
-- [ ] Clippy configuration, including the wall-clock and RNG `disallowed_methods` ban
-- [ ] Lua sandbox stub and determinism test harness
-- [ ] Actions workflow: Tier 1 on every push, plus a Windows cross-build (windows-gnu) when `main` is updated and on manual trigger
+- [x] Cargo workspace skeleton (crate layout)
+- [x] `cargo xtask` commands: `check` (Tier 0), `ci` (Tier 1), `dist` (local Windows build), each with a time budget
+- [x] Git hooks (pre-commit runs `check`, pre-push runs `ci`) with a one-line install
+- [x] Claude Code hooks (rustfmt after edits; commit and push blocked on failed checks)
+- [x] Clippy configuration, including the wall-clock and RNG `disallowed_methods` ban
+- [x] Lua sandbox stub and determinism test harness
+- [x] Actions workflow: Tier 1 on every push, plus a Windows cross-build (windows-gnu) when `main` is updated and on manual trigger
 - [ ] Saved setup script for the cloud development environment
 
 ## Phase 1: MVP

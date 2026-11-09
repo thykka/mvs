@@ -69,7 +69,7 @@ Add a line here to introduce a new scope.
   - project round-trip
   - API definitions freshness check
   - a few tiny reference images for compositing math
-- **Budgets are enforced:** a tier that exceeds its time budget fails. Slim the suite; don't raise the budget without the user's agreement.
+- **Budgets are enforced:** a tier whose test execution (compilation excluded) exceeds its budget fails. Slim the suite; don't raise the budget without the user's agreement.
 - **Agent rules:**
   - During development, run only targeted tests (`cargo test -p <crate> <name>`).
   - Let the hooks run the full tiers.
@@ -77,11 +77,12 @@ Add a line here to introduce a new scope.
 
 ## CI (GitHub Actions)
 
-- **Every push:** `cargo xtask ci` on Linux, with caching.
+- **Every push:** `cargo xtask check` and `cargo xtask ci` on Linux, with caching.
 - **Updates to `main`, and a manual trigger:** a cross-compiled Windows `.exe` (`x86_64-pc-windows-gnu`) as a build artifact.
 
 ## Local Windows builds
 
 - **One-time setup:** install Rust (rustup), the Visual Studio Build Tools (C++ workload), and ffmpeg (`winget install ffmpeg`).
 - **Build:** `cargo xtask dist` produces a native MSVC build in `dist/`. It works on any branch.
-- **Install the git hooks:** a one-line command, documented here once the skeleton lands.
+- **Install the git hooks:** `cargo xtask install-hooks`. Agent sessions install them automatically through a SessionStart hook.
+- **Cross-build from Linux:** `cargo xtask dist x86_64-pc-windows-gnu`, which needs `mingw-w64`. CI uses this.
