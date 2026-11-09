@@ -1,0 +1,4 @@
+//! Core logic for mvs: project model, time, commands. Has no GPU or UI dependencies.
+
+pub mod determinism;
+pub mod rng;
