@@ -26,3 +26,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-09 (`guardrails/skeleton`)
 - What happened: the first version of the hook-bypass guard grepped the whole Bash command text, so it blocked a docs edit that only mentioned `--no-verify`. It was narrowed to inspect only git invocations.
 - Status: open
+
+### workflow: retried an action the environment forbids
+- Count: 2
+- Seen: 2026-11-09 (merging `docs/bootstrap`: 3 attempts), 2026-11-09 (merging `guardrails/skeleton`: 1 attempt)
+- What happened: WORKFLOW.md said to delete the branch after merging, and the agent kept trying to delete remote branches, which the cloud session's git proxy always refuses (403). The repeat wasn't logged here until the user pointed it out: the agent treated each failure as an environment quirk, not as a mistake.
+- Status: proposed. WORKFLOW.md's merge flow is fixed (delete the local branch only; the user deletes the remote one). A proposed CLAUDE.md rule, waiting for approval: "A failure caused by the environment or a doc instruction counts as a mistake for LESSONS.md. Log it on the first occurrence, before retrying."
