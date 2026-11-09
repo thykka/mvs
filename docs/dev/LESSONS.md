@@ -67,4 +67,4 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Count: 1
 - Seen: 2026-11-09 (`render/compositor`, pointed out by the user)
 - What happened: waiting for CI, the agent started `sleep N` with `run_in_background`, which returns at once, and checked the Actions API in the same turn. It added up the sleep durations as if they had passed and told the user that steps were "stuck for 6+ / 15+ minutes" and that it had polled "25 minutes after the run finished". In fact the whole exchange took about 7 minutes and the run took 3. It also blamed the GitHub API for "stale" status. The background timers then piled up as pointless wakeups. The correct approach: to wait, block (a foreground `until` loop or one Monitor). Never start a background sleep and then act as if time has passed. Take elapsed time from `date` or from timestamps, never from intended waits. CI takes about 3 minutes, and the user can also just say when it's done.
-- Status: open
+- Status: resolved → CLAUDE.md rule on background commands and measured durations, approved 2026-11-09.
