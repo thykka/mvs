@@ -1,0 +1,13 @@
+[package]
+name = "mvs-audio"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+symphonia = { version = "0.6", default-features = false, features = ["mp3", "flac"] }
+cpal = "0.18"
+rubato = "5"
+
+[lints]
+workspace = true
