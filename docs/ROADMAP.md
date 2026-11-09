@@ -12,7 +12,7 @@ Each phase begins with a short design interview, and its results are written int
 - [x] Clippy configuration, including the wall-clock and RNG `disallowed_methods` ban
 - [x] Lua sandbox stub and determinism test harness
 - [x] Actions workflow: Tier 1 on every push, plus a Windows cross-build (windows-gnu) when `main` is updated and on manual trigger
-- [ ] Saved setup script for the cloud development environment
+- [x] Saved setup script for the cloud development environment (personal cloud environment "mvs")
 
 ## Phase 1: MVP
 

@@ -9,6 +9,7 @@ _Last updated: 2026-11-09_
   - Workspace crates: `mvs-core` (pure logic: determinism hashing, seeded RNG), `mvs-script` (sandboxed LuaJIT runtime), `mvs-app` (a placeholder egui/wgpu window), `xtask`.
   - `cargo xtask check|ci|dist|install-hooks`, with time budgets on test execution.
   - Git hooks, Claude Code hooks, the clippy determinism bans, and the CI workflow.
+  - Personal cloud environment "mvs", with a setup script that installs MinGW, the software Vulkan driver and the Windows Rust target, then fetches crates. The script is unproven until a fresh session starts on it.
   - The Windows cross-build (`x86_64-pc-windows-gnu`) works, LuaJIT included. The `.exe` depends only on system DLLs.
 
 ## In progress
@@ -17,8 +18,7 @@ _Last updated: 2026-11-09_
 
 ## Next up
 
-1. Saved setup script for the cloud environment (Rust target, MinGW, software Vulkan).
-2. MVP feature specs in `docs/features/` for the features that need design.
+1. MVP feature specs in `docs/features/` for the features that need design.
 
 ## Known issues
 
