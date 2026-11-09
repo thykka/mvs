@@ -11,6 +11,7 @@ path = "src/main.rs"
 [dependencies]
 mvs-core.workspace = true
 mvs-script.workspace = true
+mvs-audio.workspace = true
 eframe.workspace = true
 
 [lints]
