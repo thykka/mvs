@@ -38,3 +38,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-09 (`project/project-model`)
 - What happened: splitting work into scoped commits, the agent staged only the `timeline` files, but the pre-commit hook's `cargo xtask check` compiled the whole working tree, including an untracked test that needed the not-yet-staged `project` module, so the commit failed. The fix was `git stash push --keep-index --include-untracked`, then commit, then `git stash pop`.
 - Status: open
+
+### guardrails: byte-exact test broke on Windows line endings
+- Count: 1
+- Seen: 2026-11-09 (`project/project-model`, reported by the user)
+- What happened: `current_fixture_is_canonical` compared the committed fixture byte for byte with `to_json`. It passed on Linux, but Git for Windows' `core.autocrlf` checked the fixture out with CRLF, so the test failed there. CI only runs on Linux, so it couldn't catch this. Fixed with `.gitattributes` (`* text=auto eol=lf`) and a test message that names the cause.
+- Status: open
