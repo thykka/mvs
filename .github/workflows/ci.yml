@@ -20,6 +20,7 @@ jobs:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       # cpal (audio output) links ALSA on Linux.
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      # The render tests run on lavapipe, Mesa's software Vulkan driver.
+      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev mesa-vulkan-drivers
       - run: cargo xtask check
       - run: cargo xtask ci
