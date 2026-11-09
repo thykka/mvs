@@ -53,6 +53,15 @@ The `mvs-audio` crate: `decode` (symphonia, background `DecodeJob`, downmix), `p
 
 **Analysis is stateless.** Smoothing over time is the job of the modulation chain or the script, not of the analysis, so seeking stays trivial.
 
+**Levels and implementation** (`mvs_audio::analysis`):
+
+- The window is the mono mix `(L + R) / 2`. Frame `n`'s window is centered on sample `round((n / fps - padding.head) * sample_rate)`.
+- FFT magnitudes are normalized so a full-scale sine reads 1.0 (0 dB) at its bin; that's what `spectrum_raw` returns.
+- A band's level is the power sum of the bins whose center lies in `[lo, hi)`, divided by the Hann window's noise bandwidth (1.5 bins), so a full-scale sine inside a band also reads 0 dB. The same rule serves `spectrum`, `bass`/`mid`/`treble` and `band(lo, hi)`.
+- A band too narrow to hold a bin center (the low end of the 128-band spectrum, where bins are ~23 Hz apart) reads the magnitude interpolated linearly at its geometric center, so it isn't stuck at 0.
+- `AnalysisParams` (fps, head padding, frame count, crossovers) is what the stored track depends on besides the samples. `AnalysisJob` recomputes the whole track on all cores when it changes: a 5-minute track at 60 fps takes under 0.1 s, a 2-hour mix about 1.6 s (4 cores). The result doesn't depend on the thread count.
+- `Analyzer::features` is the one pure per-frame function; `AnalysisTrack` stores its output, and `Analyzer::waveform`, `Analyzer::spectrum_raw` and `analysis::band` give the on-demand data.
+
 ## Acceptance criteria
 
 - MP3 and FLAC files at 44.1 and 48 kHz play correctly, with no drift against the preview over a 10-minute track.
@@ -68,7 +77,7 @@ The `mvs-audio` crate: `decode` (symphonia, background `DecodeJob`, downmix), `p
   - a sine at a known frequency lands in the expected band and log-spectrum band
   - silence gives zeros
   - a full-scale square wave gives `rms ≈ 1`
-- **Determinism:** two analysis tracks computed from the same samples hash identically (part of #5).
+- **Determinism:** two analysis tracks computed from the same samples hash identically, with any thread count, and match single-frame computation (part of #5; `crates/mvs-audio/tests/determinism.rs`).
 - **Clock math:** samples to project time, with latency and padding.
 - **Peak overview:** correct min/max for a known signal.
 - Not tested: symphonia's decoding, cpal's device handling, rubato's resampling.
