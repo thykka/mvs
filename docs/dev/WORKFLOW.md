@@ -29,7 +29,7 @@ How work gets done in this repo, by humans and by agent sessions. The guiding pr
 - Each piece of work goes on its own branch named `<scope>/<topic>`, for example `text-layers/fades`.
 - **Agent authorization:** the agent may commit and push to feature branches without asking. It touches `main` only on the user's explicit "merge".
 - When work is ready, the agent gives a short summary in chat: what changed, how to try it, and anything to check. Lasting state goes in `STATUS.md`, not in chat.
-- **Merge flow:** after the user says "merge", rebase the branch onto `main`, fast-forward `main` (no squash), push, then delete the local branch. **Cloud agent sessions can't delete remote branches** (the session's git proxy refuses with 403), so don't try. Ask the user to delete the remote branch on GitHub instead.
+- **Merge flow:** after the user says "merge", rebase the branch onto `main`, fast-forward `main` (no squash), push, then delete the local branch. **Cloud agent sessions can't delete remote branches** (the session's git proxy refuses with 403), so don't try. The user deletes old branches periodically.
 
 ## Commits
 
