@@ -41,7 +41,7 @@ This document holds the agreed product and architecture decisions. Changes made 
 
 Every layer has:
 - opacity
-- a blend mode: normal, add, screen or multiply
+- a blend mode: normal, add, screen, multiply or difference
 - a transform: position, scale, rotation and anchor
 - an in/out time range
 - fade in/out

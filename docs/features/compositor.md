@@ -53,6 +53,7 @@ All on premultiplied alpha; `s` is the source and `d` is the destination.
 | add | `s + d` | `sa + da·(1−sa)` |
 | screen | `s + d − s·d` | `sa + da·(1−sa)` |
 | multiply | `s·d + s·(1−da) + d·(1−sa)` | `sa + da·(1−sa)` |
+| difference | `s + d − 2·min(s·da, d·sa)` | `sa + da·(1−sa)` |
 
 ### Image layer
 
