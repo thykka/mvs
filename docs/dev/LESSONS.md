@@ -56,3 +56,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-09 (`audio/analysis`, pointed out by the user)
 - What happened: `STATUS.md` says "see `GUARDRAILS.md`" with no folder, and the agent read `docs/GUARDRAILS.md`, which doesn't exist (it's `docs/dev/GUARDRAILS.md`). It recovered with `find` but didn't log the miss. The docs map in `DESIGN.md` has the real paths; check it before opening a doc. Bare doc names in `STATUS.md` and `LESSONS.md` now carry their folder.
 - Status: open
+
+### guardrails: GPU tests crashed on CI's software driver
+- Count: 1
+- Seen: 2026-11-09 (`render/compositor`, reported by the user)
+- What happened: each compositing test created its own wgpu device, and the test harness runs tests on parallel threads. On the GitHub runner, the test binary died with SIGSEGV after 3 of 5 tests. 90 local runs on the same Mesa version (lavapipe and GL) never crashed, so the exact cause is unconfirmed. The fix removed concurrent device creation and teardown: each test process shares one device behind a mutex (`crates/mvs-render/tests/common`), and headless devices skip the GL backend (EGL). The agent had assumed parallel per-test devices were safe because they were locally.
+- Status: open
