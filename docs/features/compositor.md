@@ -70,6 +70,15 @@ All on premultiplied alpha; `s` is the source and `d` is the destination.
 - The whole pipeline renders at `canvas × scale`, with scale 1, ½ or ¼. The unit definition takes care of layout.
 - **Readback for export** uses two staging buffers, mapped asynchronously, so the GPU renders frame `n+1` while frame `n` is read back.
 
+## Implementation notes
+
+Decided while building it (`crates/mvs-render`):
+- **Compositing is a shader pass per layer**, reading one accumulator and writing the other, so every blend mode, including multiply, uses the exact formulas above. Fixed-function blending can't express multiply's `s·(1−da)` term.
+- **Layer edges are antialiased** by coverage: the distance to the layer texture's edge in output pixels, plus ½. An untransformed, clipped layer is copied exactly.
+- **The output texture is `Rgba8Unorm`**, holding sRGB-encoded values. The shader encodes it (when linear blending is on), clamps to `[0, 1]`, and composites over opaque black, which is what export encodes.
+- **Rotation is clockwise on screen** for positive degrees (y points down). The anchor is a fraction of the canvas, so `0.5, 0.5` is its center.
+- **Layers with zero opacity, a zero fade or scale 0 are skipped.** A negative scale mirrors.
+
 ## Acceptance criteria
 
 - A 4:3 PNG on a 16:9 canvas looks correct in all five fit modes.

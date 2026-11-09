@@ -80,6 +80,7 @@ Add a line here to introduce a new scope.
 
 - **Every push to a feature branch:** `cargo xtask check` and `cargo xtask ci` on Linux, with caching.
 - **Linux needs the ALSA headers** for cpal (`apt-get install libasound2-dev`). The workflow and the cloud environment's setup script install them.
+- **The render tests need a GPU adapter.** CI uses lavapipe, Mesa's software Vulkan driver (`apt-get install mesa-vulkan-drivers`).
 - **Not on `main`:** `main` only receives fast-forwards of branches CI already checked, and pushing `main` runs Tier 1 through the pre-push hook. To check `main` anyway, use "Run workflow" in the Actions tab.
 - **No Windows build in CI.** Windows builds happen locally with `cargo xtask dist`. Windows-only compile errors surface there, because CI only compiles for Linux.
 

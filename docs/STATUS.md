@@ -12,13 +12,15 @@ _Last updated: 2026-11-09_
 - `audio` analysis (`mvs_audio::analysis`): frame-exact `spectrum` (128 log bands), `rms`, `bass`/`mid`/`treble` with project crossovers, stored per frame in an `AnalysisTrack` computed by a background, multi-threaded `AnalysisJob`; on-demand `waveform`, `spectrum_raw` and `band(lo, hi)`. Unit tests on synthetic signals; the #5 analysis determinism test runs in Tier 1. `cargo run --release -p mvs-audio --example analyze -- song.mp3` times it (a 2-hour mix at 60 fps: ~1.6 s on 4 cores). Not wired into the app yet: the app shell starts the job after decoding and whenever fps, head padding or a crossover changes.
 - MVP feature specs (`docs/features/`): `project-model`, `audio`, `compositor`, `preview-playback`, `export`, `modulation`, `script-runtime`, `script-drawing`. All their open decisions are settled with the user. The text layer, layer list and inspector, waveform strip and example scripts need no spec beyond `DESIGN.md` and their roadmap line.
 
+- `render` compositor (`mvs-render`): pure, unit-tested math for the unit scale and preview scale (`units`), sRGB ↔ linear and color preparation (`color`), layer texture placement with clipping on/off and the layer transform (`geometry`), and which layers a frame draws with what fade (`frame`). On the GPU (wgpu 30, the version eframe uses), `Compositor` clears a pooled RGBA16F layer texture, lets the layer's `LayerContent` draw, runs its `Effect` stack (ping-pong plumbing, empty in the MVP), and composites onto the accumulator with the spec's blend formulas; `Readback` double-buffers frames for export. `content::Fill` (solid rectangles in units) is the only content so far. Guardrail #10 is active and #5 has its render-level test (`crates/mvs-render/tests/`), both on lavapipe in CI. Not wired into the app yet.
+
 ## In progress
 
 - Nothing.
 
 ## Next up
 
-1. MVP implementation in ROADMAP order. Next is `render`: the compositor (`features/compositor.md`).
+1. MVP implementation in ROADMAP order. Next is `ui`: the app shell (`docs/features/preview-playback.md`). It creates a `Compositor` on eframe's wgpu device and shows `Compositor::output()` (RGBA8 holding sRGB-encoded values, over black). Then `image-layers` adds an image `LayerContent`, `fit_rect` and its tests (`docs/features/compositor.md`).
 2. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json`, the `*` in the title bar and the unsaved-changes prompt on close. The model side (`Document::is_dirty`) is done. The shell also starts an `AnalysisJob` after decoding and whenever fps, head padding or a crossover changes.
 3. Text layers add a `Content::Text` variant to the v1 schema (additive, so no version bump). Modulation replaces the `Modulator` placeholder (plain JSON) with its typed struct, and must keep `project_v1.mvs.json` loading.
 4. When modulation and the script runtime land, wire their tests into the #16 harness. When export lands, add the #5 export-level test.
