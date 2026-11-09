@@ -1,0 +1,17 @@
+[package]
+name = "mvs-render"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+mvs-core.workspace = true
+wgpu.workspace = true
+bytemuck = { version = "1.25", features = ["derive"] }
+pollster = "1.0"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[lints]
+workspace = true
