@@ -24,7 +24,7 @@ turned out wrong, a wrong assumption about a tool or API, an accidentally
 tripped guardrail, and anything the user corrects.
 
 On a lesson, before doing anything else:
-1. Check `docs/dev/LESSONS.md` for a matching entry. Increment it, or add one.
+1. Check `docs/dev/LESSONS.md` for a matching entry. Increment it, or add one. Confirm its cause against facts (command output, timestamps) before writing it.
 2. Don't retry the same action unchanged. Diagnose first, or change the approach.
 3. When an entry reaches count 2, propose a guardrail or a CLAUDE.md rule to the user.
 
@@ -34,4 +34,5 @@ On a lesson, before doing anything else:
 - In cloud sessions, once the task is clear, rename the assigned `claude/…` branch to `<scope>/<topic>` (see `docs/dev/WORKFLOW.md`) before the first push, and push there. This is standing permission to push to that branch.
 - Commit messages are `scope: summary`, using a scope from the list in `docs/dev/WORKFLOW.md`.
 - A background command returns immediately; wait for its completion notification before acting as if it ran. State how long something took only from `date` or a timestamp.
+- When a tool or service reports something that contradicts what you believe, check your belief first. Blame the tool only after it's ruled out.
 - Never edit this file without the user's explicit approval. Propose additions in chat (see the lessons loop in `docs/dev/LESSONS.md`).

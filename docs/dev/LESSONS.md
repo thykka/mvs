@@ -73,10 +73,10 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Count: 1
 - Seen: 2026-11-09 (`render/compositor`, pointed out by the user)
 - What happened: while waiting for CI, the run's status kept contradicting the agent's sense of elapsed time (steps looked stuck, the run looked unfinished). Three times the agent blamed an outside cause ("GitHub's side", "the API reports late") without checking its own assumption, which one `date` would have disproved. It told the user to cancel a healthy run because of it.
-- Status: open
+- Status: resolved → CLAUDE.md rule on contradicting evidence, approved 2026-11-09.
 
 ### workflow: logged an unverified cause in LESSONS.md
 - Count: 1
 - Seen: 2026-11-09 (`render/compositor`, pointed out by the user)
 - What happened: the agent's first entry for the CI polling mistake said it had polled "25 minutes after the run finished", which was false, and pushed it. A lesson with the wrong cause teaches the wrong fix. The user caught it, and the entry was rewritten.
-- Status: open
+- Status: resolved → CLAUDE.md "When something fails" step 1 (confirm the cause), approved 2026-11-09.
