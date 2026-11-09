@@ -3,14 +3,28 @@
 
 #![allow(dead_code)]
 
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+
 use mvs_core::project::Compositing;
 use mvs_render::content::{Fill, FillRect};
 use mvs_render::gpu::Gpu;
 use mvs_render::readback::{self, Frame};
 use mvs_render::{Compositor, FrameSettings, LayerInput, PreviewScale, RenderSize};
 
-pub fn gpu() -> Gpu {
-    Gpu::headless().expect("the GPU tests need an adapter (install mesa-vulkan-drivers on Linux)")
+/// The test process's one device. Tests run on parallel threads; sharing a
+/// device behind a lock means no two threads create, use or destroy devices
+/// at once, which software drivers don't always survive (`LESSONS.md`).
+pub fn gpu() -> MutexGuard<'static, Gpu> {
+    static GPU: OnceLock<Mutex<Gpu>> = OnceLock::new();
+    GPU.get_or_init(|| {
+        Mutex::new(
+            Gpu::headless()
+                .expect("the GPU tests need an adapter (install mesa-vulkan-drivers on Linux)"),
+        )
+    })
+    .lock()
+    // A failed test panics while holding the lock; the device is still fine.
+    .unwrap_or_else(PoisonError::into_inner)
 }
 
 pub fn settings(width: u32, height: u32, linear_blending: bool) -> FrameSettings {

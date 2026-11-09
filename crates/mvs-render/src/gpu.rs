@@ -9,11 +9,14 @@ pub struct Gpu {
 }
 
 impl Gpu {
-    /// Opens the preferred adapter without a window. `WGPU_BACKEND` and the
-    /// other wgpu environment variables can override the choice.
+    /// Opens the preferred adapter without a window, on the primary backends
+    /// (Vulkan, DX12, Metal): GL isn't a target, and Mesa's EGL setup can
+    /// crash when threads race on it. `WGPU_BACKEND` and the other wgpu
+    /// environment variables can override the choice.
     pub fn headless() -> Result<Self, String> {
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle_from_env();
+        desc.backends = wgpu::Backends::from_env().unwrap_or(wgpu::Backends::PRIMARY);
+        let instance = wgpu::Instance::new(desc);
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             ..Default::default()
