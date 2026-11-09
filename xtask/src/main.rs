@@ -8,6 +8,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::time::{Duration, Instant};
 
+/// Guardrail #17: the only files allowed to contain `#[allow(unsafe_code)]`,
+/// relative to the workspace root, with `/` separators. Each entry needs a
+/// `// SAFETY:` comment at its unsafe code. The pixel-buffer module goes here
+/// when it's written (features/script-drawing.md).
+const UNSAFE_ALLOWLIST: &[&str] = &[];
+
 /// Guardrail #11: test execution time budgets. Compilation is excluded.
 const TIER0_TEST_BUDGET: Duration = Duration::from_secs(30);
 const TIER1_TEST_BUDGET: Duration = Duration::from_secs(120);
@@ -42,6 +48,7 @@ fn main() -> ExitCode {
 }
 
 fn check() -> Result {
+    check_unsafe_contained()?;
     step("fmt", &["fmt", "--all", "--check"])?;
     step(
         "clippy",
@@ -187,6 +194,85 @@ fn timed_step(name: &str, args: &[&str], budget: Duration) -> Result {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Guardrail #17: `unsafe_code` is denied workspace-wide (#14), and may be
+/// re-allowed only in allowlisted files. Fails on any non-comment mention of
+/// `unsafe_code` in crate sources, crate manifests or `.cargo/config.toml`
+/// outside the allowlist, on crates that opt out of the workspace lints, and on
+/// stale allowlist entries.
+fn check_unsafe_contained() -> Result {
+    println!("xtask: contained unsafe");
+    let root = root();
+    let read = |path: &Path| std::fs::read_to_string(path).unwrap_or_default();
+    let rel = |path: &Path| {
+        path.strip_prefix(&root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/")
+    };
+    let mut errors = Vec::new();
+
+    if !read(&root.join("Cargo.toml")).contains("unsafe_code = \"deny\"") {
+        errors.push("Cargo.toml: workspace lints must keep `unsafe_code = \"deny\"`".into());
+    }
+    let mut files = vec![root.join(".cargo").join("config.toml")];
+    let mut stack = vec![root.join("crates")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs") {
+                files.push(path);
+            } else if path.file_name().is_some_and(|n| n == "Cargo.toml") {
+                let text = read(&path);
+                let opted_in = text
+                    .split_once("[lints]")
+                    .is_some_and(|(_, rest)| rest.trim_start().starts_with("workspace = true"));
+                if !opted_in {
+                    errors.push(format!(
+                        "{}: needs `[lints]` with `workspace = true`",
+                        rel(&path)
+                    ));
+                }
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    for path in &files {
+        let name = rel(path);
+        if UNSAFE_ALLOWLIST.contains(&name.as_str()) {
+            continue;
+        }
+        for (i, line) in read(path).lines().enumerate() {
+            let code = line.trim_start();
+            let comment = code.starts_with("//")
+                || code.starts_with('#') && !code.starts_with("#[") && !code.starts_with("#!");
+            if line.contains("unsafe_code") && !comment {
+                errors.push(format!(
+                    "{name}:{}: `unsafe_code` outside the allowlist",
+                    i + 1
+                ));
+            }
+        }
+    }
+    for entry in UNSAFE_ALLOWLIST {
+        if !root.join(entry).is_file() {
+            errors.push(format!("allowlist entry {entry} doesn't exist"));
+        }
+    }
+    if errors.is_empty() {
+        return Ok(());
+    }
+    for e in &errors {
+        eprintln!("  {e}");
+    }
+    Err("unsafe code outside the allowlist in xtask/src/main.rs (guardrail #17)".into())
 }
 
 /// Counts `TODO(scope):` markers and lists malformed `TODO`s. Never fails.
