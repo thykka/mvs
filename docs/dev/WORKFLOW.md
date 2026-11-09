@@ -1,0 +1,87 @@
+# Workflow
+
+How work gets done in this repo, by humans and by agent sessions. The guiding principle is to keep things lightweight and spend tokens and time where they matter.
+
+## Session ritual
+
+**Start:**
+1. Read `CLAUDE.md`, then `docs/STATUS.md`.
+2. Read only the other docs the task needs (the map is in `DESIGN.md`).
+
+**End:** in the same branch as the code, update:
+- `docs/STATUS.md`
+- `docs/ROADMAP.md` checkboxes
+- `docs/dev/LESSONS.md`, if any mistakes happened
+- `DESIGN.md` or a new ADR, if a decision was made
+
+## Platform usage
+
+- The repo, git and these docs are the whole system. There are **no GitHub issues and no PRs**.
+- GitHub Actions is only a thin runner, and all check logic lives in `cargo xtask`. Moving off GitHub means rewriting one short YAML file.
+- **Features and todos:**
+  - `ROADMAP.md` is the feature list.
+  - `docs/features/<name>.md` holds a spec, only when a feature needs design.
+  - `STATUS.md` → "Next up" is the active queue, kept to 3–7 items.
+- **Code TODOs** must use the form `TODO(scope): …`. They're counted for visibility, never as a failure.
+
+## Branches and merging
+
+- Each piece of work goes on its own branch named `<scope>/<topic>`, for example `text-layers/fades`.
+- **Agent authorization:** the agent may commit and push to feature branches without asking. It touches `main` only on the user's explicit "merge".
+- When work is ready, the agent gives a short summary in chat: what changed, how to try it, and anything to check. Lasting state goes in `STATUS.md`, not in chat.
+- **Merge flow:** after the user says "merge", rebase the branch onto `main`, fast-forward `main` (no squash), push, then delete the branch.
+
+## Commits
+
+- The format is `scope: summary`, for example `text-layers: configurable fade-ins and fade-outs`.
+- Group the edits that belong to one scope into the same commit. A change spanning several scopes is usually several commits.
+- There is no commit-msg hook. If format mistakes recur, LESSONS.md decides whether to add one.
+
+### Scopes
+
+Add a line here to introduce a new scope.
+
+- `audio`: decoding, playback, analysis
+- `render`: GPU pipeline, compositor
+- `layers`: shared layer model and behavior
+- `text-layers`
+- `image-layers`
+- `script`: Lua runtime and script API
+- `modulation`
+- `timeline`: time, tempo, timeline strip
+- `ui`
+- `export`
+- `project`: project model, serialization, commands and undo
+- `docs`
+- `guardrails`: lints, hooks, determinism and test infrastructure
+- `ci`
+- `build`: workspace, dependencies, xtask, dist
+
+## Testing
+
+- **What we test:** our own logic, such as the modulation chain, timing and tempo math, commands and undo, serialization, the Lua sandbox and bindings, layer fitting math and determinism.
+- **What we don't test:** whether wgpu, egui, symphonia, ffmpeg or other dependencies do what they advertise. There are no UI tests.
+- **Tier 0**, through `cargo xtask check` and the pre-commit hook, with a budget under 30 s on a warm cache: fmt check, clippy and unit tests (`--lib`).
+- **Tier 1**, through `cargo xtask ci`, the pre-push hook and CI, with a budget under 2 min:
+  - the determinism hash test at tiny resolution
+  - example scripts run headless
+  - capped property tests for undo
+  - project round-trip
+  - API definitions freshness check
+  - a few tiny reference images for compositing math
+- **Budgets are enforced:** a tier that exceeds its time budget fails. Slim the suite; don't raise the budget without the user's agreement.
+- **Agent rules:**
+  - During development, run only targeted tests (`cargo test -p <crate> <name>`).
+  - Let the hooks run the full tiers.
+  - Never rerun a suite without a code change in between.
+
+## CI (GitHub Actions)
+
+- **Every push:** `cargo xtask ci` on Linux, with caching.
+- **Updates to `main`, and a manual trigger:** a cross-compiled Windows `.exe` (`x86_64-pc-windows-gnu`) as a build artifact.
+
+## Local Windows builds
+
+- **One-time setup:** install Rust (rustup), the Visual Studio Build Tools (C++ workload), and ffmpeg (`winget install ffmpeg`).
+- **Build:** `cargo xtask dist` produces a native MSVC build in `dist/`. It works on any branch.
+- **Install the git hooks:** a one-line command, documented here once the skeleton lands.

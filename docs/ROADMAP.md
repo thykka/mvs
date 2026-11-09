@@ -1,0 +1,63 @@
+# Roadmap
+
+Each phase begins with a short design interview, and its results are written into `DESIGN.md`, ADRs or `features/` specs. Features are listed roughly in build order. A feature gets a spec in `docs/features/` only if it needs design work.
+
+## Phase 0: Foundations
+
+- [x] Design interview and living docs
+- [ ] Cargo workspace skeleton (crate layout)
+- [ ] `cargo xtask` commands: `check` (Tier 0), `ci` (Tier 1), `dist` (local Windows build), each with a time budget
+- [ ] Git hooks (pre-commit runs `check`, pre-push runs `ci`) with a one-line install
+- [ ] Claude Code hooks (rustfmt after edits; commit and push blocked on failed checks)
+- [ ] Clippy configuration, including the wall-clock and RNG `disallowed_methods` ban
+- [ ] Lua sandbox stub and determinism test harness
+- [ ] Actions workflow: Tier 1 on every push, plus a Windows cross-build (windows-gnu) when `main` is updated and on manual trigger
+- [ ] Saved setup script for the cloud development environment
+
+## Phase 1: MVP
+
+- [ ] `project`: project model, `.mvs.json` save/load, schema version, relative media paths
+- [ ] `project`: command layer with undo/redo
+- [ ] `audio`: MP3/FLAC decoding, playback, audio clock
+- [ ] `audio`: frame-exact analysis (spectrum, waveform, RMS, bands)
+- [ ] `timeline`: duration with head/tail padding, BPM and first-beat offset, beat/bar math
+- [ ] `render`: compositor (16F buffers, linear blending toggle, opacity, blend modes, transform, fades, empty effect stack)
+- [ ] `ui`: app shell (preview canvas, play/pause/scrub, preview scale, frame skipping)
+- [ ] `image-layers`: image layer with contain/cover/stretch/blur-extend/mirror-extend
+- [ ] `export`: offline deterministic render piped to ffmpeg (NVENC/x264, MP3 copied unchanged, FLAC → AAC 384k)
+- [ ] `text-layers`: text layer (fonts, styling, outline/shadow, timing, fades)
+- [ ] `ui`: layer list and inspector
+- [ ] `timeline`: waveform strip with draggable in/out bars and beat grid
+- [ ] `modulation`: sources (audio features, tempo LFOs, seeded random) and the processing chain
+- [ ] `script`: Lua runtime (sandbox, lifecycle, params → inspector, hot reload, error overlay, watchdog, seek modes)
+- [ ] `script`: vector mode API
+- [ ] `script`: pixel mode API (palette, previous frame)
+- [ ] `script`: library folder, per-project copies, "update from library"
+- [ ] `script`: generated LuaLS definitions and `docs/scripting/API.md`
+- [ ] `script`: example scripts (spectrum bars, oscilloscope, pixel-mode particles and feedback)
+
+## Phase 2: Effects
+
+- [ ] Shader filter effects in the layer effect stack: color correction, feedback, kaleidoscope, blur, displacement…
+- [ ] Preset library for scripts and effects
+
+## Phase 3: Video
+
+- [ ] Video clip layers (decoding through ffmpeg)
+- [ ] Trim, split and arrange clips on the timeline
+- [ ] Clip time-stretching
+- [ ] Keyframed parameters
+
+## Phase 4: Later
+
+- [ ] Adaptive preview resolution
+- [ ] Tempo map (BPM changes over time)
+- [ ] Beat detection (for DJ mixes)
+
+## Future ideas
+
+Unscheduled ideas:
+- State snapshots for instant, accurate seeks in stateful scripts
+- A built-in code editor
+- Animated text (typewriter, per-letter motion)
+- AI outpainting for background images

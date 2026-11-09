@@ -1,0 +1,143 @@
+# Design
+
+mvs (music visualizer studio) is a personal, native Windows tool for making audio-reactive music videos for YouTube. It aims to be quick to prototype in but stay maintainable: no abstraction for its own sake, and no spaghetti.
+
+This document holds the agreed product and architecture decisions. Changes made after it was written go in `docs/decisions/` as ADRs. When an ADR replaces something here, this file is updated too.
+
+## Docs map
+
+| File | Purpose |
+|---|---|
+| `CLAUDE.md` | Minimal agent entry point. Changes need the user's approval. |
+| `docs/DESIGN.md` | Product and architecture (this file) |
+| `docs/ROADMAP.md` | Feature list by phase, with checkboxes, plus "Future ideas" |
+| `docs/STATUS.md` | Current state: done, in progress, next up (the todo queue), known issues, open questions |
+| `docs/decisions/NNNN-*.md` | Short ADRs for decisions made after this document |
+| `docs/features/<name>.md` | Short specs, only for features that need design |
+| `docs/dev/WORKFLOW.md` | Branches, commits, merging, testing, CI, session ritual |
+| `docs/dev/GUARDRAILS.md` | Every guardrail: what it protects and how it's enforced |
+| `docs/dev/LESSONS.md` | Mistake log feeding the CLAUDE.md and guardrail loop |
+| `docs/scripting/API.md` | Lua scripting guide and reference (created with the script runtime) |
+
+## Stack
+
+- **Host:** Rust
+- **UI:** egui
+- **GPU:** wgpu (DX12/Vulkan)
+- **Scripting:** LuaJIT, embedded through `mlua`
+- **Audio:** decoded with symphonia (MP3, FLAC) and played back with cpal
+- **Video I/O:** `ffmpeg.exe` run as a subprocess, with raw frames piped in or out, so ffmpeg libraries are never linked. The app finds it on PATH or at a path set in settings (`winget install ffmpeg`), and doesn't bundle it.
+- **Target:** Windows first (i5-10600K, RTX 4060 Ti 16 GB). The stack is cross-platform, and development and CI run on Linux.
+
+## Project model
+
+- The project is a **layered timeline**, saved as a single `.mvs.json` file with a schema version. Media is referenced by **relative path**, so project folders stay portable.
+- **Duration** is head padding + audio length + tail padding. Both paddings default to 0. Nothing else treats the audio file as the source of truth for time.
+- **Output settings** are set per project: resolution (default 1920×1080) and fps (default 30, with 60 and others available).
+- **Tempo:** one constant BPM and a first-beat offset per project, driving beat and bar gridlines and tempo LFOs. The tempo model should be able to grow into a tempo map later.
+- **All edits go through a command layer**, which gives undo/redo from day one.
+
+## Layers
+
+Every layer has:
+- opacity
+- a blend mode: normal, add, screen or multiply
+- a transform: position, scale, rotation and anchor
+- an in/out time range
+- fade in/out
+- an **effect stack**, whose slot exists in the MVP while the filters arrive in Phase 2
+
+Every one of these parameters can be modulated.
+
+### MVP layer types
+
+- **Image:** fits as contain, cover (crop), stretch, blur-extend (a blurred, scaled-up copy fills the bars) or mirror-extend.
+- **Text:**
+  - text content
+  - a system font or a loaded TTF/OTF/WOFF2 file
+  - size, color and alignment
+  - anchor plus offset
+  - outline and drop shadow
+  - a time range with a "whole track" option
+  - fades
+- **Script:** a Lua visualizer (see below).
+
+The model leaves room for later layer types (video clips) and keyframed parameters.
+
+## Scripts
+
+- **Lifecycle:** `init()`, `update(dt)` and `draw()`. State changes belong in `update`, and drawing belongs only in `draw`.
+- **Parameters:** a `params` table declares them, and the inspector generates its UI from it. Every declared parameter can be modulated.
+  ```lua
+  params = {
+    count = {200, min=1, max=5000},
+    color = {"#ff0080", type="color"},
+  }
+  ```
+- **Each layer picks one of two drawing modes:**
+  - **Vector mode** draws GPU-batched, instanced primitives: lines, shapes, polylines, sprites, images, text, blend modes and transforms. It stays fast at full resolution.
+  - **Pixel mode** draws into a CPU framebuffer, PICO-8 style:
+    - `pget`/`pset` and direct array access through the FFI
+    - software-drawn primitives (`line`, `circfill`, `rectfill`, `spr`…)
+    - a per-layer resolution, scaled up with nearest or smooth filtering
+    - an optional palette (indexed colors with palette swapping)
+    - read access to the previous frame
+    - buffers are 8-bit RGBA or palette indices, converted when composited
+- **On seek**, a per-layer toggle chooses between **reset**, the default (state starts fresh from the seek point), and **re-simulate**, which runs `update` from the layer's start without drawing and shows progress with a cancel option. A script may declare its preferred default, for example `seek = "resimulate"`.
+- **Determinism:** randomness is seeded, and wall-clock time is not available (see the Lua sandbox in GUARDRAILS).
+- **Workflow:**
+  - Scripts are written in an external editor and hot-reloaded on save. A built-in editor is a future idea.
+  - The repo ships Lua Language Server type definitions, generated from the Rust API registration.
+  - Errors appear as an overlay with file and line, while the layer keeps running its last working version.
+  - A watchdog disables a script call that hangs.
+- **Library:** scripts and presets live in a shared library folder. A project stores its **own copy** of every script it uses, and an "update from library" action pulls in changes.
+- **Effect authoring tiers:**
+  1. Lua scripts, the main tool
+  2. Shader filters, shipped mostly as parameterized presets
+  3. Native modules in Rust for very heavy work, such as GPU particle simulations or Milkdrop-style warp meshes
+
+## Audio analysis and modulation
+
+- **Analysis:**
+  - an FFT spectrum, both raw and log-frequency smoothed
+  - the waveform
+  - RMS
+  - bass, mid and treble band energies
+
+  It's computed for an exact frame time, so preview and export see the same data.
+- **Modulation sources:**
+  - audio features, including a chosen FFT bin range
+  - tempo LFOs (sine, saw, square, a pulse on each beat)
+  - **seeded random** at a tempo-based rate (1/16 … 4 bars), as sample-and-hold or smooth glide, with a seed per modulator
+- **Modulation chain**, where every stage is optional with sensible defaults:
+  **source → slew (attack/release) → moving average (window) → curve and input range → amount → added to the base value**
+- Parameters without modulation cost nothing.
+
+## Rendering
+
+- Layers composite in **16-bit float** buffers.
+- A **project-level "Linear blending" toggle**, on by default, composites in linear light. Turned off, it gives the classic sRGB blending look.
+- Colors are always written as sRGB values in the UI and in scripts.
+- **Preview** plays in real time on a best-effort basis and skips frames when it can't keep up. The audio clock is the master. The preview scale is set manually (full, ½ or ¼); adaptive resolution is a future idea.
+- **Export is offline and deterministic.** It simulates from frame 0 with a fixed timestep and is never tied to wall-clock time, so it can run faster or slower than real time without affecting the output.
+
+## Export
+
+- **Video:** H.264 on the GPU (NVENC) by default, at about 40 Mbps for 1080p30 and 60 Mbps for 60 fps. x264 on the CPU is available as a "max quality" option.
+- **Audio:** MP3 sources are copied into the MP4 unchanged. FLAC sources are encoded as AAC-LC at 384 kbps.
+
+## MVP UI
+
+- A preview canvas with play/pause, scrubbing and preview scale
+- A timeline strip showing the audio waveform, with draggable in/out bars for each layer and a beat/bar grid
+- A layer list for adding, removing, reordering and toggling layers
+- An inspector for the selected layer's parameters and modulation
+
+## Decided by the implementer
+
+These are implementation choices, recorded in ADRs if they turn out to matter:
+- Crate layout
+- Text rendering (cosmic-text/glyphon)
+- FFT size and smoothing defaults
+- UI layout and keyboard shortcuts
+- Test structure
