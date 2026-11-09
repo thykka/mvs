@@ -1,0 +1,17 @@
+[package]
+name = "mvs-app"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mvs"
+path = "src/main.rs"
+
+[dependencies]
+mvs-core.workspace = true
+mvs-script.workspace = true
+eframe.workspace = true
+
+[lints]
+workspace = true

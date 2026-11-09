@@ -1,0 +1,240 @@
+//! Project automation. All check logic lives here so it runs the same way
+//! locally, in git hooks and in any CI. See docs/dev/WORKFLOW.md.
+
+// Tooling measures real elapsed time for test budgets (guardrail #11).
+#![allow(clippy::disallowed_methods)]
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode};
+use std::time::{Duration, Instant};
+
+/// Guardrail #11: test execution time budgets. Compilation is excluded.
+const TIER0_TEST_BUDGET: Duration = Duration::from_secs(30);
+const TIER1_TEST_BUDGET: Duration = Duration::from_secs(120);
+
+type Result<T = ()> = std::result::Result<T, String>;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let result = match args.first().map(String::as_str) {
+        Some("check") => check(),
+        Some("ci") => ci(),
+        Some("dist") => dist(args.get(1).map(String::as_str)),
+        Some("install-hooks") => install_hooks(),
+        _ => {
+            eprintln!(
+                "usage: cargo xtask <command>\n\n\
+                 check          Tier 0: fmt, clippy, unit tests (pre-commit)\n\
+                 ci             Tier 1: integration and determinism tests (pre-push, CI)\n\
+                 dist [TARGET]  release build of the app into dist/\n\
+                 install-hooks  point git at .githooks/"
+            );
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("\nxtask: FAILED: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn check() -> Result {
+    step("fmt", &["fmt", "--all", "--check"])?;
+    step(
+        "clippy",
+        &[
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--quiet",
+            "--",
+            "-D",
+            "warnings",
+        ],
+    )?;
+    step(
+        "build unit tests",
+        &["test", "--workspace", "--lib", "--no-run", "--quiet"],
+    )?;
+    timed_step(
+        "unit tests",
+        &["test", "--workspace", "--lib", "--quiet"],
+        TIER0_TEST_BUDGET,
+    )?;
+    report_todos();
+    Ok(())
+}
+
+fn ci() -> Result {
+    step(
+        "build integration tests",
+        &["test", "--workspace", "--tests", "--no-run", "--quiet"],
+    )?;
+    timed_step(
+        "integration tests",
+        &["test", "--workspace", "--test", "*", "--quiet"],
+        TIER1_TEST_BUDGET,
+    )?;
+    warn_if_status_stale();
+    Ok(())
+}
+
+fn dist(target: Option<&str>) -> Result {
+    let mut args = vec!["build", "--release", "-p", "mvs-app"];
+    if let Some(t) = target {
+        args.extend(["--target", t]);
+    }
+    step("release build", &args)?;
+    let exe = if target.is_some_and(|t| t.contains("windows")) || cfg!(windows) {
+        "mvs.exe"
+    } else {
+        "mvs"
+    };
+    let mut src = root().join("target");
+    if let Some(t) = target {
+        src.push(t);
+    }
+    src.push("release");
+    src.push(exe);
+    let out_dir = root().join("dist");
+    std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
+    std::fs::copy(&src, out_dir.join(exe)).map_err(|e| format!("copy {}: {e}", src.display()))?;
+    println!("xtask: built dist/{exe}");
+    Ok(())
+}
+
+fn install_hooks() -> Result {
+    let ok = Command::new("git")
+        .args(["config", "core.hooksPath", ".githooks"])
+        .current_dir(root())
+        .status()
+        .map_err(|e| e.to_string())?
+        .success();
+    if !ok {
+        return Err("git config failed".into());
+    }
+    println!("xtask: git hooks installed (core.hooksPath = .githooks)");
+    Ok(())
+}
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask lives in the workspace root")
+        .to_path_buf()
+}
+
+fn cargo(args: &[&str]) -> Command {
+    let mut cmd = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    cmd.args(args).current_dir(root());
+    cmd
+}
+
+fn step(name: &str, args: &[&str]) -> Result {
+    println!("xtask: {name}");
+    let status = cargo(args).status().map_err(|e| e.to_string())?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{name} failed"))
+    }
+}
+
+/// Runs a step and kills it if it exceeds `budget`. Exceeding the budget means
+/// the suite must be slimmed down, not the budget raised (see WORKFLOW.md).
+fn timed_step(name: &str, args: &[&str], budget: Duration) -> Result {
+    println!("xtask: {name} (budget {}s)", budget.as_secs());
+    let start = Instant::now();
+    let mut child = cargo(args).spawn().map_err(|e| e.to_string())?;
+    loop {
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            let took = start.elapsed();
+            println!("xtask: {name} took {:.1}s", took.as_secs_f64());
+            if !status.success() {
+                return Err(format!("{name} failed"));
+            }
+            if took > budget {
+                return Err(format!("{name} exceeded its {}s budget", budget.as_secs()));
+            }
+            return Ok(());
+        }
+        if start.elapsed() > budget {
+            let _ = child.kill();
+            return Err(format!(
+                "{name} exceeded its {}s budget and was stopped",
+                budget.as_secs()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Counts `TODO(scope):` markers and lists malformed `TODO`s. Never fails.
+fn report_todos() {
+    let mut scoped = 0;
+    let mut malformed = Vec::new();
+    let mut stack = vec![root().join("crates")];
+    while let Some(dir) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if path.extension().is_some_and(|e| e == "rs" || e == "lua") {
+                let Ok(text) = std::fs::read_to_string(&path) else {
+                    continue;
+                };
+                for (i, line) in text.lines().enumerate() {
+                    for (pos, _) in line.match_indices("TODO") {
+                        if line[pos + 4..].starts_with('(') {
+                            scoped += 1;
+                        } else {
+                            malformed.push(format!("{}:{}", path.display(), i + 1));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("xtask: {scoped} TODO(scope) markers");
+    for m in malformed {
+        println!("xtask: warning: TODO without (scope) at {m}");
+    }
+}
+
+/// Guardrail #12: warns when code changed on this branch but STATUS.md didn't.
+fn warn_if_status_stale() {
+    let git = |args: &[&str]| -> Option<String> {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(root())
+            .output()
+            .ok()?;
+        out.status
+            .success()
+            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+    };
+    let base = git(&["merge-base", "HEAD", "origin/main"])
+        .or_else(|| git(&["merge-base", "HEAD", "main"]));
+    let (Some(base), Some(head)) = (base, git(&["rev-parse", "HEAD"])) else {
+        return;
+    };
+    if base == head {
+        return;
+    }
+    let Some(changed) = git(&["diff", "--name-only", &base, "HEAD"]) else {
+        return;
+    };
+    let code_changed = changed
+        .lines()
+        .any(|f| f.starts_with("crates/") || f.starts_with("xtask/"));
+    let status_changed = changed.lines().any(|f| f == "docs/STATUS.md");
+    if code_changed && !status_changed {
+        println!("xtask: warning: code changed on this branch but docs/STATUS.md did not");
+    }
+}
