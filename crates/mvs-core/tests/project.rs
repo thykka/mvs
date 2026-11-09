@@ -276,6 +276,11 @@ fn current_fixture_is_canonical() {
         fixtures_dir().join(format!("project_v{CURRENT_VERSION}.mvs.json")),
     )
     .unwrap();
+    assert!(
+        !text.contains('\r'),
+        "the fixture has CRLF line endings; .gitattributes should keep it LF. \
+         Re-check it out: delete it, then `git checkout -- crates/mvs-core/tests/fixtures`"
+    );
     let loaded = file::from_json(&text).unwrap();
     assert_eq!(loaded.warnings, vec![]);
     assert_eq!(file::to_json(&loaded.project), text);
