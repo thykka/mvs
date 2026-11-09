@@ -62,3 +62,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-09 (`render/compositor`, reported by the user)
 - What happened: each compositing test created its own wgpu device, and the test harness runs tests on parallel threads. On the GitHub runner, the test binary died with SIGSEGV after 3 of 5 tests. 90 local runs on the same Mesa version (lavapipe and GL) never crashed, so the exact cause is unconfirmed. The fix removed concurrent device creation and teardown: each test process shares one device behind a mutex (`crates/mvs-render/tests/common`), and headless devices skip the GL backend (EGL). The agent had assumed parallel per-test devices were safe because they were locally.
 - Status: open
+
+### workflow: polled CI with stacked sleep timers
+- Count: 1
+- Seen: 2026-11-09 (`render/compositor`, pointed out by the user)
+- What happened: with no way to get a CI completion notification (no PR to subscribe to), the agent polled the Actions API after background `sleep` timers, started new timers before old ones fired, and trusted the API's stale "in progress" status for about 25 minutes after a 3-minute run had finished. It even misreported a step as stuck. Each wakeup cost a turn. Better: CI takes about 3 minutes, so wait once for about that long, or ask the user to say when it's done.
+- Status: open
