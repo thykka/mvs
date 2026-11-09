@@ -44,3 +44,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-09 (`project/project-model`, reported by the user)
 - What happened: `current_fixture_is_canonical` compared the committed fixture byte for byte with `to_json`. It passed on Linux, but Git for Windows' `core.autocrlf` checked the fixture out with CRLF, so the test failed there. CI only runs on Linux, so it couldn't catch this. Fixed with `.gitattributes` (`* text=auto eol=lf`) and a test message that names the cause.
 - Status: open
+
+### workflow: `git branch -d` refused after merging
+- Count: 1
+- Seen: 2026-11-09 (merging `audio/playback`)
+- What happened: a last docs commit was made on the feature branch after its final push, then rebased and fast-forwarded into `main`. `git branch -d` refused because the remote feature branch didn't have that commit, even though `main` did. Checking `git merge-base --is-ancestor <branch> origin/main` and then using `git branch -D` was correct. Pushing the feature branch before merging avoids it.
+- Status: open
