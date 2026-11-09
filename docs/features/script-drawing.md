@@ -42,7 +42,7 @@ Vector mode only:
 | Call | Meaning |
 |---|---|
 | `stroke(width)` | Line width in units (default 1) |
-| `blend(mode)` | `"normal"`, `"add"`, `"screen"` or `"multiply"`, for subsequent draws |
+| `blend(mode)` | `"normal"`, `"add"` or `"screen"`, for subsequent draws (see Vector mode → Blending) |
 | `push()` / `pop()` / `translate(x, y)` / `rotate(a)` / `scale(sx, [sy])` | Transform stack |
 | `fade(amount)` | Multiply the persisted canvas by `1 − amount` (for trails, see below) |
 
@@ -70,6 +70,7 @@ Pixel mode only:
   - Text uses the app's text system, the same as text layers.
 - Tens of thousands of primitives per frame should stay well within the frame budget.
 - Vector mode has no edges setting: content outside the canvas is simply not visible, subject to the layer's clip toggle.
+- **Blending:** `blend()` offers only the modes the GPU's built-in blending does exactly: normal, add and screen. Multiply and difference need the destination's alpha in a way built-in blending can't express, and drawing them exactly would mean grouping shapes into extra passes. The layer itself still composites with any layer blend mode (`compositor.md`). More draw-level modes can be designed later if needed.
 - **Persistence:** by default the canvas clears every frame. With `meta.persist = true`, the canvas texture is kept between frames, and `fade(a)` gives cheap GPU trails.
 
 ### Pixel mode
