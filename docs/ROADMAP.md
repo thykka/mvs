@@ -16,11 +16,11 @@ Each phase begins with a short design interview, and its results are written int
 
 ## Phase 1: MVP
 
-- [ ] `project`: project model, `.mvs.json` save/load, schema version, relative media paths ([spec](features/project-model.md))
-- [ ] `project`: command layer with undo/redo ([spec](features/project-model.md))
+- [x] `project`: project model, `.mvs.json` save/load, schema version, relative media paths ([spec](features/project-model.md))
+- [x] `project`: command layer with undo/redo ([spec](features/project-model.md))
 - [ ] `audio`: MP3/FLAC decoding, playback, audio clock ([spec](features/audio.md))
 - [ ] `audio`: frame-exact analysis (spectrum, waveform, RMS, bands) ([spec](features/audio.md))
-- [ ] `timeline`: duration with head/tail padding, BPM and first-beat offset, beat/bar math ([spec](features/project-model.md))
+- [x] `timeline`: duration with head/tail padding, BPM and first-beat offset, beat/bar math ([spec](features/project-model.md))
 - [ ] `render`: compositor (16F buffers, linear blending toggle, opacity, blend modes, transform, fades, empty effect stack) ([spec](features/compositor.md))
 - [ ] `ui`: app shell (preview canvas, play/pause/scrub, preview scale, frame skipping) ([spec](features/preview-playback.md))
 - [ ] `image-layers`: image layer with contain/cover/stretch/blur-extend/mirror-extend ([spec](features/compositor.md))

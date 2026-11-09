@@ -41,6 +41,7 @@ One plain-data project model that all other features read, saved as human-readab
   "tempo": { "bpm": 120.0, "first_beat": 0.0, "beats_per_bar": 4 },
   "analysis": { "bass_mid_hz": 250.0, "mid_treble_hz": 4000.0 },
   "export": { "encoder": "nvenc" },
+  "next_layer_id": 2,
   "layers": [
     {
       "id": 1,
@@ -62,9 +63,13 @@ One plain-data project model that all other features read, saved as human-readab
 
 - **Layer order** is array order, bottom to top.
 - **Layer IDs** are a per-project counter. They're never reused, and commands and modulation refer to layers by ID.
+  - The counter is saved as `next_layer_id`, so IDs stay unique across save and load. A file without it starts the counter above its highest ID.
+  - Allocating an ID (`Project::alloc_layer_id`) isn't a command and isn't undone, which is what keeps undo from handing an ID out twice. `AddLayer` only accepts an allocated, unused ID.
 - **`seed`** is chosen randomly when the layer is created, then stored. All of the layer's randomness derives from it, so determinism holds after save and load.
 - **Parameter paths** are strings such as `compositing.opacity`, `content.blur` or `content.params.count`. Modulation and commands use them to name a parameter.
 - **Media paths** are stored relative to the project file's folder, always with `/`. Absolute paths are accepted on load but rewritten to relative paths on save when possible.
+  - "Save as" to another folder rebases relative paths onto the new folder (falling back to absolute paths across drives).
+  - If saving rewrote any path, the undo history is cleared, because its commands hold the old paths.
 - **Missing media doesn't stop loading.** The layer renders a placeholder and the UI shows a warning.
 - **Versioning:**
   - A newer `version` than the app knows is refused with a clear message.
@@ -81,7 +86,8 @@ One plain-data project model that all other features read, saved as human-readab
   - `SetTiming { id, timing }`
   - `SetModulation { layer, path, Option<Modulator> }`
   - `SetProjectSetting { path, value }`
-  - `Batch(Vec<Command>)`
+  - `Batch(Vec<Command>)`, all or nothing: if one command fails, the earlier ones are rolled back.
+- **A command that fails changes nothing** and returns an error. `SetParam` only sets paths that exist, and the result must still be a valid layer. Under `content.params` it may add a missing entry, and `null` removes one (back to the script's default). Timing and modulation have their own commands, and `SetProjectSetting` can't touch `layers` or `next_layer_id`.
 - **Coalescing:** the UI marks a gesture's start and end, for example a slider drag. All commands inside one gesture become a single undo step.
 - **Only project data is undoable.** Selection, playhead, preview scale and panel layout aren't.
 - A new command clears the redo stack. History is capped at 1000 steps.
