@@ -4,7 +4,7 @@
 //! same frame of a full run. Needs a GPU adapter (lavapipe in CI).
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::MutexGuard;
 
 use mvs_core::determinism::hash_bytes;
 use mvs_core::project::{BlendMode, Content, Fit, ImageContent, Layer, LayerId, Project};
@@ -16,19 +16,9 @@ use mvs_render::readback::Frame;
 
 const FRAMES: u64 = 30;
 
-/// One device per test process, behind a lock: tests run on parallel
-/// threads, and software drivers don't survive concurrent device setup
-/// (`docs/dev/LESSONS.md`).
+/// The test process's one device ([`Gpu::shared_for_tests`]).
 fn gpu() -> MutexGuard<'static, Gpu> {
-    static GPU: OnceLock<Mutex<Gpu>> = OnceLock::new();
-    GPU.get_or_init(|| {
-        Mutex::new(
-            Gpu::headless()
-                .expect("the GPU tests need an adapter (install mesa-vulkan-drivers on Linux)"),
-        )
-    })
-    .lock()
-    .unwrap_or_else(PoisonError::into_inner)
+    Gpu::shared_for_tests()
 }
 
 #[derive(Default)]

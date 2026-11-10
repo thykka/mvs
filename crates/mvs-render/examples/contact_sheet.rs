@@ -17,6 +17,9 @@
 //!      border, a grid, a red circle in the middle and a corner marker
 //!      (yellow, top left), so crops and reflections are easy to see.
 
+// Guardrail #18: a tool that owns its process opens its own device.
+#![allow(clippy::disallowed_methods)]
+
 use std::path::{Path, PathBuf};
 
 use std::sync::Arc;

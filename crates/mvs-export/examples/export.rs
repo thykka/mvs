@@ -3,7 +3,8 @@
 //! Uses `ffmpeg` from PATH; without an encoder argument, NVENC if ffmpeg
 //! lists it, x264 otherwise.
 
-// Wall-clock time only reports how long the export took.
+// Wall-clock time only reports how long the export took; and as a tool that
+// owns its process, it opens its own GPU device (guardrail #18).
 #![allow(clippy::disallowed_methods)]
 
 use std::path::{Path, PathBuf};
