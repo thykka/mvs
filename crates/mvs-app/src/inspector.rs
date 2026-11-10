@@ -1,0 +1,709 @@
+//! The inspector (`features/layer-list-inspector.md` → Inspector core): every
+//! parameter of the selected layer, in sections, with reset buttons.
+//!
+//! Fields read and write the layer through its JSON form, by parameter path
+//! (`compositing.opacity`), the same paths `Command::SetParam` takes. The
+//! panel only reports what the user did as [`Edit`]s; the app turns them into
+//! commands and gestures.
+
+use std::ops::RangeInclusive;
+
+use eframe::egui;
+use egui::ecolor::Hsva;
+use mvs_core::color::parse_hex;
+use mvs_core::project::{
+    Content, FontRef, ImageContent, Layer, MAX_EFFECT_SIZE, MAX_TEXT_SIZE, ScriptContent,
+    TextContent,
+};
+use mvs_core::rng::SeededRng;
+use serde_json::Value;
+
+/// Something the user did in the inspector.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Edit {
+    /// A gesture starts (a drag, a focused text field, a held color picker):
+    /// the edits until [`Edit::End`] are one undo step.
+    Begin,
+    End,
+    /// Sets the value at a parameter path of the inspected layer.
+    Set(String, Value),
+    /// Gives the layer a new random seed.
+    Randomize,
+    /// Picks a new file for the layer's media (`content.path`).
+    Replace,
+}
+
+/// The largest seed the seed field shows exactly: its drag field works in
+/// `f64`.
+pub const MAX_SEED: u64 = (1 << 53) - 1;
+
+/// A fresh seed for **Randomize**: the clock mixed through SplitMix64, kept
+/// at or below [`MAX_SEED`]. It doesn't affect determinism: the seed is
+/// stored, and rendering only reads the stored value.
+#[allow(clippy::disallowed_methods)] // UI: the clock only picks a value to store.
+pub fn new_seed() -> u64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    seed_from(nanos)
+}
+
+/// The seed for a clock reading: SplitMix64 of it, masked to [`MAX_SEED`].
+pub fn seed_from(entropy: u64) -> u64 {
+    SeededRng::new(entropy).next_u64() & MAX_SEED
+}
+
+/// A color as the project stores it: `#rrggbb`, or `#rrggbbaa` when it isn't
+/// opaque.
+pub fn to_hex([r, g, b, a]: [u8; 4]) -> String {
+    if a == 255 {
+        format!("#{r:02x}{g:02x}{b:02x}")
+    } else {
+        format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+    }
+}
+
+/// The bytes of a `#rrggbb[aa]` color, straight alpha.
+pub fn hex_bytes(hex: &str) -> Option<[u8; 4]> {
+    parse_hex(hex).map(|c| c.map(|v| (v * 255.0).round() as u8))
+}
+
+/// The value at a dotted parameter path, such as `compositing.opacity`.
+pub fn value_at<'a>(json: &'a Value, path: &str) -> Option<&'a Value> {
+    path.split('.').try_fold(json, |v, key| v.get(key))
+}
+
+/// The model's defaults for a layer of the same content type as `layer`:
+/// what **reset** restores. Seed 1, like new layers.
+pub fn defaults_for(layer: &Layer) -> Layer {
+    let content = match &layer.content {
+        Content::Image(_) => Content::Image(ImageContent::default()),
+        Content::Text(_) => Content::Text(TextContent::default()),
+        Content::Script(_) => Content::Script(ScriptContent::default()),
+    };
+    Layer::new(layer.id, "", 1, content)
+}
+
+/// How a number shows: stored × `factor`, with a suffix.
+#[derive(Clone, Copy)]
+struct Unit {
+    factor: f64,
+    suffix: &'static str,
+    decimals: usize,
+    speed: f64,
+}
+
+const PERCENT: Unit = Unit {
+    factor: 100.0,
+    suffix: " %",
+    decimals: 1,
+    speed: 0.5,
+};
+const DEGREES: Unit = Unit {
+    factor: 1.0,
+    suffix: "°",
+    decimals: 1,
+    speed: 0.5,
+};
+const UNITS: Unit = Unit {
+    factor: 1.0,
+    suffix: " u",
+    decimals: 1,
+    speed: 0.5,
+};
+const TIMES: Unit = Unit {
+    factor: 1.0,
+    suffix: "×",
+    decimals: 2,
+    speed: 0.01,
+};
+
+/// Option lists for the dropdowns: the serde names of each enum's variants.
+/// Shown with spaces for underscores.
+pub const BLEND_MODES: &[&str] = &["normal", "add", "screen", "multiply", "difference"];
+pub const FITS: &[&str] = &[
+    "contain",
+    "cover",
+    "stretch",
+    "blur_extend",
+    "mirror_extend",
+];
+pub const ALIGNS: &[&str] = &["left", "center", "right"];
+pub const ANCHORS: &[&str] = &[
+    "top_left",
+    "top",
+    "top_right",
+    "left",
+    "center",
+    "right",
+    "bottom_left",
+    "bottom",
+    "bottom_right",
+];
+
+/// The inspector's own UI state.
+#[derive(Default)]
+pub struct Inspector {
+    /// The text field that holds the open gesture.
+    text_focus: Option<egui::Id>,
+    /// The hex color field being typed in, with its text so far: it may not
+    /// be a valid color yet.
+    hex: Option<(egui::Id, String)>,
+    /// A color picker change while the pointer is held opened a gesture.
+    picker_held: bool,
+    /// Focus the text content field on its next frame (after Add text).
+    focus_text: bool,
+}
+
+impl Inspector {
+    /// Focuses the text content field when the next text layer shows, with
+    /// its text selected.
+    pub fn focus_text(&mut self) {
+        self.focus_text = true;
+    }
+
+    /// Shows the layer's sections, or nothing without one. Returns what the
+    /// user did.
+    pub fn show(
+        &mut self,
+        ui: &mut egui::Ui,
+        layer: Option<&Layer>,
+        media_error: Option<String>,
+    ) -> Vec<Edit> {
+        let mut edits = Vec::new();
+        // Before the fields too, so a button clicked after leaving a text
+        // field isn't part of its undo step.
+        self.finish_gestures(ui, &mut edits);
+        if let Some(layer) = layer {
+            let json = serde_json::to_value(layer).unwrap_or_default();
+            let defaults = serde_json::to_value(defaults_for(layer)).unwrap_or_default();
+            let mut f = Fields {
+                state: self,
+                json: &json,
+                defaults: &defaults,
+                salt: layer.id.0,
+                edits: &mut edits,
+                field_width: 0.0,
+            };
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| f.sections(ui, layer, media_error));
+        }
+        self.finish_gestures(ui, &mut edits);
+        edits
+    }
+
+    /// Ends a text field's gesture when it lost focus (on Enter, a click
+    /// elsewhere, or because the field is gone), and a color picker's when
+    /// the pointer is released.
+    fn finish_gestures(&mut self, ui: &egui::Ui, edits: &mut Vec<Edit>) {
+        if let Some(id) = self.text_focus
+            && !ui.memory(|m| m.has_focus(id))
+        {
+            self.text_focus = None;
+            self.hex = None;
+            edits.push(Edit::End);
+        }
+        if self.picker_held && !ui.input(|i| i.pointer.any_down()) {
+            self.picker_held = false;
+            edits.push(Edit::End);
+        }
+    }
+}
+
+/// The width of the label column.
+const LABEL_WIDTH: f32 = 76.0;
+/// The width of the reset column.
+const RESET_WIDTH: f32 = 40.0;
+const COLUMN_GAP: f32 = 8.0;
+
+/// One frame's fields of one layer.
+struct Fields<'a> {
+    state: &'a mut Inspector,
+    json: &'a Value,
+    defaults: &'a Value,
+    /// Keeps widget IDs apart between layers, so a field's focus and drag
+    /// end when the selection changes.
+    salt: u64,
+    edits: &'a mut Vec<Edit>,
+    /// The field column's width in the current grid, so every section's
+    /// reset buttons line up on the right.
+    field_width: f32,
+}
+
+impl Fields<'_> {
+    fn sections(&mut self, ui: &mut egui::Ui, layer: &Layer, media_error: Option<String>) {
+        // Every grid is indented once. A margin below the available width
+        // keeps the grids from pushing the resizable panel wider.
+        let fixed = ui.spacing().indent + LABEL_WIDTH + RESET_WIDTH + 2.0 * COLUMN_GAP + 16.0;
+        self.field_width = (ui.available_width() - fixed).max(100.0);
+        ui.indent("layer", |ui| {
+            ui.strong("Layer");
+            self.grid(ui, "layer", |f, ui| {
+                f.row(ui, "Name", None, |f, ui| f.text(ui, "name", false));
+                f.checkbox(ui, "Enabled", "enabled");
+                f.row(ui, "Seed", Some("seed"), |f, ui| f.seed(ui));
+            });
+        });
+        // TODO(ui): the Timing section, with the time fields.
+        self.section(ui, "Compositing", |f, ui| {
+            let opacity = Some(0.0..=1.0);
+            f.param(ui, "Opacity", "compositing.opacity", PERCENT, opacity);
+            f.choice(ui, "Blend", "compositing.blend", BLEND_MODES);
+            f.checkbox(ui, "Clip", "compositing.clip");
+            let tr = "compositing.transform";
+            f.param(ui, "X", &format!("{tr}.x"), UNITS, None);
+            f.param(ui, "Y", &format!("{tr}.y"), UNITS, None);
+            f.param(ui, "Scale", &format!("{tr}.scale"), PERCENT, None);
+            f.param(ui, "Rotation", &format!("{tr}.rotation"), DEGREES, None);
+            f.param(ui, "Anchor x", &format!("{tr}.anchor_x"), PERCENT, None);
+            f.param(ui, "Anchor y", &format!("{tr}.anchor_y"), PERCENT, None);
+        });
+        self.section(ui, "Content", |f, ui| match &layer.content {
+            Content::Image(_) => {
+                f.media(ui, "Image", media_error);
+                f.choice(ui, "Fit", "content.fit", FITS);
+                let blur = Some(0.0..=MAX_EFFECT_SIZE);
+                f.param(ui, "Blur", "content.blur", UNITS, blur);
+                f.param(ui, "Dim", "content.dim", PERCENT, Some(0.0..=1.0));
+            }
+            Content::Script(_) => {
+                // TODO(script): the script's params.
+                f.media(ui, "Script", media_error);
+            }
+            Content::Text(text) => f.text_content(ui, text),
+        });
+    }
+
+    fn text_content(&mut self, ui: &mut egui::Ui, text: &TextContent) {
+        self.row(ui, "Text", None, |f, ui| f.text(ui, "content.text", true));
+        // TODO(ui): the searchable font family dropdown (text inspector).
+        self.row(ui, "Font", None, |_, ui| {
+            match &text.font {
+                FontRef::Family(name) => ui.label(name),
+                FontRef::File(path) => ui.label(path).on_hover_text("A font file"),
+            };
+        });
+        self.integer(ui, "Weight", "content.weight", 1..=1000);
+        self.checkbox(ui, "Italic", "content.italic");
+        let size = Some(1.0..=MAX_TEXT_SIZE);
+        self.param(ui, "Size", "content.size", UNITS, size);
+        let line_height = Some(0.1..=10.0);
+        self.param(ui, "Line height", "content.line_height", TIMES, line_height);
+        self.color(ui, "Color", "content.color");
+        self.choice(ui, "Align", "content.align", ALIGNS);
+        self.choice(ui, "Anchor", "content.anchor", ANCHORS);
+        self.param(ui, "Offset x", "content.offset_x", UNITS, None);
+        self.param(ui, "Offset y", "content.offset_y", UNITS, None);
+        let effect = Some(0.0..=MAX_EFFECT_SIZE);
+        let offset = Some(-MAX_EFFECT_SIZE..=MAX_EFFECT_SIZE);
+        self.checkbox(ui, "Outline", "content.outline.enabled");
+        let width = "content.outline.width";
+        self.param(ui, "   width", width, UNITS, effect.clone());
+        self.color(ui, "   color", "content.outline.color");
+        self.checkbox(ui, "Shadow", "content.shadow.enabled");
+        self.param(ui, "   x", "content.shadow.x", UNITS, offset.clone());
+        self.param(ui, "   y", "content.shadow.y", UNITS, offset);
+        self.param(ui, "   blur", "content.shadow.blur", UNITS, effect);
+        self.color(ui, "   color", "content.shadow.color");
+    }
+
+    /// A collapsible section, open by default.
+    fn section(
+        &mut self,
+        ui: &mut egui::Ui,
+        title: &str,
+        add: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
+        ui.add_space(4.0);
+        egui::CollapsingHeader::new(egui::RichText::new(title).strong())
+            .id_salt(title)
+            .default_open(true)
+            .show(ui, |ui| self.grid(ui, title, add));
+    }
+
+    /// The label, field and reset columns.
+    fn grid(&mut self, ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut Self, &mut egui::Ui)) {
+        egui::Grid::new(("inspector", name))
+            .num_columns(3)
+            .spacing([COLUMN_GAP, 4.0])
+            .show(ui, |ui| add(self, ui));
+    }
+
+    /// One grid row: the label, the field in a column of fixed width, and
+    /// reset for `reset` (a parameter path) when given.
+    fn row(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: &str,
+        reset: Option<&str>,
+        field: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
+        let height = ui.spacing().interact_size.y;
+        let left = egui::Layout::left_to_right(egui::Align::Center);
+        ui.allocate_ui_with_layout(egui::vec2(LABEL_WIDTH, height), left, |ui| {
+            ui.set_min_width(LABEL_WIDTH);
+            ui.add(egui::Label::new(label).truncate());
+        });
+        ui.vertical(|ui| {
+            ui.set_width(self.field_width);
+            ui.horizontal(|ui| field(self, ui));
+        });
+        if let Some(path) = reset {
+            self.reset(ui, path);
+        }
+        ui.end_row();
+    }
+
+    fn id(&self, path: &str) -> egui::Id {
+        egui::Id::unique(("inspector", self.salt, path))
+    }
+
+    fn get(&self, path: &str) -> &Value {
+        value_at(self.json, path).unwrap_or(&Value::Null)
+    }
+
+    fn set(&mut self, path: &str, value: Value) {
+        if *self.get(path) != value {
+            self.edits.push(Edit::Set(path.into(), value));
+        }
+    }
+
+    /// The reset button: restores the model's default, disabled when the
+    /// value already is the default.
+    fn reset(&mut self, ui: &mut egui::Ui, path: &str) {
+        let default = value_at(self.defaults, path)
+            .cloned()
+            .unwrap_or(Value::Null);
+        let differs = *self.get(path) != default;
+        if ui
+            .add_enabled(differs, egui::Button::new("reset").small())
+            .on_hover_text(format!("Back to the default, {}", show_default(&default)))
+            .clicked()
+        {
+            self.set(path, default);
+        }
+    }
+
+    /// A drag field's edits: one undo step per drag.
+    fn drag_edits(&mut self, resp: &egui::Response, path: &str, value: Option<Value>) {
+        if resp.drag_started() {
+            self.edits.push(Edit::Begin);
+        }
+        if let Some(value) = value.filter(|_| resp.changed()) {
+            self.set(path, value);
+        }
+        if resp.drag_stopped() {
+            self.edits.push(Edit::End);
+        }
+    }
+
+    /// A number field of a modulatable parameter: a drag field in display
+    /// units, then reset. Every such field goes through here, so modulation
+    /// can add its button in one place.
+    // TODO(modulation): the modulation button.
+    fn param(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: &str,
+        path: &str,
+        unit: Unit,
+        range: Option<RangeInclusive<f64>>,
+    ) {
+        self.row(ui, label, Some(path), |f, ui| {
+            let stored = f.get(path).as_f64().unwrap_or_default();
+            let mut shown = stored * unit.factor;
+            let mut drag = egui::DragValue::new(&mut shown)
+                .speed(unit.speed)
+                .max_decimals(unit.decimals)
+                .suffix(unit.suffix)
+                .clamp_existing_to_range(false);
+            if let Some(r) = &range {
+                drag = drag.range(r.start() * unit.factor..=r.end() * unit.factor);
+            }
+            let resp = ui.add(drag).on_hover_text("Drag, or double-click to type");
+            let value = shown / unit.factor;
+            f.drag_edits(&resp, path, value.is_finite().then(|| value.into()));
+        });
+    }
+
+    /// An integer drag field (not modulatable), then reset.
+    fn integer(&mut self, ui: &mut egui::Ui, label: &str, path: &str, range: RangeInclusive<u64>) {
+        self.row(ui, label, Some(path), |f, ui| {
+            let mut v = f.get(path).as_u64().unwrap_or_default();
+            let resp = ui.add(
+                egui::DragValue::new(&mut v)
+                    .range(range)
+                    .speed(1.0)
+                    .clamp_existing_to_range(false),
+            );
+            f.drag_edits(&resp, path, Some(v.into()));
+        });
+    }
+
+    /// The seed field with Randomize.
+    fn seed(&mut self, ui: &mut egui::Ui) {
+        let mut v = self.get("seed").as_u64().unwrap_or_default();
+        let resp = ui.add(
+            egui::DragValue::new(&mut v)
+                .range(0..=MAX_SEED)
+                .speed(1.0)
+                .clamp_existing_to_range(false),
+        );
+        self.drag_edits(&resp, "seed", Some(v.into()));
+        if ui
+            .small_button("Randomize")
+            .on_hover_text("A new random seed: all of the layer's randomness derives from it")
+            .clicked()
+        {
+            self.edits.push(Edit::Randomize);
+        }
+    }
+
+    fn checkbox(&mut self, ui: &mut egui::Ui, label: &str, path: &str) {
+        self.row(ui, label, Some(path), |f, ui| {
+            let mut on = f.get(path).as_bool().unwrap_or_default();
+            if ui.checkbox(&mut on, "").changed() {
+                f.set(path, on.into());
+            }
+        });
+    }
+
+    /// A dropdown of serde names.
+    fn choice(&mut self, ui: &mut egui::Ui, label: &str, path: &str, options: &[&str]) {
+        self.row(ui, label, Some(path), |f, ui| {
+            let current = f.get(path).as_str().unwrap_or_default().to_owned();
+            let mut picked = None;
+            egui::ComboBox::from_id_salt(f.id(path))
+                .selected_text(option_label(&current))
+                .show_ui(ui, |ui| {
+                    for &option in options {
+                        if ui
+                            .selectable_label(option == current, option_label(option))
+                            .clicked()
+                        {
+                            picked = Some(option);
+                        }
+                    }
+                });
+            if let Some(option) = picked {
+                f.set(path, option.into());
+            }
+        });
+    }
+
+    /// Starts the gesture of a focused text field, once per focus.
+    fn track_focus(&mut self, ui: &egui::Ui, id: egui::Id) {
+        if ui.memory(|m| m.has_focus(id)) && self.state.text_focus != Some(id) {
+            self.state.text_focus = Some(id);
+            self.edits.push(Edit::Begin);
+        }
+    }
+
+    /// A text field (the name, the text content): live while typing, one
+    /// undo step per focus. In the multi-line field Enter adds a newline and
+    /// Ctrl+Enter commits.
+    fn text(&mut self, ui: &mut egui::Ui, path: &str, multiline: bool) {
+        let id = self.id(path);
+        let mut text = self.get(path).as_str().unwrap_or_default().to_owned();
+        if multiline
+            && ui.memory(|m| m.has_focus(id))
+            && ui.input_mut(|i| i.consume_key(egui::Modifiers::COMMAND, egui::Key::Enter))
+        {
+            ui.memory_mut(|m| m.surrender_focus(id));
+        }
+        let edit = if multiline {
+            egui::TextEdit::multiline(&mut text)
+                .desired_rows(3)
+                .hint_text("Enter adds a line; Ctrl+Enter finishes")
+        } else {
+            egui::TextEdit::singleline(&mut text)
+        };
+        let mut out = edit.id(id).desired_width(f32::INFINITY).show(ui);
+        if multiline && std::mem::take(&mut self.state.focus_text) {
+            out.state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::select_all_str(&text)));
+            out.state.store(ui.ctx(), id);
+            out.response.request_focus();
+        }
+        self.track_focus(ui, id);
+        if out.response.changed() {
+            self.set(path, text.into());
+        }
+    }
+
+    /// A color: a swatch that opens the picker (with alpha) and a hex field,
+    /// both editing the same `#rrggbb[aa]`, then reset.
+    fn color(&mut self, ui: &mut egui::Ui, label: &str, path: &str) {
+        self.row(ui, label, Some(path), |f, ui| f.color_field(ui, path));
+    }
+
+    fn color_field(&mut self, ui: &mut egui::Ui, path: &str) {
+        let stored = self.get(path).as_str().unwrap_or_default().to_owned();
+        let bytes = hex_bytes(&stored).unwrap_or([0, 0, 0, 255]);
+        let mut hsva = Hsva::from_srgba_unmultiplied(bytes);
+        let resp = ui
+            .push_id(self.id(path), |ui| {
+                egui::color_picker::color_edit_button_hsva(
+                    ui,
+                    &mut hsva,
+                    egui::color_picker::Alpha::OnlyBlend,
+                )
+            })
+            .inner;
+        if resp.changed() {
+            let hex = to_hex(hsva.to_srgba_unmultiplied());
+            if hex_bytes(&hex) != Some(bytes) {
+                // A drag in the picker is one undo step.
+                if ui.input(|i| i.pointer.any_down()) && !self.state.picker_held {
+                    self.state.picker_held = true;
+                    self.edits.push(Edit::Begin);
+                }
+                self.set(path, hex.into());
+            }
+        }
+        let id = self.id(&format!("{path}#hex"));
+        let focused = ui.memory(|m| m.has_focus(id));
+        let mut text = match &self.state.hex {
+            Some((hex_id, text)) if *hex_id == id && focused => text.clone(),
+            _ => stored,
+        };
+        let resp = ui.add(
+            egui::TextEdit::singleline(&mut text)
+                .id(id)
+                .desired_width(90.0)
+                .font(egui::TextStyle::Monospace),
+        );
+        self.track_focus(ui, id);
+        if ui.memory(|m| m.has_focus(id)) {
+            self.state.hex = Some((id, text.clone()));
+        }
+        if resp.changed() && parse_hex(text.trim()).is_some() {
+            self.set(path, text.trim().to_lowercase().into());
+        }
+    }
+
+    /// A media path, read-only, with Replace… and the `error` the list row
+    /// shows. No reset.
+    fn media(&mut self, ui: &mut egui::Ui, label: &str, error: Option<String>) {
+        let path = self
+            .get("content.path")
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        self.row(ui, label, None, |f, ui| {
+            if ui
+                .button("Replace…")
+                .on_hover_text("Pick another file")
+                .clicked()
+            {
+                f.edits.push(Edit::Replace);
+            }
+            if let Some(error) = error {
+                ui.colored_label(ui.visuals().error_fg_color, "error")
+                    .on_hover_text(error);
+            }
+            ui.add(egui::Label::new(&path).truncate())
+                .on_hover_text(&path);
+        });
+    }
+}
+
+/// A serde name as a dropdown shows it: `blur_extend` → `blur extend`.
+fn option_label(name: &str) -> String {
+    name.replace('_', " ")
+}
+
+/// A default value for the reset button's tooltip.
+fn show_default(v: &Value) -> String {
+    match v {
+        Value::String(s) => option_label(s),
+        other => other.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mvs_core::project::{BlendMode, Fit, LayerId, TextAlign, TextAnchor};
+
+    macro_rules! all_parse {
+        ($ty:ty, $options:expr) => {
+            for o in $options {
+                serde_json::from_value::<$ty>(Value::from(*o))
+                    .unwrap_or_else(|e| panic!("{o:?} isn't a variant: {e}"));
+            }
+        };
+    }
+
+    #[test]
+    fn dropdown_options_are_variants() {
+        all_parse!(BlendMode, BLEND_MODES);
+        all_parse!(Fit, FITS);
+        all_parse!(TextAlign, ALIGNS);
+        all_parse!(TextAnchor, ANCHORS);
+        assert_eq!(FITS.len(), 5);
+        assert_eq!(ANCHORS.len(), 9);
+        assert_eq!(option_label("blur_extend"), "blur extend");
+    }
+
+    #[test]
+    fn hex_round_trips() {
+        assert_eq!(to_hex([255, 0, 128, 255]), "#ff0080");
+        assert_eq!(to_hex([0, 0, 0, 0xb3]), "#000000b3");
+        for hex in ["#ff0080", "#000000b3", "#12345678"] {
+            assert_eq!(to_hex(hex_bytes(hex).unwrap()), hex);
+        }
+        assert_eq!(hex_bytes("#FFFFFF"), Some([255; 4]));
+        assert_eq!(hex_bytes("white"), None);
+    }
+
+    #[test]
+    fn values_by_path() {
+        let layer = Layer::new(LayerId(3), "a", 9, Content::Text(TextContent::default()));
+        let json = serde_json::to_value(&layer).unwrap();
+        assert_eq!(
+            value_at(&json, "compositing.transform.scale"),
+            Some(&Value::from(1.0))
+        );
+        assert_eq!(
+            value_at(&json, "content.shadow.color"),
+            Some(&Value::from("#000000b3"))
+        );
+        assert_eq!(value_at(&json, "content.nope"), None);
+        assert_eq!(value_at(&json, "seed"), Some(&Value::from(9)));
+    }
+
+    #[test]
+    fn defaults_keep_the_content_type() {
+        let mut layer = Layer::new(
+            LayerId(3),
+            "bg",
+            77,
+            Content::Image(ImageContent {
+                path: "bg.png".into(),
+                fit: Fit::Cover,
+                ..ImageContent::default()
+            }),
+        );
+        layer.compositing.opacity = 0.5;
+        let d = defaults_for(&layer);
+        assert_eq!(d.seed, 1);
+        assert_eq!(d.compositing.opacity, 1.0);
+        let Content::Image(img) = d.content else {
+            panic!("not an image");
+        };
+        assert_eq!(img.fit, Fit::Contain);
+    }
+
+    #[test]
+    fn seeds_stay_exact_in_the_field() {
+        for e in [0, 1, 42, u64::MAX] {
+            let s = seed_from(e);
+            assert!(s <= MAX_SEED);
+            assert_eq!(s as f64 as u64, s);
+        }
+        assert_ne!(seed_from(1), seed_from(2));
+    }
+}

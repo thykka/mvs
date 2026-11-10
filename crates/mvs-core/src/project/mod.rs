@@ -20,7 +20,10 @@ use crate::time::Timing;
 pub use command::{Command, CommandError};
 pub use file::{LoadError, Loaded, Warning};
 pub use history::Document;
-pub use text::{DEFAULT_FAMILY, FontRef, Outline, Shadow, TextAlign, TextAnchor, TextContent};
+pub use text::{
+    DEFAULT_FAMILY, FontRef, MAX_EFFECT_SIZE, MAX_TEXT_SIZE, Outline, Shadow, TextAlign,
+    TextAnchor, TextContent,
+};
 
 /// A modulator, stored as plain JSON until the modulation feature gives it a
 /// type (`features/modulation.md` → Data model).

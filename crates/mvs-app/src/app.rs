@@ -1,8 +1,8 @@
 //! The app shell (`features/preview-playback.md`): the preview canvas, the
 //! transport bar with the scrub waveform, the stats readout and the keyboard
-//! shortcuts, and the right-hand panel with the layer list
-//! (`features/layer-list-inspector.md`). The inspector and timeline strip
-//! dock around it later.
+//! shortcuts, and the right-hand panel with the layer list above the
+//! inspector (`features/layer-list-inspector.md`). The timeline strip docks
+//! around it later.
 
 use std::path::{Path, PathBuf};
 
@@ -22,9 +22,10 @@ use mvs_render::{PreviewScale, RenderSize, Scene};
 use crate::export_ui::{Action, ExportContext, ExportUi};
 use crate::families::Families;
 use crate::images::ImageCache;
+use crate::inspector::{Edit, Inspector, new_seed};
 use crate::layer_list::{
-    LayerList, ListAction, Move, duplicate_name, image_layer_name, insert_index, move_target,
-    native_scale, selection_after,
+    LayerList, ListAction, Move, duplicate_name, image_layer_name, insert_index, layer_error,
+    move_target, native_scale, selection_after,
 };
 use crate::media::{FontFiles, Media};
 use crate::position::{bar_beat, beat_step, drag_time, timecode};
@@ -82,6 +83,7 @@ pub struct App {
     /// The selected layer: app state, not undoable, not saved.
     selected: Option<LayerId>,
     layer_list: LayerList,
+    inspector: Inspector,
     families: Families,
     /// The last frame a scrub snippet was requested for.
     scrub_frame: Option<u64>,
@@ -118,6 +120,7 @@ impl App {
             stats: Stats::default(),
             selected: None,
             layer_list: LayerList::default(),
+            inspector: Inspector::default(),
             families: Families::scan(),
             scrub_frame: None,
             drag_t: None,
@@ -164,6 +167,7 @@ impl App {
         // The topmost layer, or nothing without layers.
         self.selected = self.doc.project().layers.last().map(|l| l.id);
         self.layer_list = LayerList::default();
+        self.inspector = Inspector::default();
         self.project_path = is_project.then_some(path);
         self.base_dir = dir;
         self.images = ImageCache::default();
@@ -559,7 +563,7 @@ impl App {
             ListAction::AddImage => self.add_image(),
             ListAction::AddText => {
                 let id = self.doc.alloc_layer_id();
-                // TODO(ui): focus the inspector's text field.
+                self.inspector.focus_text();
                 self.add_layer(Layer::new(
                     id,
                     "Text",
@@ -656,18 +660,93 @@ impl App {
         self.add_layer(layer);
     }
 
-    /// The right-hand panel: the layer list.
+    /// The right-hand panel: the layer list above the inspector, with a
+    /// draggable split. Without layers, only the list's Add buttons.
     fn layer_panel(&mut self, ui: &mut egui::Ui) {
-        let actions = self.layer_list.show(
-            ui,
-            self.doc.project(),
-            self.selected,
-            &self.images,
-            &self.families,
-        );
-        for action in actions {
-            self.list_action(action);
+        let show_list = |app: &mut Self, ui: &mut egui::Ui| {
+            let actions = app.layer_list.show(
+                ui,
+                app.doc.project(),
+                app.selected,
+                &app.images,
+                &app.families,
+            );
+            for action in actions {
+                app.list_action(action);
+            }
+        };
+        if self.doc.project().layers.is_empty() {
+            show_list(self, ui);
+            // Ends a text field's gesture if its layer just went away.
+            let edits = self.inspector.show(ui, None, None);
+            self.inspector_edits(edits);
+            return;
         }
+        // TODO(ui): keep the split in app settings.
+        let max = (ui.available_height() - 120.0).max(80.0);
+        egui::Panel::top("layer_list")
+            .resizable(true)
+            .default_size(240.0)
+            .size_range(80.0..=max)
+            .show(ui, |ui| show_list(self, ui));
+        egui::CentralPanel::default().show(ui, |ui| {
+            let project = self.doc.project();
+            let layer = self.selected.and_then(|id| project.layer(id));
+            let error = layer.and_then(|l| layer_error(l, &self.images, &self.families));
+            let edits = self.inspector.show(ui, layer, error);
+            self.inspector_edits(edits);
+        });
+    }
+
+    /// Turns the inspector's edits into commands on the selected layer.
+    fn inspector_edits(&mut self, edits: Vec<Edit>) {
+        for edit in edits {
+            let cmd = match edit {
+                Edit::Begin => {
+                    self.doc.begin_gesture();
+                    continue;
+                }
+                Edit::End => {
+                    self.doc.end_gesture();
+                    continue;
+                }
+                Edit::Set(path, value) => (path, value),
+                Edit::Randomize => ("seed".into(), new_seed().into()),
+                Edit::Replace => match self.pick_replacement() {
+                    Some(path) => ("content.path".into(), path.into()),
+                    None => continue,
+                },
+            };
+            let Some(layer) = self.selected else {
+                continue;
+            };
+            let (path, value) = cmd;
+            if let Err(e) = self.doc.apply(Command::SetParam { layer, path, value }) {
+                self.messages = vec![format!("Not changed: {e}")];
+            }
+        }
+    }
+
+    /// Replace…: picks a new file for the selected layer's image or script,
+    /// as a stored media path.
+    fn pick_replacement(&self) -> Option<String> {
+        let layer = self.doc.project().layer(self.selected?)?;
+        let mut dialog = match &layer.content {
+            Content::Image(_) => rfd::FileDialog::new()
+                .set_title("Replace the image")
+                .add_filter("Image", &["png", "jpg", "jpeg"]),
+            Content::Script(_) => rfd::FileDialog::new()
+                .set_title("Replace the script")
+                .add_filter("Lua script", &["lua"]),
+            Content::Text(_) => return None,
+        };
+        if self.base_dir.is_dir() {
+            dialog = dialog.set_directory(&self.base_dir);
+        }
+        let path = dialog.pick_file()?;
+        let path = std::path::absolute(&path).unwrap_or(path);
+        let base = self.base_dir.to_string_lossy();
+        Some(media_path::rebase(&path.to_string_lossy(), &base, &base))
     }
 
     fn update_title(&mut self, ctx: &egui::Context) {
