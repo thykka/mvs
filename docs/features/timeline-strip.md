@@ -29,14 +29,14 @@ Place the playhead, the first beat and layer in/out points precisely, even in an
 
 ### Looping scrub snippet
 
-- A **toggle** (off by default, kept in app settings): while the mouse button is held on the playhead and the pointer doesn't move to a new frame, the audio of the current frame repeats, with no gap between repeats.
-- **Loop length is one frame** (`1/fps`) by default, configurable in app settings.
+- A **toggle** (on by default, kept in app settings): while the mouse button is held on the playhead and the pointer doesn't move to a new frame, the audio of the current frame repeats, with no gap between repeats.
+- **Loop length is two frames** (`2/fps`) by default, configurable in app settings. The toggle is **on** by default (changed from off and one frame after the user tried it, 2026-11-10).
 - Not on arrow keys: key repeat already steps frames.
 - **The seam is a crossfade:** the loop's first 5 ms (or half the loop, if shorter) are crossfaded, equal power, with the audio just after its end, so the last frame leads straight into the first. The 5 ms fades only start and end the loop as a whole.
 
 ### In/out bars
 
-- Each layer's in/out range shows as a bar in its own row; dragging the edges sets `timing.in_`/`timing.out` through `SetTiming`, as one undo step per drag. Snaps to the nearest frame, and with **Ctrl** to the nearest beat's first frame (as typed beats land in the time fields). Dragging out to the project end or past it makes it the end (`null`).
+- Each layer's in/out range shows as a bar in its own row; dragging the edges sets `timing.in_`/`timing.out` through `SetTiming`, as one undo step per drag. Snaps to the nearest frame, and with **Ctrl** to the nearest beat's first frame (as typed beats land in the time fields). Dragging out to the project end or past it makes it the end (`null`): within the 4 px grab distance of the end, the edge lands on the end itself, since the end is rarely on a frame.
 
 ## Acceptance criteria
 
@@ -56,10 +56,11 @@ Place the playhead, the first beat and layer in/out points precisely, even in an
 - **Widget** (`mvs-app/src/strip.rs`): draws the strip and returns `StripAction`s, which `App::strip` turns into seeks, loops, selection and `SetTiming` gestures. It sits under the transport row in the bottom panel: a 64 px waveform, then one 16 px row per layer, topmost first like the layer list. Every layer shows; the rows don't scroll yet (`TODO(timeline)`).
 - Zoom is kept while zoomed in; zoomed all the way out, the fit follows the window width and the project length. A wheel notch (about 50 points) zooms by about 1.19×.
 - **Follow:** while playing, the view pages (the playhead lands 5 % from the left edge). While paused, it scrolls just enough when the playhead moves (scrubbing past an edge, arrow keys), so a pan away from a still playhead sticks.
-- **Grid:** beats show while they're at least 6 px apart, then bars only, every 2nd, 4th, … bar from bar 1 (so 1, 5, 9 at a 4-bar stride). Bar labels thin the same way at 40 px. The head and tail padding are shaded.
+- **Grid:** beats show while they're at least 6 px apart, then bars only, every 2nd, 4th, … bar from bar 1 (so 1, 5, 9 at a 4-bar stride). Bar labels thin the same way at 40 px. Lines and numbers are drawn over the waveform in opaque grays (bars 160, beats 95, numbers 210 on a small dark backing); translucent lines under it didn't show against the white waveform. The head and tail padding are shaded.
 - **Waveform** columns come from `PeakOverview::range`, so zoomed in past a peak block (256 samples, about 5 ms) neighbouring columns show the same block.
 - **Playhead:** a press seeks at once (before, the scrub bar seeked on release); dragging onto a new frame scrubs. A Shift press starts at the playhead without seeking. A click whose press and release land in one UI frame counts as a press and a release.
 - **Bars:** fades show as diagonals at the bar's ends; a hidden layer's bar is dimmed. A press within 4 px of an edge grabs it (the nearer one on a very short layer), with a resize cursor and a highlighted edge.
-- **Looping scrub snippet** (`mvs_audio::engine::LoopBuf`, `Command::Loop`/`StopLoop`): the UI thread builds the loop at the device rate (linear interpolation, enough for a few milliseconds of preview) with its seam crossfaded, and the engine repeats it, fading in and out over 5 ms. A new loop fades the old one out first. While playing, a loop acts as a seek. The toggle (**Loop scrub**) and the length in frames (1–30, default 1) sit in the transport row and aren't kept yet (`TODO(ui)`, app settings).
+- **Looping scrub snippet** (`mvs_audio::engine::LoopBuf`, `Command::Loop`/`StopLoop`): the UI thread builds the loop at the device rate (linear interpolation, enough for a few milliseconds of preview) with its seam crossfaded, and the engine repeats it, fading in and out over 5 ms. A new loop fades the old one out first. While playing, a loop acts as a seek. The toggle (**Loop scrub**, on by default) and the length in frames (1–30, default 2) sit in the transport row and aren't kept yet (`TODO(ui)`, app settings).
 - Engine tests: the loop repeats the same samples, the seam has no step (a sine whose period doesn't divide the loop, resampled 44.1→48 kHz), release fades out to silence, a new loop replaces the old, and a loop while playing seeks.
+- Checked by the user on Windows (2026-11-10): the listed features, and zooming in a 5-hour mix. They found that dragging out to the end didn't make it `null` (snapped to the frame before the end); fixed, and checked under Xvfb.
 - Checked by eye under Xvfb (2026-11-10, no audio device): zoom around the pointer, Shift+wheel pans, click to seek, an out-edge drag as one undo step, Ctrl snapping it to `19:3.00`, and a click on a bar selecting its layer.

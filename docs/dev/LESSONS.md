@@ -104,10 +104,11 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Status: open
 
 ### workflow: shell edit skipped rustfmt, commit refused
-- Count: 1
-- Seen: 2026-11-10 (`ui/app-shell`)
+- Count: 2
+- Seen: 2026-11-10 (`ui/app-shell`), 2026-11-10 (`timeline/timeline-strip`)
 - What happened: the agent changed a Rust line with `sed` after its last `cargo fmt`. The PostToolUse rustfmt hook only runs on Edit/Write, so the line stayed unformatted and the pre-commit hook's fmt check refused the commit. Fix: run `cargo fmt` after any shell edit to Rust files, before committing.
-- Status: open
+- Second time: the agent edited `engine.rs` with a Python script and committed without `cargo fmt`; the pre-commit fmt check refused it.
+- Status: proposed: run the rustfmt PostToolUse hook after Bash calls too, formatting the `.rs` files `git diff --name-only` reports as changed.
 
 ### workflow: force-pushed a rebased feature branch during a merge
 - Count: 1
@@ -132,4 +133,10 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Count: 1
 - Seen: 2026-11-10 (`text-layers/text-layer`)
 - What happened: the hooks' clippy passed on the cloud box (Rust 1.97), but CI uses `dtolnay/rust-toolchain@stable` (Rust 1.99 that day), whose new `chunks_exact_to_as_chunks` lint failed the push. The agent reported the branch done without checking CI's result; it was found only when asked whether the branch was ready to merge. Check the branch's CI run before calling work ready. If it recurs, pin the toolchain (`rust-toolchain.toml`) so local and CI clippy agree.
+- Status: open
+
+### testing: edge-case test used a value on the grid
+- Count: 1
+- Seen: 2026-11-10 (`timeline/timeline-strip`, reported by the user)
+- What happened: `drag_edge` turns an out edge at the project end into `null`, and its test passed with an end of 10.0 s, which is on the frame grid. In real projects the end (head + audio + tail) is rarely on a frame, so the strip's snapping to the nearest frame always landed just before the end and out never became `null`. The test checked the function, not the snap-then-drag path the strip runs. Fixed with `snap_edge` and a test with a 10.01 s end. When a rule depends on a boundary, test it with a value off the grid.
 - Status: open

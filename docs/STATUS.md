@@ -13,7 +13,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 - Time fields (the inspector's Timing section) on Windows: typing, playhead, clear and undo (Shift and Ctrl drags confirmed by the user). Ctrl-drag in steps of 10 on distance fields. Note that typed beats land on the beat's first frame, not the nearest (spec Implementation notes).
 - Text: a WOFF2 file, and how long the first text frame takes on Windows. A first try on Windows once showed no text and wasn't reproduced; the cause is unknown (likely the playhead before the fade-in, or an older build), so look again if it recurs.
 - Text inspector's font dropdown on Windows: how fast it opens and filters with the system's fonts, and a missing family's red name.
-- Timeline strip on Windows: the looping scrub snippet by ear (no audio device under Xvfb; the engine tests cover the samples), how a mouse wheel notch zooms, Shift+wheel and middle-drag panning, following the playhead while playing, and an in/out drag with Ctrl. Also the acceptance check: in a 2-hour mix, zoom in and land a click on a chosen frame.
+- Timeline strip on Windows, after the user's first pass: dragging out to the end now sets `null`, the opaque grid over the waveform, and loop scrub on at 2 frames by default.
 
 ## In progress
 

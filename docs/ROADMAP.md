@@ -76,3 +76,7 @@ Unscheduled ideas, roughly from least to most effort:
 - Animated text (typewriter, per-letter motion)
 - A built-in code editor
 - State snapshots for instant, accurate seeks in stateful scripts
+- Color the timeline waveform by frequency content: lows red, mids green, highs blue
+- A plan for the transport toolbar once its controls no longer fit a narrow window (wrapping, overflow, or moving some elsewhere); not a problem yet
+- Vertical scrolling for the timeline's layer rows, and a vertically resizable bottom panel, so a project with many layers can still give the preview most of the window
+- A shortcut that pauses and returns the playhead to where playback started, for homing in on a spot by previewing a longer stretch without losing the starting point
