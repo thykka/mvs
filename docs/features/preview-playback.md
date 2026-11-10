@@ -48,10 +48,21 @@ Stateful content (script `update` calls and modulation filters) always advances 
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
 | Ctrl+S | Save |
 | Ctrl+O | Open (file dialog) |
+| Ctrl+E | Export (dialog) |
 
 Until there's a Save As dialog, Ctrl+S on a project opened from an audio file saves `<audio name>.mvs.json` next to the audio, and refuses if that file exists.
 
 A seek made while playing reaches the audio clock only on the next audio callback. Until the clock arrives within the catch-up cap of the seek target, the preview shows the target frame, so the stale clock doesn't cause a reset at the old position followed by a drift event.
+
+## Implementation notes
+
+Built in `crates/mvs-app` (a library plus a thin `main.rs`, so its unit tests run in Tier 0):
+- `preview` runs a `Compositor` on eframe's wgpu device and shows its output as an egui texture; colors were checked to reach the screen unchanged.
+- `tick::plan_tick` is the fixed-step planning. Frames render only when the frame, preview scale, project or project end changes.
+- `position` formats bar:beat and timecode and computes beat steps (`beat_step`). Arrow-key steps play a scrub snippet.
+- The shell keeps the engine's padding in sync and stores the analysis track for modulation. The title shows `*` for unsaved changes. Ctrl+E opens the export dialog.
+- A new project starts at 120 BPM with the first beat at 0 s.
+- Checked by the user on Windows: play, scrubbing (including Shift fine-drag), stepping, the Open dialog, the tempo controls and the preview scale.
 
 ## Acceptance criteria
 

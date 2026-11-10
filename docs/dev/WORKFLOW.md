@@ -9,7 +9,7 @@ How work gets done in this repo, by humans and by agent sessions. The guiding pr
 2. Read only the other docs the task needs (the map is in `DESIGN.md`).
 
 **End:** in the same branch as the code, update:
-- `docs/STATUS.md`
+- `docs/STATUS.md`, with live state only: what's in progress, next up, not yet checked, known issues and open questions. How a finished feature is built goes in its spec's Implementation notes, and that it's finished is its ROADMAP checkbox.
 - `docs/ROADMAP.md` checkboxes
 - `docs/dev/LESSONS.md`, if any mistakes happened
 - `DESIGN.md` or a new ADR, if a decision was made

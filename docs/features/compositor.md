@@ -74,6 +74,8 @@ All on premultiplied alpha; `s` is the source and `d` is the destination.
 ## Implementation notes
 
 Decided while building it (`crates/mvs-render`):
+- **Modules:** pure, unit-tested math in `units` (unit and preview scale), `color` (sRGB ↔ linear, color preparation), `geometry` (placement, clipping, the layer transform) and `frame` (which layers a frame draws, with what fade). On the GPU (wgpu 30, eframe's version), `Compositor` clears a pooled RGBA16F layer texture, lets the layer's `LayerContent` draw, runs its `Effect` stack (ping-pong plumbing, empty in the MVP) and composites onto the accumulator; `Readback` double-buffers frames for export. `content::Fill` draws solid rectangles in units.
+- **`cargo run -p mvs-render --example contact_sheet`** renders blend modes, transforms, clipping, units, fit modes and text for a check by eye. The GPU tests (#5, #10) run on lavapipe in CI.
 - **Compositing is a shader pass per layer**, reading one accumulator and writing the other, so every blend mode, including multiply, uses the exact formulas above. Fixed-function blending can't express multiply's `s·(1−da)` term.
 - **Layer edges are antialiased** by coverage: the distance to the layer texture's edge in output pixels, plus ½. An untransformed, clipped layer is copied exactly.
 - **The output texture is `Rgba8Unorm`**, holding sRGB-encoded values. The shader encodes it (when linear blending is on), clamps to `[0, 1]`, and composites over opaque black, which is what export encodes.

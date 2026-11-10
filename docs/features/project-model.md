@@ -101,6 +101,14 @@ One plain-data project model that all other features read, saved as human-readab
 - recent projects
 - window layout
 
+## Implementation notes
+
+Built in `crates/mvs-core`:
+- `project` holds the model; `project::file` saves and loads with versioning, migrations, unknown-field and missing-media warnings; `media_path` relativizes paths, with Windows drive and UNC handling.
+- `project::command` applies commands and returns inverses; `project::history` has the `Document` with undo/redo, gesture coalescing, the 1000-step cap and the dirty flag.
+- `time` has the frame, visibility and fade math; `tempo` the `Tempo` API.
+- The v1 fixture is `crates/mvs-core/tests/fixtures/project_v1.mvs.json`.
+
 ## Acceptance criteria
 
 - Save → load → save produces byte-identical JSON.

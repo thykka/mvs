@@ -46,6 +46,7 @@ Decided while building it (`crates/mvs-render`, `text` and `text_layer`; font fi
 - **Masks are cached** by everything that shapes them (not placement or colors) and the pixel scale, and dropped when no layer used them in a frame. Modulating `size`, `outline.width` or `shadow` will re-rasterize every frame; that's fine for captions but may need a faster path later.
 - **Determinism:** the locale is fixed (`en-US`), and each font file gets its own copy of the font database, with the file's faces the only ones of its family, so other layers' fonts never change a layer's fallback or face choice. The same text, font and size give the same mask.
 - **The bundled font is Inter Variable 4.1** (`crates/mvs-render/fonts/`, SIL Open Font License, with its license file), embedded in the binary and loaded before the system fonts. Its family name is `Inter Variable`. The system fonts load the first time a frame draws text, which takes a moment once.
+- Checked by the user on Windows: the bundled default and an installed family (Arial) render.
 - **Masks are capped** at the device's texture size on a side; text larger than that is cut off at the right and bottom.
 
 ## Acceptance criteria

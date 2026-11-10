@@ -70,6 +70,7 @@ Decided while building it (`crates/mvs-export`, the dialog in `crates/mvs-app/sr
 - **The encoder and quality are saved in the project** (`export.encoder`, `export.quality`, one undo step) when export starts; x264 forced by missing NVENC isn't saved.
 - **ffmpeg comes from PATH** until app settings exist (`project-model.md`).
 - The export runs on the app's wgpu device, with its own compositor; the preview stops rendering meanwhile.
+- Checked in the cloud box with x264 (frame counts, BT.709 tags, bit-identical MP3 copy, head delay, Cancel), and by the user on Windows with NVENC: over 7.67× realtime, and an 8-minute still-image project at Standard quality under 178 MB.
 - `cargo run --release -p mvs-export --example export -- project.mvs.json out.mp4 [x264|nvenc]` exports without the app.
 
 ## Acceptance criteria
