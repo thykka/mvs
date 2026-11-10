@@ -61,3 +61,8 @@ Unscheduled ideas:
 - A built-in code editor
 - Animated text (typewriter, per-letter motion)
 - AI outpainting for background images
+- Opening an audio file (rather than a project) creates a text layer from the song's artist and title metadata, when both are present
+- Publish the project under a copyleft license (GPL-3.0 or similar): check what that needs, such as dependency license compatibility (e.g. via `cargo deny`), a LICENSE file, headers and attribution for bundled assets
+- Optional nearest-neighbour filtering per layer (for pixel art)
+- Document the implemented features in README.md, with sections on keyboard shortcuts and command-line arguments
+- UI for project-wide settings
