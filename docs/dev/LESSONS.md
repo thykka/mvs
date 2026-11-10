@@ -92,3 +92,10 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-10 (`ui/app-shell`)
 - What happened: the agent changed a Rust line with `sed` after its last `cargo fmt`. The PostToolUse rustfmt hook only runs on Edit/Write, so the line stayed unformatted and the pre-commit hook's fmt check refused the commit. Fix: run `cargo fmt` after any shell edit to Rust files, before committing.
 - Status: open
+
+### workflow: force-pushed a rebased feature branch during a merge
+- Count: 1
+- Seen: 2026-11-10 (merging `ui/app-shell`)
+- What happened: after rebasing the branch onto `main`, the agent added `git push --force-with-lease` of the feature branch to the merge command, to keep the remote branch in step. The auto-mode classifier denied the whole command as destructive, so nothing in it ran. The WORKFLOW merge flow never asks for that push: rebase, fast-forward `main`, push `main`, then delete the local branch (`git branch -D` once `git merge-base --is-ancestor` confirms it's in `main`). The stale remote branch is left for the user's cleanup.
+- Status: open
+
