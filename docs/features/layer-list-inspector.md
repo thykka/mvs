@@ -120,7 +120,7 @@ The #7 undo property test already covers the commands the UI issues. The impleme
   - Ranges beyond `Layer::validate`'s: opacity and dim 0–100 %, image blur 0–500 u, text size 1–2000 u, line height 0.1–10×, weight 1–1000. Fields don't clamp a stored value outside their range until it's edited.
   - Ctrl-drag on a distance field: the DragValue runs at 2.5 u/px while Ctrl is held and each change snaps to the nearest multiple of 10, clamped to the field's range (`coarse_value`, unit tested). egui keeps its own full-precision value during the drag, so snapping the output doesn't stall it. Checked under Xvfb (2026-11-10).
   - **clear** came with the time fields: `timing.out` is the only nullable field so far.
-  - The text fields came with the core (they needed its field types, and Add text focuses the text field with its text selected), except the font family dropdown: the font shows read-only until the text inspector.
+  - The text fields came with the core (they needed its field types, and Add text focuses the text field with its text selected), except the font family dropdown, which came with the text inspector.
   - Checked by eye under Xvfb (2026-11-10): the split drag, a drag field and a picker drag each one undo step, a text field one step per focus with live preview, Ctrl+Enter, the hex field, reset, and the image section. Then by the user on Windows (2026-11-10), Replace… included.
 - **Time fields** (`mvs-app/src/time_field.rs`, the Timing section in `inspector.rs`): the pure helpers (`Grid`, `format`, `parse`, `step`, `Field::set`) work in whole frames and are unit tested; the panel returns `Edit::Timing(Timing)` and the app applies it as `SetTiming`. `Document` folds a gesture's `SetTiming`s on one layer into one step, like `SetParam`.
   - A field is a button: drag 6 px a step (one beat; Shift a frame; Ctrl a bar), click to type (opened with the value selected; Enter or a click elsewhere commits, Esc cancels). Typing is one undo step, a drag one step per drag. Text that can't be read leaves the value unchanged, turns it red, and says why in the tooltip.
@@ -129,6 +129,12 @@ The #7 undo property test already covers the commands the UI issues. The impleme
   - A beat step keeps the offset in frames, capped at the target beat's last frame (beats differ by a frame when frames per beat are fractional).
   - **Set to playhead** is a `playhead` button; reset (in, fades) sets 0, clear (out) sets null.
   - Checked by eye under Xvfb (2026-11-10): the values of the fixture project, typing `5:3.7` and `83.25`, an unreadable value, a drag, clear, and undo.
+- **Text inspector** (`Fields::font` in `inspector.rs`, `families::matching`): an egui `ComboBox` whose popup holds a filter field (focused on open, cleared on close) above its own scrolling list, drawn with `show_rows` so only the visible rows are laid out. Each pick is one `SetParam` of `content.font` to `{"family": …}`; **reset** returns to Inter Variable.
+  - The filter keeps a family when its name contains every typed word, ignoring case; Inter Variable is pinned first (`matching`, unit tested). Enter picks the first match. The list opens scrolled to the selected family. While the background scan runs, only Inter Variable is offered, with a note.
+  - **Deviation from ⚠:** egui's bundled UI font has no ⚠ (its emoji fonts are the `monochrome_emoji_fonts` feature, which this build leaves off), so a family that isn't installed shows its name in red in the field, and as `<name> (not installed)` in red above the list. The tooltip says another font is used.
+  - Names show in the UI font, so a family whose name is in a script that font lacks (CJK, for one) shows boxes for those characters.
+  - A font file shows its path in the field, with the path in the tooltip; picking a family replaces it.
+  - Checked by eye under Xvfb (2026-11-10): a missing family, a font file, filtering, Enter and a click to pick, the list opening at the selection, reset, and undo.
 
 ## Later: project settings
 
