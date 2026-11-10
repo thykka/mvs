@@ -571,12 +571,16 @@ impl App {
             }
         }
         let fps = self.fps();
+        let fine = ui.input(|i| i.modifiers.shift);
+        let playhead = frame_time(self.current_frame(), fps);
         if let Some(pos) = resp.interact_pointer_pos() {
             let at_pointer = (f64::from((pos.x - rect.left()) / width) * end).clamp(0.0, end);
             if resp.dragged() {
-                // Relative from where the drag started, so Shift (fine) and
-                // plain movement can be mixed in one drag.
-                let fine = ui.input(|i| i.modifiers.shift);
+                // A plain drag starts at the pointer, for rough positioning.
+                // A Shift-drag starts at the playhead, wherever it is, so it
+                // only ever fine-tunes. After the start, movement is relative,
+                // so Shift can be pressed or released mid-drag.
+                let start = if fine { playhead } else { at_pointer };
                 let t = match self.drag_t {
                     Some(t) if !resp.drag_started() => drag_time(
                         t,
@@ -586,7 +590,7 @@ impl App {
                         fps,
                         end,
                     ),
-                    _ => at_pointer,
+                    _ => start,
                 };
                 self.drag_t = Some(t);
                 let frame = frame_at(t, fps);
@@ -594,7 +598,7 @@ impl App {
                     self.scrub_frame = Some(frame);
                     self.seek(frame_time(frame, fps), true);
                 }
-            } else if resp.clicked() {
+            } else if resp.clicked() && !fine {
                 self.seek(frame_time(frame_at(at_pointer, fps), fps), false);
             }
         }
