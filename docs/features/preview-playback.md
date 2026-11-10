@@ -62,7 +62,7 @@ Built in `crates/mvs-app` (a library plus a thin `main.rs`, so its unit tests ru
 - `position` formats bar:beat and timecode and computes beat steps (`beat_step`). Arrow-key steps play a scrub snippet.
 - The shell keeps the engine's padding in sync and stores the analysis track for modulation. The title shows `*` for unsaved changes. Ctrl+E opens the export dialog.
 - A new project starts at 120 BPM with the first beat at 0 s.
-- Checked by the user on Windows: play, scrubbing (including Shift fine-drag), stepping, the Open dialog, the tempo controls and the preview scale.
+- Checked by the user on Windows: play, scrubbing (including Shift fine-drag), stepping, the Open dialog, the tempo controls and the preview scale. Checked again after the move to `FramePipeline` (ADR 0001).
 
 ## Acceptance criteria
 

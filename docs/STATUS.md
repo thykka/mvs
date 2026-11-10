@@ -13,7 +13,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## In progress
 
-- `render/frame-pipeline`: preview and export render through one `FramePipeline` (reset, step, draw). Done and pushed, waiting for the user's go to merge.
+- Nothing.
 
 ## Next up
 
