@@ -38,7 +38,7 @@ Each phase begins with a short design interview, and its results are written int
 - [ ] `script`: library folder, per-project copies, "update from library" ([spec](features/script-runtime.md))
 - [ ] `script`: generated LuaLS definitions and `docs/scripting/API.md` ([spec](features/script-runtime.md))
 - [ ] `script`: example scripts (spectrum bars, oscilloscope, pixel-mode particles and feedback)
-- [ ] `audio`: keep working when another app takes the audio device (opening OBS Studio while mvs runs stops the preview updating or the playhead moving; see STATUS → Known issues)
+- [x] `audio`: keep working when another app takes the audio device (opening OBS Studio while mvs runs stops the preview updating or the playhead moving; see STATUS → Known issues)
 
 ## Phase 2: Effects
 
