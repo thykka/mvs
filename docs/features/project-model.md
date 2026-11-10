@@ -34,7 +34,7 @@ One plain-data project model that all other features read, saved as human-readab
 ```json
 {
   "format": "mvs-project",
-  "version": 1,
+  "version": 2,
   "output": { "width": 1920, "height": 1080, "fps": 30, "linear_blending": true },
   "audio": { "path": "audio/track.flac" },
   "padding": { "head": 0.0, "tail": 0.0 },
@@ -51,7 +51,7 @@ One plain-data project model that all other features read, saved as human-readab
       "timing": { "in": 0.0, "out": null, "fade_in": 0.0, "fade_out": 0.0 },
       "compositing": {
         "opacity": 1.0, "blend": "normal", "clip": true,
-        "transform": { "x": 0.0, "y": 0.0, "scale": 1.0, "rotation": 0.0, "anchor_x": 0.5, "anchor_y": 0.5 }
+        "transform": { "x": 0.0, "y": 0.0, "scale_x": 1.0, "scale_y": 1.0, "scale_linked": true, "rotation": 0.0, "anchor_x": 0.5, "anchor_y": 0.5 }
       },
       "effects": [],
       "modulation": {},
@@ -62,6 +62,7 @@ One plain-data project model that all other features read, saved as human-readab
 ```
 
 - **Layer order** is array order, bottom to top.
+- **Scale** is per axis. While `scale_linked` is on, Y follows X, including X's modulation, and the stored `scale_y` (and any modulator on it) is ignored. The inspector's link toggle also sets `scale_y` to `scale_x`, in the same undo step, so unlinking doesn't make the layer jump.
 - **Layer IDs** are a per-project counter. They're never reused, and commands and modulation refer to layers by ID.
   - The counter is saved as `next_layer_id`, so IDs stay unique across save and load. A file without it starts the counter above its highest ID.
   - Allocating an ID (`Project::alloc_layer_id`) isn't a command and isn't undone, which is what keeps undo from handing an ID out twice. `AddLayer` only accepts an allocated, unused ID.
@@ -74,6 +75,7 @@ One plain-data project model that all other features read, saved as human-readab
 - **Versioning:**
   - A newer `version` than the app knows is refused with a clear message.
   - Older versions load through a chain of migration functions, `v1→v2→…`.
+  - v2 split the transform's `scale` into linked `scale_x` and `scale_y`; a modulator on `compositing.transform.scale` moves to `scale_x`.
   - Unknown fields produce a **warning** that lists them, and the project still loads. The warning says that saving will drop those fields.
 
 ### Commands and undo
@@ -107,7 +109,7 @@ Built in `crates/mvs-core`:
 - `project` holds the model; `project::file` saves and loads with versioning, migrations, unknown-field and missing-media warnings; `media_path` relativizes paths, with Windows drive and UNC handling.
 - `project::command` applies commands and returns inverses; `project::history` has the `Document` with undo/redo, gesture coalescing, the 1000-step cap and the dirty flag.
 - `time` has the frame, visibility and fade math; `tempo` the `Tempo` API.
-- The v1 fixture is `crates/mvs-core/tests/fixtures/project_v1.mvs.json`.
+- The fixtures are `crates/mvs-core/tests/fixtures/project_v<N>.mvs.json`; v2 is the current one, which the Tier 1 tests use as their sample project.
 
 ## Acceptance criteria
 

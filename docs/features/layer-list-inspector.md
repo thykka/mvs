@@ -27,7 +27,7 @@ Build a project in the app instead of by hand: add, arrange, hide and remove lay
   - **Where:** a new layer goes directly above the selected layer, or at the top when there's none, and becomes the selection.
   - **Add image** opens the file dialog (PNG, JPEG), one file at a time; cancelling adds nothing. The layer is named after the file stem (`bg` for `img/bg.png`) and covers the whole track.
     - If the project has no other image layer (disabled ones count; deleted ones don't), the fit is `cover`.
-    - Otherwise the fit is `contain`, and `transform.scale` is set once so the image shows at its own pixel size in output pixels: a 125×125 image on a 250×250 output gets 50 %, on 500×500 25 %. The size comes from the file header, without a full decode. It's an ordinary stored value afterwards, so a later output-size change keeps the image's size relative to the canvas. Preview scale never changes it.
+    - Otherwise the fit is `contain`, and the transform's scale (X and Y) is set once so the image shows at its own pixel size in output pixels: a 125×125 image on a 250×250 output gets 50 %, on 500×500 25 %. The size comes from the file header, without a full decode. It's an ordinary stored value afterwards, so a later output-size change keeps the image's size relative to the canvas. Preview scale never changes it.
   - **Add text** adds the model's default text layer ("Text", Inter Variable 96, centered) over the whole track, named "Text", and focuses the inspector's text field.
   - **Seed:** new layers get `seed: 1`.
 - **Remove:** Delete, or a remove button on the selected row. No confirmation (undo restores it). The layer below becomes the selection, or the one above when there's none below, or nothing when the list is empty. When the list is empty, the panel shows only the Add buttons.
@@ -40,7 +40,7 @@ Build a project in the app instead of by hand: add, arrange, hide and remove lay
 - **Sections**, collapsible except the first:
   1. **Layer:** name, enabled, seed (an integer field with a **Randomize** button, one undo step).
   2. **Timing** (sub-feature 3).
-  3. **Compositing:** opacity, blend, clip, and the transform (x, y, scale, rotation, anchor x/y).
+  3. **Compositing:** opacity, blend, clip, and the transform (x, y, scale, rotation, anchor x/y). Scale is one **Scale** field while **Link X and Y** is on (the default), and **Scale X** and **Scale Y** fields while it's off, for flips (−100 %) and squash and stretch.
   4. **Content:** the fields of the layer's type.
 - **All supported properties and sub-properties are shown**, except `id`, `content.type`, `effects` (no Effects section until Phase 2) and `modulation` (modulation adds its own UI).
 - **Field types:**

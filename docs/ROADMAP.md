@@ -39,7 +39,7 @@ Each phase begins with a short design interview, and its results are written int
 - [ ] `script`: library folder, per-project copies, "update from library" ([spec](features/script-runtime.md))
 - [ ] `script`: generated LuaLS definitions and `docs/scripting/API.md` ([spec](features/script-runtime.md))
 - [ ] `script`: example scripts (spectrum bars, oscilloscope, pixel-mode particles and feedback)
-- [ ] `layers`: separate Scale X and Scale Y in the layer transform, with a toggle that links them (scale Y follows scale X), so images can be flipped and scale animated without keeping the aspect ratio
+- [x] `layers`: separate Scale X and Scale Y in the layer transform, with a toggle that links them (scale Y follows scale X), so images can be flipped and scale animated without keeping the aspect ratio
 - [x] `audio`: keep working when another app takes the audio device (opening OBS Studio while mvs runs stops the preview updating or the playhead moving; see STATUS → Known issues)
 
 ## Phase 2: Effects

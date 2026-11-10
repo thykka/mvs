@@ -77,10 +77,10 @@ Decided while building it (`crates/mvs-render`):
 - **Modules:** pure, unit-tested math in `units` (unit and preview scale), `color` (sRGB ↔ linear, color preparation), `geometry` (placement, clipping, the layer transform) and `frame` (which layers a frame draws, with what fade). On the GPU (wgpu 30, eframe's version), `Compositor` clears a pooled RGBA16F layer texture, lets the layer's `LayerContent` draw, runs its `Effect` stack (ping-pong plumbing, empty in the MVP) and composites onto the accumulator; `Readback` double-buffers frames for export. `content::Fill` draws solid rectangles in units.
 - **`cargo run -p mvs-render --example contact_sheet`** renders blend modes, transforms, clipping, units, fit modes and text for a check by eye. The GPU tests (#5, #10) run on lavapipe in CI.
 - **Compositing is a shader pass per layer**, reading one accumulator and writing the other, so every blend mode, including multiply, uses the exact formulas above. Fixed-function blending can't express multiply's `s·(1−da)` term.
-- **Layer edges are antialiased** by coverage: the distance to the layer texture's edge in output pixels, plus ½. An untransformed, clipped layer is copied exactly.
+- **Layer edges are antialiased** by coverage: the distance to the layer texture's edge in output pixels, plus ½. The distance to a vertical edge scales with the layer's X scale and to a horizontal edge with its Y scale. An untransformed, clipped layer is copied exactly.
 - **The output texture is `Rgba8Unorm`**, holding sRGB-encoded values. The shader encodes it (when linear blending is on), clamps to `[0, 1]`, and composites over opaque black, which is what export encodes.
 - **Rotation is clockwise on screen** for positive degrees (y points down). The anchor is a fraction of the canvas, so `0.5, 0.5` is its center.
-- **Layers with zero opacity, a zero fade or scale 0 are skipped.** A negative scale mirrors.
+- **Layers with zero opacity, a zero fade or scale 0 on either axis are skipped.** A negative scale mirrors along that axis. Scale applies along the layer's own axes, before rotation (`geometry::layer_to_canvas`).
 
 Image layer (`fit`, `image`, `image_layer`; loading in `crates/mvs-app/src/images.rs`):
 - **`fit_rect` returns a placement:** the destination rectangle in units and the part of the image shown across it, in texture coordinates. `cover` crops by narrowing the texture coordinates, so its overflow never shows, even with clipping off. `mirror_extend` draws over the whole canvas with coordinates past `[0, 1]` and a mirror-repeat sampler.
