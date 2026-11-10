@@ -147,6 +147,23 @@ impl Fonts {
     }
 }
 
+/// Every family in the database [`Fonts::has_family`] checks: the bundled
+/// one and the installed ones, sorted case-insensitively, without duplicates.
+/// Scans the system's fonts, which takes a moment: call it off the UI thread.
+pub fn installed_families() -> Vec<String> {
+    families_of(&base_db())
+}
+
+fn families_of(db: &Database) -> Vec<String> {
+    let mut names: Vec<String> = db
+        .faces()
+        .flat_map(|f| f.families.iter().map(|(name, _)| name.clone()))
+        .collect();
+    names.sort_by_key(|n| n.to_lowercase());
+    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    names
+}
+
 fn base_system(base: &mut Option<FontSystem>) -> &mut FontSystem {
     base.get_or_insert_with(|| FontSystem::new_with_locale_and_db(LOCALE.into(), base_db()))
 }
@@ -571,6 +588,15 @@ mod tests {
             base: Some(FontSystem::new_with_locale_and_db(LOCALE.into(), db)),
             ..Fonts::default()
         }
+    }
+
+    #[test]
+    fn family_list_is_sorted_and_deduplicated() {
+        let mut db = Database::new();
+        db.load_font_data(INTER.to_vec());
+        db.load_font_data(INTER_ITALIC.to_vec());
+        // Upright and italic share the family: listed once.
+        assert_eq!(families_of(&db), [DEFAULT_FAMILY]);
     }
 
     fn sum(mask: &TextMask, channel: usize) -> u64 {

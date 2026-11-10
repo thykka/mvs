@@ -66,6 +66,17 @@ pub fn decode(path: &Path) -> Result<ImageData, String> {
     ImageData::new(size, img.into_raw()).ok_or_else(|| "the image is empty".to_string())
 }
 
+/// A PNG or JPEG file's size in pixels, from its header, without decoding it.
+pub fn dimensions(path: &Path) -> Result<[u32; 2], String> {
+    let (w, h) = ::image::ImageReader::open(path)
+        .map_err(|e| e.to_string())?
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?
+        .into_dimensions()
+        .map_err(|e| e.to_string())?;
+    Ok([w, h])
+}
+
 /// sRGB byte → linear, as a table.
 fn to_linear(c: u8) -> f32 {
     static TABLE: OnceLock<[f32; 256]> = OnceLock::new();
