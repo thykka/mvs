@@ -9,7 +9,6 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 ## Not yet checked
 
 - The rewritten hook-bypass guard under Git for Windows' gawk (its cases pass under mawk, gawk and gawk in POSIX mode on Linux): a commit from a Windows Claude Code session still goes through.
-- Inspector core on Windows: the split, drag and picker undo steps, Add text's focus, Replace… for an image.
 - Export: a YouTube upload, and the NVENC quality levels on busy content (needs modulation or scripts to animate anything beyond fades).
 - Text: a WOFF2 file, and how long the first text frame takes on Windows. A first try on Windows once showed no text and wasn't reproduced; the cause is unknown (likely the playhead before the fade-in, or an older build), so look again if it recurs.
 

@@ -119,7 +119,7 @@ The #7 undo property test already covers the commands the UI issues. The impleme
   - Ranges beyond `Layer::validate`'s: opacity and dim 0–100 %, image blur 0–500 u, text size 1–2000 u, line height 0.1–10×, weight 1–1000. Fields don't clamp a stored value outside their range until it's edited.
   - **clear** isn't built yet: no field the inspector core shows is nullable. `timing.out` brings it with the time fields.
   - The text fields came with the core (they needed its field types, and Add text focuses the text field with its text selected), except the font family dropdown: the font shows read-only until the text inspector.
-  - Checked by eye under Xvfb (2026-11-10): the split drag, a drag field and a picker drag each one undo step, a text field one step per focus with live preview, Ctrl+Enter, the hex field, reset, and the image section.
+  - Checked by eye under Xvfb (2026-11-10): the split drag, a drag field and a picker drag each one undo step, a text field one step per focus with live preview, Ctrl+Enter, the hex field, reset, and the image section. Then by the user on Windows (2026-11-10), Replace… included.
 
 ## Later: project settings
 
