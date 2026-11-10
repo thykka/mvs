@@ -289,10 +289,12 @@ fn render_glyphs(
         );
         let coverage = match image.content {
             SwashContent::Mask => image.data,
-            SwashContent::Color => image.data.chunks_exact(4).map(|p| p[3]).collect(),
+            SwashContent::Color => image.data.as_chunks::<4>().0.iter().map(|p| p[3]).collect(),
             SwashContent::SubpixelMask => image
                 .data
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| p[0].max(p[1]).max(p[2]))
                 .collect(),
         };
