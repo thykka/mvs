@@ -134,6 +134,7 @@ The model leaves room for later layer types (video clips) and keyframed paramete
 - A timeline strip showing the audio waveform, with draggable in/out bars for each layer and a beat/bar grid
 - A layer list for adding, removing, duplicating, reordering and toggling layers
 - An inspector for the selected layer's parameters and modulation, with timing values in `bar:beat.ff` (`features/layer-list-inspector.md`)
+- **No icon glyphs:** controls and states use text labels and color (`hide`, `reset`, `error`, a red name). Icons, if they ever come, will be dedicated graphics, not font glyphs (egui's bundled UI font doesn't have most of them anyway).
 
 ## Decided by the implementer
 

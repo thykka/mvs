@@ -78,7 +78,7 @@ The text fields other than the font came early, with the inspector core (Impleme
 - The text content is a multi-line field (Shared rules → text fields).
 - **Font family:** a searchable dropdown (type to filter) of installed families, with Inter Variable (bundled) pinned at the top. Names show in the UI font.
   - The family list comes from a new `mvs-render` function over the same font database `has_family` uses, scanned on a background thread at startup so opening the dropdown never stalls.
-  - A family that isn't installed stays selected and shows ⚠ in the dropdown, and `error` on the list row.
+  - A family that isn't installed stays selected: its name shows in red in the field, and as `<name> (not installed)` in red above the list, and the list row shows `error` (no icon glyphs: `DESIGN.md` → MVP UI).
 - **Font files:** only installed families are offered. A layer that already uses a font file (hand-edited) shows the file path read-only; choosing a family switches it. Picking font files in the UI is post-MVP.
 - The other fields follow the inspector core: weight, italic, size, line height, color, align, anchor, offsets, outline (enabled, width, color) and shadow (enabled, x, y, blur, color).
 
@@ -131,7 +131,7 @@ The #7 undo property test already covers the commands the UI issues. The impleme
   - Checked by eye under Xvfb (2026-11-10): the values of the fixture project, typing `5:3.7` and `83.25`, an unreadable value, a drag, clear, and undo.
 - **Text inspector** (`Fields::font` in `inspector.rs`, `families::matching`): an egui `ComboBox` whose popup holds a filter field (focused on open, cleared on close) above its own scrolling list, drawn with `show_rows` so only the visible rows are laid out. Each pick is one `SetParam` of `content.font` to `{"family": …}`; **reset** returns to Inter Variable.
   - The filter keeps a family when its name contains every typed word, ignoring case; Inter Variable is pinned first (`matching`, unit tested). Enter picks the first match. The list opens scrolled to the selected family. While the background scan runs, only Inter Variable is offered, with a note.
-  - **Deviation from ⚠:** egui's bundled UI font has no ⚠ (its emoji fonts are the `monochrome_emoji_fonts` feature, which this build leaves off), so a family that isn't installed shows its name in red in the field, and as `<name> (not installed)` in red above the list. The tooltip says another font is used.
+  - A missing family's tooltip says another font is used. (The spec first said ⚠; egui's bundled UI font has no such glyph, and the UI uses no icon glyphs.)
   - Names show in the UI font, so a family whose name is in a script that font lacks (CJK, for one) shows boxes for those characters.
   - A font file shows its path in the field, with the path in the tooltip; picking a family replaces it.
   - Checked by eye under Xvfb (2026-11-10): a missing family, a font file, filtering, Enter and a click to pick, the list opening at the selection, reset, and undo.
