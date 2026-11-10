@@ -113,3 +113,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-10 (`export/offline-render`)
 - What happened: the agent added `-frames:v N` to the export command to pin the video length, which the spec's command didn't have. In a real export the copied MP3 lost its last packet, so it wasn't bit-identical. The agent first blamed `-t` without checking; removing it changed nothing. A plain remux and an A/B run with a generated video source then showed that `-frames:v` ends the whole output once the video count is reached. Fix: no `-frames:v` (stdin already carries exactly N frames), and no `-t` for a copied stream. Lesson: check each ffmpeg option you add with ffprobe on a real file, and test one variable at a time before naming a cause.
 - Status: open
+
+### guardrails: local clippy older than CI's
+- Count: 1
+- Seen: 2026-11-10 (`text-layers/text-layer`)
+- What happened: the hooks' clippy passed on the cloud box (Rust 1.97), but CI uses `dtolnay/rust-toolchain@stable` (Rust 1.99 that day), whose new `chunks_exact_to_as_chunks` lint failed the push. The agent reported the branch done without checking CI's result; it was found only when asked whether the branch was ready to merge. Check the branch's CI run before calling work ready. If it recurs, pin the toolchain (`rust-toolchain.toml`) so local and CI clippy agree.
+- Status: open
