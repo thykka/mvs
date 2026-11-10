@@ -98,6 +98,10 @@ pub enum ParamKind {
         default: String,
         choices: Vec<String>,
     },
+    /// Any string.
+    Text {
+        default: String,
+    },
 }
 
 /// A parameter's value, as scripts read it from `params`.
@@ -125,9 +129,9 @@ impl ParamDecl {
     pub fn default_value(&self) -> ParamValue {
         match &self.kind {
             ParamKind::Number { default, .. } => ParamValue::Number(*default),
-            ParamKind::Color { default } | ParamKind::Choice { default, .. } => {
-                ParamValue::Text(default.clone())
-            }
+            ParamKind::Color { default }
+            | ParamKind::Choice { default, .. }
+            | ParamKind::Text { default } => ParamValue::Text(default.clone()),
             ParamKind::Bool { default } => ParamValue::Bool(*default),
         }
     }
@@ -161,6 +165,7 @@ impl ParamDecl {
             (ParamKind::Choice { choices, .. }, Json::String(s)) if choices.contains(s) => {
                 Some(ParamValue::Text(s.clone()))
             }
+            (ParamKind::Text { .. }, Json::String(s)) => Some(ParamValue::Text(s.clone())),
             (ParamKind::Bool { .. }, Json::Bool(b)) => Some(ParamValue::Bool(*b)),
             _ => None,
         };
@@ -359,7 +364,8 @@ fn parse_param(value: &Value) -> Result<ParamKind, String> {
         (Value::Integer(_) | Value::Number(_), _) => "number",
         (Value::Boolean(_), _) => "bool",
         (Value::String(_), Some(_)) => "choice",
-        (Value::String(_), None) => "color",
+        (Value::String(s), None) if is_color(&s.to_string_lossy()) => "color",
+        (Value::String(_), None) => "text",
         (Value::Nil, _) => return Err("needs a default as its first value".into()),
         (other, _) => return Err(format!("a {} default isn't supported", other.type_name())),
     };
@@ -386,10 +392,7 @@ fn parse_param(value: &Value) -> Result<ParamKind, String> {
             if is_color(&default) {
                 Ok(ParamKind::Color { default })
             } else {
-                Err(format!(
-                    "\"{default}\" isn't a color like \"#ff0080\" (a string param needs \
-                     type = \"color\" or choices)"
-                ))
+                Err(format!("\"{default}\" isn't a color like \"#ff0080\""))
             }
         }
         ("choice", Value::String(s)) => {
@@ -402,12 +405,15 @@ fn parse_param(value: &Value) -> Result<ParamKind, String> {
             }
             Ok(ParamKind::Choice { default, choices })
         }
-        ("number" | "bool" | "color" | "choice", d) => Err(format!(
+        ("text", Value::String(s)) => Ok(ParamKind::Text {
+            default: s.to_string_lossy(),
+        }),
+        ("number" | "bool" | "color" | "choice" | "text", d) => Err(format!(
             "a {} default doesn't fit type = \"{ty}\"",
             d.type_name()
         )),
         _ => Err(format!(
-            "type must be \"number\", \"bool\", \"color\" or \"choice\", not \"{ty}\""
+            "type must be \"number\", \"bool\", \"color\", \"choice\" or \"text\", not \"{ty}\""
         )),
     }
 }
@@ -596,6 +602,8 @@ mod tests {
               shape = {"circle", choices = {"circle", "square"}},
               steps = {4, step = 0.5},
               tint = {"#00ff0080"},
+              title = {"Hello"},
+              tag = {"#ff0080", type = "text"},
             }"##,
         );
         let kinds: BTreeMap<_, _> = p.iter().map(|d| (d.name.as_str(), &d.kind)).collect();
@@ -634,6 +642,9 @@ mod tests {
             }
         );
         assert_eq!(kinds["trails"], &ParamKind::Bool { default: true });
+        let text = |s: &str| ParamKind::Text { default: s.into() };
+        assert_eq!(kinds["title"], &text("Hello"), "not a color: text");
+        assert_eq!(kinds["tag"], &text("#ff0080"), "type = \"text\" wins");
         assert_eq!(
             kinds["shape"],
             &ParamKind::Choice {
@@ -660,7 +671,8 @@ mod tests {
                 "params.a: the default 5 is outside 10",
             ),
             ("params = { a = {1, min = 3, max = 2} }", "min is above max"),
-            ("params = { a = {'red'} }", "isn't a color"),
+            ("params = { a = {'red', type = 'color'} }", "isn't a color"),
+            ("params = { a = {1, type = 'text'} }", "doesn't fit"),
             (
                 "params = { a = {'x', choices = {'y'}} }",
                 "isn't one of the choices",
@@ -688,13 +700,14 @@ mod tests {
     fn stored_values_are_used_when_they_fit() {
         let p = params(
             r##"params = { n = {5, min = 0, max = 10}, c = {"#ffffff"}, b = {false},
-                 s = {"a", choices = {"a", "b"}} }"##,
+                 s = {"a", choices = {"a", "b"}}, t = {"hi"} }"##,
         );
         let stored: BTreeMap<String, Json> = [
             ("n", json!(12.4)),
             ("c", json!("#000000")),
             ("b", json!("yes")),
             ("s", json!("z")),
+            ("t", json!("any text")),
             ("gone", json!(1)),
         ]
         .into_iter()
@@ -709,6 +722,7 @@ mod tests {
             ParamValue::Text("a".into()),
             "not a choice: default"
         );
+        assert_eq!(v["t"], ParamValue::Text("any text".into()));
         assert!(!v.contains_key("gone"));
         let only_n = resolve(&p[..1], &BTreeMap::from([("n".to_string(), json!(3.6))]));
         assert_eq!(only_n["n"], ParamValue::Number(4.0), "integer rounding");

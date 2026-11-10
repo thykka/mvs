@@ -329,17 +329,19 @@ params = {
   speed = {0.5, min = 0, max = 1},
   color = {"#ff0080"},
   shape = {"a", choices = {"a", "b"}},
+  title = {"Hello"},
 }
-function draw() print(params.count, params.speed, params.color, params.shape) end
+function draw() print(params.count, params.speed, params.color, params.shape, params.title) end
 "##;
     let mut rig = Rig::new(SeekChoice::Script, source);
     rig.step(30);
-    assert_eq!(rig.draw(30).as_deref(), Some("3\t0.5\t#ff0080\ta"));
+    assert_eq!(rig.draw(30).as_deref(), Some("3\t0.5\t#ff0080\ta\tHello"));
     let Content::Script(c) = &mut rig.project.layers[0].content else {
         unreachable!()
     };
     c.params.insert("count".into(), json!(42));
     c.params.insert("shape".into(), json!("b"));
+    c.params.insert("title".into(), json!("Night drive"));
     // A square LFO that's high on beat 0: +amount, clamped to the range.
     let square = Lfo {
         shape: mvs_core::modulation::Shape::Square,
@@ -352,7 +354,10 @@ function draw() print(params.count, params.speed, params.color, params.shape) en
         .insert("content.params.speed".into(), m);
     rig.project.validate().unwrap();
     rig.step(31);
-    assert_eq!(rig.draw(31).as_deref(), Some("9\t1\t#ff0080\tb"));
+    assert_eq!(
+        rig.draw(31).as_deref(),
+        Some("9\t1\t#ff0080\tb\tNight drive")
+    );
 }
 
 #[test]

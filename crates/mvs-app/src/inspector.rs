@@ -561,6 +561,9 @@ impl Fields<'_> {
             }
             ParamKind::Bool { .. } => self.checkbox(ui, &label, &path),
             ParamKind::Color { .. } => self.color(ui, &label, &path),
+            ParamKind::Text { .. } => {
+                self.row(ui, &label, Some(&path), |f, ui| f.text(ui, &path, false));
+            }
             ParamKind::Choice { choices, .. } => {
                 let options: Vec<&str> = choices.iter().map(String::as_str).collect();
                 self.choice(ui, &label, &path, &options);
