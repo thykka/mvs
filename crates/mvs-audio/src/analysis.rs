@@ -299,6 +299,11 @@ impl Analyzer {
         out
     }
 
+    /// The sample rate this analyzer was built for.
+    pub fn sample_rate(&self) -> u32 {
+        self.sample_rate
+    }
+
     fn check_rate(&self, audio: &DecodedAudio) {
         assert_eq!(
             audio.sample_rate, self.sample_rate,

@@ -8,6 +8,7 @@
 
 pub mod analysis;
 pub mod clock;
+pub mod data;
 pub mod decode;
 pub mod engine;
 pub mod output;

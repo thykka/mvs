@@ -1553,7 +1553,9 @@ name = "mvs-script"
 version = "0.1.0"
 dependencies = [
  "mlua",
+ "mvs-audio",
  "mvs-core",
+ "serde_json",
 ]
 
 [[package]]
