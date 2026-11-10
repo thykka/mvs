@@ -12,7 +12,7 @@ use eframe::egui_wgpu::RenderState;
 use mvs_audio::analysis::{AnalysisJob, AnalysisParams, AnalysisTrack};
 use mvs_audio::decode::{DecodeJob, LoadedAudio};
 use mvs_audio::engine::LoopBuf;
-use mvs_audio::output::AudioOutput;
+use mvs_audio::output::{AudioOutput, Recovery};
 use mvs_core::media_path;
 use mvs_core::modulation::{AudioFeatures, NoAudio, Reading};
 use mvs_core::project::{
@@ -251,7 +251,7 @@ impl App {
                             Err(e) => self.messages.push(format!("No audio output: {e}")),
                         }
                     }
-                    if let Some(out) = &self.output {
+                    if let Some(out) = &mut self.output {
                         out.load(loaded.audio.clone());
                         self.padding_sent = None;
                     }
@@ -354,6 +354,25 @@ impl App {
         }
     }
 
+    /// Reopens the audio device if its stream stopped (another app, such as
+    /// OBS Studio, reset it), and says so.
+    fn recover_audio(&mut self) {
+        let Some(out) = &mut self.output else {
+            return;
+        };
+        match out.recover() {
+            Some(Recovery::Reopened { device }) => {
+                self.pending_seek = None;
+                self.messages
+                    .push(format!("Audio device reset; reopened {device}"));
+            }
+            Some(Recovery::Lost(e)) => {
+                self.messages = vec![format!("Audio device lost, retrying: {e}")];
+            }
+            None => {}
+        }
+    }
+
     /// Keeps the audio engine's padding and the analysis track in step with
     /// the project.
     fn sync_audio(&mut self) {
@@ -362,7 +381,7 @@ impl App {
         };
         let project = self.doc.project();
         let padding = (project.padding.head, project.padding.tail);
-        if let Some(out) = &self.output
+        if let Some(out) = &mut self.output
             && self.padding_sent != Some(padding)
         {
             out.set_padding(padding.0, padding.1);
@@ -1157,6 +1176,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.poll_jobs();
         self.families.poll();
+        self.recover_audio();
         self.sync_audio();
         self.sync_media(frame.wgpu_render_state());
         self.shortcuts(&ctx);
@@ -1184,6 +1204,9 @@ impl eframe::App for App {
         let busy = self.decode.is_some() || self.analysis_job.is_some() || self.images.is_loading();
         if self.is_playing() || self.strip.is_scrubbing() || busy {
             ctx.request_repaint();
+        } else if self.output.as_ref().is_some_and(AudioOutput::is_lost) {
+            // Keep retrying the lost device.
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
 }

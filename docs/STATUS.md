@@ -14,6 +14,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 - Text: a WOFF2 file, and how long the first text frame takes on Windows. A first try on Windows once showed no text and wasn't reproduced; the cause is unknown (likely the playhead before the fade-in, or an older build), so look again if it recurs.
 - Text inspector's font dropdown on Windows: how fast it opens and filters with the system's fonts, and a missing family's red name.
 - Timeline strip on Windows, after the user's first pass: dragging out to the end now sets `null`, the grid over the waveform (#808080 at 50 %/30 %), and loop scrub on at 2 frames by default.
+- Audio device recovery on Windows (`audio.md` → Implementation, "Losing the device"): open OBS Studio while mvs plays and while it's paused; playback should carry on (or resume) after a brief gap, with an "Audio device reset" message. Also switch the default output device mid-playback. The cause was diagnosed from cpal's WASAPI code, not reproduced, so if OBS still breaks it, run a debug build from a terminal to see the `audio output:` errors. The FL Studio ASIO message seen earlier is likely separate: mvs opens the device in shared mode, which shouldn't block another app; check whether it recurs.
 - Modulation on Windows: a first try by the user looked good (2026-11-10). Not yet gone through one by one: the acceptance criteria (opacity on the bass with a snappy attack and slow release, a pulse LFO on the beat grid, a bipolar sine on rotation, random steps and glide, a seek mid-track) and an export with audio modulators.
 
 ## In progress
@@ -28,7 +29,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Known issues
 
-- Opening OBS Studio while mvs runs breaks playback on Windows (reported by the user, 2026-11-10): the preview stops updating, or the playhead doesn't move when Play is pressed. Not investigated yet. Possibly related: the day before, FL Studio, opened while mvs ran, said its ASIO device wasn't available, as if mvs held the audio device. A ROADMAP item in Phase 1 (`audio`).
+- None.
 
 ## Open questions
 

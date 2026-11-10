@@ -142,3 +142,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-10 (`timeline/timeline-strip`, reported by the user)
 - What happened: `drag_edge` turns an out edge at the project end into `null`, and its test passed with an end of 10.0 s, which is on the frame grid. In real projects the end (head + audio + tail) is rarely on a frame, so the strip's snapping to the nearest frame always landed just before the end and out never became `null`. The test checked the function, not the snap-then-drag path the strip runs. Fixed with `snap_edge` and a test with a 10.01 s end. When a rule depends on a boundary, test it with a value off the grid.
 - Status: open
+
+### guardrails: wall-clock read tripped the determinism lint
+- Count: 1
+- Seen: 2026-11-10 (`audio/device-recovery`)
+- What happened: the audio device's retry timer used `Instant::now()` in `mvs-audio`, and the pre-commit clippy refused it (guardrail #3, `clippy.toml`). Wall-clock time is fine outside render and export, but it needs an explicit, commented `#[allow(clippy::disallowed_methods)]` on the smallest item. Check `clippy.toml`'s bans before reaching for time or hashing.
+- Status: open
