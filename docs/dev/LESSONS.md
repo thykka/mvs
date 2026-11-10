@@ -85,5 +85,4 @@ A log of mistakes made during development, so that recurring ones can be prevent
 ### environment: the cloud box can't open the app window as set up
 - Count: 1
 - Seen: 2026-11-10 (`ui/app-shell`)
-- What happened: to smoke-test the app shell, the agent ran `target/debug/mvs` under Xvfb. It panicked at startup with "Library libxkbcommon-x11.so could not be loaded"; the environment's setup script doesn't install it. `apt-get install -y libxkbcommon-x11-0` fixed it for the session, after which Xvfb plus `import -window root` gave a screenshot (lavapipe Vulkan, no audio device). Adding the package to the setup script would make this repeatable.
-- Status: open
+- What happened: to smoke-test the app shell, the agent ran `target/debug/mvs` under Xvfb. It panicked at startup with "Library libxkbcommon-x11.so could not be loaded"; the environment's setup script doesn't install it. `apt-get install -y libxkbcommon-x11-0` fixed it for the session, after which Xvfb plus `import -window root` gave a screenshot (lavapipe Vulkan, no audio device). - Status: resolved → `libxkbcommon-x11-0` added to the "mvs" environment's setup script (2026-11-10). Xvfb is already in the image.
