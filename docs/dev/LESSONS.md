@@ -47,10 +47,11 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Status: open
 
 ### workflow: `git branch -d` refused after merging
-- Count: 1
-- Seen: 2026-11-09 (merging `audio/playback`)
+- Count: 2
+- Seen: 2026-11-09 (merging `audio/playback`), 2026-11-10 (merging `text-layers/text-layer`)
 - What happened: a last docs commit was made on the feature branch after its final push, then rebased and fast-forwarded into `main`. `git branch -d` refused because the remote feature branch didn't have that commit, even though `main` did. Checking `git merge-base --is-ancestor <branch> origin/main` and then using `git branch -D` was correct. Pushing the feature branch before merging avoids it.
-- Status: open
+- Second time: the merge rebased the branch onto `main`, which had new commits, so the local branch no longer matched its pushed copy and `git branch -d` refused, although `git merge-base --is-ancestor` had just confirmed the branch was in `origin/main`. A rebase that moves the branch always makes `-d` refuse, so the merge flow should say to delete with `-D` after the ancestor check.
+- Status: proposed
 
 ### workflow: guessed a doc path instead of checking the docs map
 - Count: 1
