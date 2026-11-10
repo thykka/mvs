@@ -15,6 +15,7 @@ use mvs_core::project::{AudioRef, Command, Document, Project, file};
 use mvs_core::time::{frame_at, frame_count, frame_time};
 use mvs_render::{PreviewScale, RenderSize};
 
+use crate::export_ui::{Action, ExportContext, ExportUi};
 use crate::images::ImageCache;
 use crate::position::{bar_beat, beat_step, drag_time, timecode};
 use crate::preview::{Preview, letterbox};
@@ -58,6 +59,7 @@ pub struct App {
     local_t: f64,
     preview: Option<Preview>,
     images: ImageCache,
+    export: ExportUi,
     scale: PreviewScale,
     /// The last simulated frame; `None` after a seek.
     last_simulated: Option<u64>,
@@ -94,6 +96,7 @@ impl App {
             local_t: 0.0,
             preview: cc.wgpu_render_state.as_ref().map(Preview::new),
             images: ImageCache::default(),
+            export: ExportUi::new(),
             scale: PreviewScale::default(),
             last_simulated: None,
             pending_seek: None,
@@ -225,6 +228,59 @@ impl App {
         }
     }
 
+    /// The decoded audio's length for export: 0 without audio, `None` while
+    /// it isn't decoded.
+    fn export_audio_len(&self) -> Option<f64> {
+        match &self.doc.project().audio {
+            None => Some(0.0),
+            Some(_) => self.loaded.as_ref().map(|l| l.audio.duration()),
+        }
+    }
+
+    /// Ctrl+E: opens the export dialog.
+    fn open_export(&mut self) {
+        let audio_len = self.export_audio_len();
+        self.export.open(&ExportContext {
+            project: self.doc.project(),
+            project_path: self.project_path.as_deref(),
+            base_dir: &self.base_dir,
+            audio_len,
+            render_state: None,
+        });
+    }
+
+    /// Shows the export dialog and progress while they're open.
+    fn export_ui(&mut self, ctx: &egui::Context, rs: Option<&RenderState>) {
+        let audio_len = self.export_audio_len();
+        let action = self.export.show(
+            ctx,
+            &ExportContext {
+                project: self.doc.project(),
+                project_path: self.project_path.as_deref(),
+                base_dir: &self.base_dir,
+                audio_len,
+                render_state: rs,
+            },
+        );
+        let Action::Started(chosen) = action else {
+            return;
+        };
+        if self.is_playing() {
+            self.toggle_play();
+        }
+        if let Some(encoder) = chosen
+            && encoder != self.doc.project().export.encoder
+        {
+            let cmd = Command::SetProjectSetting {
+                path: "export.encoder".into(),
+                value: serde_json::to_value(encoder).unwrap_or_default(),
+            };
+            if let Err(e) = self.doc.apply(cmd) {
+                self.messages.push(format!("Encoder not saved: {e}"));
+            }
+        }
+    }
+
     /// Loads the images the project's layers use and uploads finished ones.
     fn sync_images(&mut self, rs: Option<&RenderState>) {
         self.images.sync(self.doc.project(), &self.base_dir);
@@ -345,7 +401,7 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() {
+        if ctx.egui_wants_keyboard_input() || self.export.is_modal() {
             return;
         }
         use egui::{Key, Modifiers};
@@ -402,6 +458,9 @@ impl App {
         if pressed(Modifiers::COMMAND, Key::O) {
             self.open_dialog();
         }
+        if pressed(Modifiers::COMMAND, Key::E) {
+            self.open_export();
+        }
     }
 
     fn update_title(&mut self, ctx: &egui::Context) {
@@ -446,6 +505,13 @@ impl App {
                 .clicked()
             {
                 self.open_dialog();
+            }
+            if ui
+                .button("Export…")
+                .on_hover_text("Render the project to an MP4 with ffmpeg (Ctrl+E)")
+                .clicked()
+            {
+                self.open_export();
             }
             let current = match (&self.project_path, &self.doc.project().audio) {
                 (Some(p), _) => p.display().to_string(),
@@ -707,10 +773,14 @@ impl eframe::App for App {
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
         egui::Panel::bottom("transport").show(ui, |ui| self.transport(ui));
         // Transport input (seeks, scale) is in; render the frame it shows.
-        self.tick(frame.wgpu_render_state());
+        // The preview pauses while an export renders.
+        if !self.export.is_running() {
+            self.tick(frame.wgpu_render_state());
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.canvas(ui));
+        self.export_ui(&ctx, frame.wgpu_render_state());
 
         // Repaint continuously while playing; on input only while paused.
         let busy = self.decode.is_some() || self.analysis_job.is_some() || self.images.is_loading();

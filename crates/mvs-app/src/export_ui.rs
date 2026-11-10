@@ -1,0 +1,420 @@
+//! The export dialog and progress (`features/export.md` → Export dialog,
+//! Render). Export is modal: while the dialog or an export is open, the app
+//! takes no other input and the preview pauses.
+
+// Wall-clock time is only used for the ETA and speed readout; the export
+// itself never reads it.
+#![allow(clippy::disallowed_methods)]
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
+use std::time::Instant;
+
+use eframe::egui;
+use eframe::egui_wgpu::RenderState;
+use mvs_core::project::{Encoder, Project};
+use mvs_export::ffmpeg::{AudioInput, Detected, detect};
+use mvs_export::job::{ExportJob, ExportRequest, Outcome};
+
+use crate::position::timecode;
+
+/// `<project name>.mp4` next to the project file. A project not saved yet is
+/// named after its audio file, next to it.
+pub fn default_output(
+    project_path: Option<&Path>,
+    audio: Option<&str>,
+    base_dir: &Path,
+) -> PathBuf {
+    let strip = |name: &str| {
+        let lower = name.to_lowercase();
+        let cut = [".mvs.json", ".json"]
+            .iter()
+            .find(|ext| lower.ends_with(*ext))
+            .map_or(name.len(), |ext| name.len() - ext.len());
+        name[..cut].to_string()
+    };
+    let stem = match (project_path, audio) {
+        (Some(p), _) => p.file_name().map(|n| strip(&n.to_string_lossy())),
+        (None, Some(a)) => Path::new(a)
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned()),
+        (None, None) => None,
+    };
+    let dir = project_path.and_then(Path::parent).unwrap_or(base_dir);
+    dir.join(format!("{}.mp4", stem.unwrap_or_else(|| "export".into())))
+}
+
+/// What the dialog needs from the app.
+pub struct ExportContext<'a> {
+    pub project: &'a Project,
+    pub project_path: Option<&'a Path>,
+    pub base_dir: &'a Path,
+    /// The decoded audio's length; `None` while the audio is still decoding.
+    pub audio_len: Option<f64>,
+    pub render_state: Option<&'a RenderState>,
+}
+
+enum Detection {
+    Pending(Receiver<Result<Detected, String>>),
+    Done(Result<Detected, String>),
+}
+
+struct Dialog {
+    output: String,
+    encoder: Encoder,
+}
+
+struct Running {
+    job: ExportJob,
+    output: PathBuf,
+    fps: u32,
+    started: Instant,
+}
+
+/// What the app should do after showing the export UI.
+pub enum Action {
+    None,
+    /// An export started with an encoder the user chose; the app stores it
+    /// in the project. x264 forced by missing NVENC isn't a choice, so it
+    /// starts with `None` and the project keeps its setting.
+    Started(Option<Encoder>),
+}
+
+pub struct ExportUi {
+    detection: Detection,
+    dialog: Option<Dialog>,
+    running: Option<Running>,
+    /// The last export's outcome, shown until dismissed.
+    result: Option<String>,
+}
+
+impl Default for ExportUi {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ExportUi {
+    /// Starts looking for ffmpeg (on PATH) and NVENC in the background.
+    pub fn new() -> Self {
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(detect(Path::new("ffmpeg")));
+        });
+        Self {
+            detection: Detection::Pending(rx),
+            dialog: None,
+            running: None,
+            result: None,
+        }
+    }
+
+    /// Whether the export UI is open, so the rest of the app takes no input.
+    pub fn is_modal(&self) -> bool {
+        self.dialog.is_some() || self.running.is_some() || self.result.is_some()
+    }
+
+    /// Whether frames are being rendered: the preview pauses.
+    pub fn is_running(&self) -> bool {
+        self.running.is_some()
+    }
+
+    fn ffmpeg(&self) -> Option<&Result<Detected, String>> {
+        match &self.detection {
+            Detection::Done(d) => Some(d),
+            Detection::Pending(_) => None,
+        }
+    }
+
+    /// Opens the dialog with the project's encoder preselected, or x264 if
+    /// NVENC isn't available.
+    pub fn open(&mut self, ctx: &ExportContext) {
+        if self.is_modal() {
+            return;
+        }
+        let nvenc = matches!(self.ffmpeg(), Some(Ok(d)) if d.nvenc);
+        let encoder = match ctx.project.export.encoder {
+            Encoder::Nvenc if !nvenc => Encoder::X264,
+            e => e,
+        };
+        let output = default_output(
+            ctx.project_path,
+            ctx.project.audio.as_ref().map(|a| a.path.as_str()),
+            ctx.base_dir,
+        );
+        self.dialog = Some(Dialog {
+            output: output.display().to_string(),
+            encoder,
+        });
+    }
+
+    fn poll(&mut self) {
+        if let Detection::Pending(rx) = &self.detection {
+            match rx.try_recv() {
+                Ok(d) => self.detection = Detection::Done(d),
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    self.detection = Detection::Done(Err("ffmpeg detection stopped".into()))
+                }
+            }
+        }
+        let Some(run) = &self.running else {
+            return;
+        };
+        let Some(result) = run.job.poll() else {
+            return;
+        };
+        let secs = run.started.elapsed().as_secs_f64();
+        self.result = Some(match result {
+            Ok(Outcome::Done) => format!(
+                "Exported {} in {}.",
+                run.output.display(),
+                duration_text(secs)
+            ),
+            Ok(Outcome::Cancelled) => "Export cancelled. The partial file was deleted.".into(),
+            Err(e) => format!("Export failed.\n\n{e}"),
+        });
+        self.running = None;
+    }
+
+    /// Shows whichever part of the export UI is open.
+    pub fn show(&mut self, egui_ctx: &egui::Context, ctx: &ExportContext) -> Action {
+        self.poll();
+        let mut action = Action::None;
+        if self.dialog.is_some() {
+            action = self.dialog_ui(egui_ctx, ctx);
+        }
+        if let Some(run) = &self.running {
+            let mut cancel = false;
+            egui::Modal::new(egui::Id::unique("export progress")).show(egui_ctx, |ui| {
+                ui.heading("Exporting");
+                cancel = progress_ui(ui, run);
+            });
+            if cancel {
+                run.job.cancel();
+            }
+            egui_ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        if let Some(text) = &self.result {
+            let mut close = false;
+            egui::Modal::new(egui::Id::unique("export result")).show(egui_ctx, |ui| {
+                ui.set_max_width(640.0);
+                ui.label(text);
+                close = ui.button("OK").clicked();
+            });
+            if close {
+                self.result = None;
+            }
+        }
+        action
+    }
+
+    fn dialog_ui(&mut self, egui_ctx: &egui::Context, ctx: &ExportContext) -> Action {
+        let ffmpeg = match &self.detection {
+            Detection::Done(d) => Some(d.clone()),
+            Detection::Pending(_) => None,
+        };
+        let Some(dialog) = &mut self.dialog else {
+            return Action::None;
+        };
+        let mut start = false;
+        let mut close = false;
+        let out = &ctx.project.output;
+        let fps = out.fps.max(1);
+        egui::Modal::new(egui::Id::unique("export dialog")).show(egui_ctx, |ui| {
+            ui.set_width(520.0);
+            ui.heading("Export video");
+            ui.horizontal(|ui| {
+                ui.label("Output:");
+                ui.add(egui::TextEdit::singleline(&mut dialog.output).desired_width(360.0));
+                if ui.button("Browse…").clicked()
+                    && let Some(path) = save_dialog(&dialog.output)
+                {
+                    dialog.output = path.display().to_string();
+                }
+            });
+            let nvenc = matches!(&ffmpeg, Some(Ok(d)) if d.nvenc);
+            ui.horizontal(|ui| {
+                ui.label("Encoder:");
+                ui.add_enabled_ui(nvenc, |ui| {
+                    ui.radio_value(&mut dialog.encoder, Encoder::Nvenc, "NVENC (GPU)");
+                });
+                ui.radio_value(&mut dialog.encoder, Encoder::X264, "x264 max quality (CPU)");
+            });
+            match &ffmpeg {
+                None => {
+                    ui.label("Looking for ffmpeg…");
+                }
+                Some(Err(e)) => {
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        format!("ffmpeg wasn't found on PATH ({e}). Install it with `winget install ffmpeg`."),
+                    );
+                }
+                Some(Ok(d)) if !d.nvenc => {
+                    ui.label("NVENC isn't available here (no NVIDIA GPU or driver, or ffmpeg was built without it), so x264 is used.");
+                }
+                Some(Ok(_)) => {}
+            }
+            ui.separator();
+            ui.label(format!("{} × {} at {fps} fps", out.width, out.height));
+            match ctx.audio_len {
+                Some(len) => {
+                    let duration = ctx.project.duration(len);
+                    let frames = mvs_core::time::frame_count(duration, fps);
+                    ui.label(format!(
+                        "Duration {} ({frames} frames)",
+                        timecode(frames, fps)
+                    ));
+                }
+                None => {
+                    ui.label("Waiting for the audio to decode…");
+                }
+            }
+            ui.label(audio_text(ctx.project));
+            ui.separator();
+            let ready = matches!(&ffmpeg, Some(Ok(_)))
+                && ctx.audio_len.is_some()
+                && ctx.render_state.is_some()
+                && !dialog.output.trim().is_empty();
+            ui.horizontal(|ui| {
+                start = ui.add_enabled(ready, egui::Button::new("Export")).clicked();
+                close = ui.button("Cancel").clicked();
+            });
+        });
+        if close {
+            self.dialog = None;
+            return Action::None;
+        }
+        let (true, Some(Ok(ffmpeg)), Some(audio_len), Some(rs)) =
+            (start, ffmpeg, ctx.audio_len, ctx.render_state)
+        else {
+            return Action::None;
+        };
+        let encoder = dialog.encoder;
+        let chosen = ffmpeg.nvenc.then_some(encoder);
+        let output = PathBuf::from(dialog.output.trim());
+        let request = ExportRequest {
+            project: ctx.project.clone(),
+            base_dir: ctx.base_dir.to_path_buf(),
+            audio_len,
+            output: output.clone(),
+            ffmpeg: ffmpeg.path,
+            encoder,
+        };
+        self.dialog = None;
+        self.running = Some(Running {
+            job: ExportJob::spawn(rs.device.clone(), rs.queue.clone(), request),
+            output,
+            fps,
+            started: Instant::now(),
+        });
+        Action::Started(chosen)
+    }
+}
+
+/// The planned audio handling, for the dialog.
+fn audio_text(project: &Project) -> String {
+    let Some(audio) = &project.audio else {
+        return "No audio.".into();
+    };
+    let head = project.padding.head;
+    if AudioInput::new(&audio.path, head).copy {
+        "Audio: the MP3 is copied unchanged.".into()
+    } else if head > 0.0 {
+        format!("Audio: encoded as AAC 384 kbps, delayed {head} s for the head padding.")
+    } else {
+        "Audio: encoded as AAC 384 kbps.".into()
+    }
+}
+
+fn save_dialog(current: &str) -> Option<PathBuf> {
+    let current = Path::new(current);
+    let mut dialog = rfd::FileDialog::new()
+        .set_title("Export to")
+        .add_filter("MP4 video", &["mp4"]);
+    if let Some(dir) = current.parent().filter(|d| d.is_dir()) {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some(name) = current.file_name() {
+        dialog = dialog.set_file_name(name.to_string_lossy());
+    }
+    dialog.save_file()
+}
+
+/// Seconds as `1 min 05 s` or `12.3 s`.
+fn duration_text(secs: f64) -> String {
+    if secs >= 60.0 {
+        let s = secs.round() as u64;
+        format!("{} min {:02} s", s / 60, s % 60)
+    } else {
+        format!("{secs:.1} s")
+    }
+}
+
+/// The frame counter, ETA and speed. Returns whether Cancel was clicked.
+fn progress_ui(ui: &mut egui::Ui, run: &Running) -> bool {
+    let (done, total) = (run.job.written(), run.job.frames().max(1));
+    let secs = run.started.elapsed().as_secs_f64();
+    ui.add(
+        egui::ProgressBar::new(done as f32 / total as f32)
+            .text(format!("frame {done} / {total}"))
+            .desired_width(400.0),
+    );
+    if done > 0 && secs > 0.0 {
+        let eta = secs * (total - done.min(total)) as f64 / done as f64;
+        let speed = done as f64 / f64::from(run.fps) / secs;
+        ui.label(format!(
+            "{speed:.2}× realtime, about {} left",
+            duration_text(eta)
+        ));
+    } else {
+        ui.label("Starting…");
+    }
+    ui.label(run.output.display().to_string());
+    ui.button("Cancel").clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_is_named_after_the_project_file() {
+        let p = default_output(
+            Some(Path::new("/music/My Song.mvs.json")),
+            Some("track.mp3"),
+            Path::new("/music"),
+        );
+        assert_eq!(p, Path::new("/music/My Song.mp4"));
+        let p = default_output(Some(Path::new("/a/b/x.JSON")), None, Path::new("/z"));
+        assert_eq!(p, Path::new("/a/b/x.mp4"));
+    }
+
+    #[test]
+    fn unsaved_projects_are_named_after_the_audio() {
+        let p = default_output(None, Some("Track 01.flac"), Path::new("/music"));
+        assert_eq!(p, Path::new("/music/Track 01.mp4"));
+        let p = default_output(None, None, Path::new("/tmp"));
+        assert_eq!(p, Path::new("/tmp/export.mp4"));
+    }
+
+    #[test]
+    fn durations_read_naturally() {
+        assert_eq!(duration_text(12.34), "12.3 s");
+        assert_eq!(duration_text(65.4), "1 min 05 s");
+    }
+
+    #[test]
+    fn audio_handling_is_described() {
+        let mut p = Project::default();
+        assert_eq!(audio_text(&p), "No audio.");
+        p.audio = Some(mvs_core::project::AudioRef {
+            path: "a.mp3".into(),
+        });
+        p.padding.head = 0.0;
+        assert!(audio_text(&p).contains("copied unchanged"));
+        p.padding.head = 2.0;
+        assert!(audio_text(&p).contains("delayed 2 s"));
+    }
+}
