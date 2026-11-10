@@ -13,14 +13,14 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## In progress
 
-- Nothing.
+- `render/frame-pipeline`: preview and export render through one `FramePipeline` (reset, step, draw). Done and pushed, waiting for the user's go to merge.
 
 ## Next up
 
 1. MVP implementation in ROADMAP order. Next is the `ui` layer list, the first of the four sub-features in `docs/features/layer-list-inspector.md`.
 2. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, and the layer panel's width and split) and the unsaved-changes prompt on close (also before Open replaces a dirty project). The `*` in the title is done.
 3. Modulation replaces the `Modulator` placeholder (plain JSON) with its typed struct, and must keep `project_v1.mvs.json` loading.
-4. When modulation and the script runtime land, wire their tests into the #16 harness, and fill the `TODO(script)`/`TODO(modulation)` stepping in `App::tick`. Then add the preview/export state-equivalence test from `preview-playback.md` (the planning half is `tick::tests::stepping_one_frame_at_a_time_matches_a_straight_run`; the frame half holds by construction, since both draw through `render_project`), and step them in the `TODO(script)`/`TODO(modulation)` spots of `mvs_export::render::render_frames`.
+4. When modulation and the script runtime land, wire their tests into the #16 harness, and fill the `TODO(script)`/`TODO(modulation)` spots in `mvs_render::pipeline::FramePipeline` (`reset`, `step`, `draw`). Preview and export both drive it, so nothing else needs stepping code. Then extend `crates/mvs-render/tests/pipeline.rs` with the preview/export state-equivalence test from `preview-playback.md` (the planning half is `tick::tests::stepping_one_frame_at_a_time_matches_a_straight_run`).
 
 ## Known issues
 

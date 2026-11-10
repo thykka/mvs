@@ -57,8 +57,8 @@ A seek made while playing reaches the audio clock only on the next audio callbac
 ## Implementation notes
 
 Built in `crates/mvs-app` (a library plus a thin `main.rs`, so its unit tests run in Tier 0):
-- `preview` runs a `Compositor` on eframe's wgpu device and shows its output as an egui texture; colors were checked to reach the screen unchanged.
-- `tick::plan_tick` is the fixed-step planning. Frames render only when the frame, preview scale, project or project end changes.
+- `preview` runs a `FramePipeline` on eframe's wgpu device and shows its output as an egui texture; colors were checked to reach the screen unchanged.
+- `tick::plan_tick` is the fixed-step planning. `App::tick` applies the plan to the pipeline (reset, then step, then draw), and the pipeline keeps the last simulated frame. Frames render only when the frame, preview scale, project or project end changes.
 - `position` formats bar:beat and timecode and computes beat steps (`beat_step`). Arrow-key steps play a scrub snippet.
 - The shell keeps the engine's padding in sync and stores the analysis track for modulation. The title shows `*` for unsaved changes. Ctrl+E opens the export dialog.
 - A new project starts at 120 BPM with the first beat at 0 s.
@@ -76,5 +76,5 @@ Built in `crates/mvs-app` (a library plus a thin `main.rs`, so its unit tests ru
 - **Unit tests:**
   - a pure function `plan_tick(last_simulated, target, cap)` that returns the frames to step, the frame to draw, and any drift (cap = 8)
   - bar:beat formatting, including before the first beat
-- **Equivalence:** stepping frames 0…N one at a time gives the same state hash as export's loop (shares #5's harness).
+- **Equivalence:** stepping frames 0…N one at a time gives the same state hash as export's loop (shares #5's harness). Two halves are in place: `tick::tests::stepping_one_frame_at_a_time_matches_a_straight_run` for the planning, and `crates/mvs-render/tests/pipeline.rs` for the pipeline: drawing only some frames gives the same frames as drawing every frame.
 - No UI tests.

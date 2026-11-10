@@ -62,7 +62,7 @@ Built by a pure function, `ffmpeg_args(settings) -> Vec<String>`:
 ## Implementation notes
 
 Decided while building it (`crates/mvs-export`, the dialog in `crates/mvs-app/src/export_ui.rs`):
-- **Preview and export draw frames through one function,** `mvs_render::scene::render_project`, with images from an `ImageSource`: the preview's `ImageCache`, or export's `LoadedImages`, which decodes every image before the first frame. A missing or broken image fails the export instead of leaving the layer out.
+- **Preview and export render through one module,** `mvs_render::FramePipeline` (reset, step, draw; see `decisions/0001-frame-pipeline.md`), with media from a `MediaSource`: the preview's `ImageCache` and `FontFiles`, or export's `LoadedMedia`, which loads every image and font file before the first frame. The export loop steps and draws every frame on a fresh pipeline. A missing or broken image fails the export instead of leaving the layer out.
 - **No `-frames:v`:** the render loop writes exactly `N` frames, which sets the video's length. `-frames:v` would also end the file as soon as the video is done, which drops the last packet of a copied MP3.
 - **A copied MP3 isn't cut with `-t`,** so it stays bit-identical. Its last packet (the end of the song plus encoder padding) can outlast the video by up to one MP3 frame (26 ms at 44.1 kHz). Encoded audio is cut with `-t N/fps`.
 - **NVENC detection also test-encodes:** ffmpeg builds list `h264_nvenc` without an NVIDIA GPU or driver, so `ffmpeg -encoders` alone isn't enough. A 0.1 s encode of a generated image decides.

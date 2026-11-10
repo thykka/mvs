@@ -59,7 +59,7 @@ Decided while building it (`crates/mvs-render`, `text` and `text_layer`; font fi
 ## Guardrails and tests
 
 - **Unit tests** (`text`, `text_layer`, core `project::text`): validation, anchor placement, raster cache keys, layout (line stacking, alignment, weight, size scaling), the outline width, the shadow offset and its preserved coverage, the distance transform against brute force, the box-blur approximation, font decoding, and file fonts shadowing an installed family.
-- **GPU tests** (`crates/mvs-render/tests/text_layer.rs`): through `render_project`, white text stays white with linear blending on and off, anchors and whole-pixel offsets move the ink exactly, outline and shadow land where they should, and the same project renders the same frame twice (#5).
+- **GPU tests** (`crates/mvs-render/tests/text_layer.rs`): through the frame pipeline, white text stays white with linear blending on and off, anchors and whole-pixel offsets move the ink exactly, outline and shadow land where they should, and the same project renders the same frame twice (#5).
 - **#5 at the export level:** the export determinism test's project has a text layer.
 - **#7 and #8:** the undo property test generates text layers and text edits, and `project_v1.mvs.json` has a text layer with a file font, outline and shadow.
 - The contact sheet example has a text row.
