@@ -3,6 +3,7 @@
 pub mod color;
 pub mod determinism;
 pub mod media_path;
+pub mod modulation;
 pub mod project;
 pub mod rng;
 pub mod tempo;

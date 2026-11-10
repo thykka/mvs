@@ -318,7 +318,7 @@ mod tests {
         let mut p = sample();
         p.layers[0].modulation.insert(
             "compositing.opacity".into(),
-            serde_json::json!({"amount": 0.5}),
+            crate::modulation::Modulator::default(),
         );
         let loaded = from_json(&to_json(&p)).unwrap();
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);

@@ -63,6 +63,12 @@ impl Document {
                 ) || matches!(
                     (inverses.last(), &inverse),
                     (
+                        Some(Command::SetModulation { layer: a, path: p, .. }),
+                        Command::SetModulation { layer: b, path: q, .. },
+                    ) if a == b && p == q
+                ) || matches!(
+                    (inverses.last(), &inverse),
+                    (
                         Some(Command::SetProjectSetting { path: p, .. }),
                         Command::SetProjectSetting { path: q, .. },
                     ) if p == q

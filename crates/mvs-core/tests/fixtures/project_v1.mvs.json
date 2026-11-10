@@ -90,25 +90,48 @@
       "effects": [],
       "modulation": {
         "compositing.opacity": {
-          "amount": 0.5,
-          "average": {
-            "window": 0.0
-          },
-          "bipolar": false,
-          "curve": {
-            "easing": "quad_out",
-            "in_max": 1.0,
-            "in_min": 0.0,
-            "invert": false
+          "source": {
+            "type": "audio",
+            "feature": "bass"
           },
           "slew": {
             "attack": 0.01,
             "release": 0.25
           },
+          "average": {
+            "window": 0.0
+          },
+          "curve": {
+            "in_min": 0.0,
+            "in_max": 1.0,
+            "easing": "quad_out",
+            "invert": false
+          },
+          "bipolar": false,
+          "amount": 0.5
+        },
+        "compositing.transform.y": {
           "source": {
-            "feature": "bass",
-            "type": "audio"
-          }
+            "type": "audio",
+            "feature": "band",
+            "lo_hz": 40.0,
+            "hi_hz": 90.0
+          },
+          "slew": {
+            "attack": 0.0,
+            "release": 0.1
+          },
+          "average": {
+            "window": 0.2
+          },
+          "curve": {
+            "in_min": 0.1,
+            "in_max": 0.8,
+            "easing": "linear",
+            "invert": true
+          },
+          "bipolar": false,
+          "amount": -30.0
         }
       },
       "content": {
@@ -146,7 +169,56 @@
         }
       },
       "effects": [],
-      "modulation": {},
+      "modulation": {
+        "compositing.transform.rotation": {
+          "source": {
+            "type": "lfo",
+            "shape": "sine",
+            "rate": 4.0,
+            "phase": 0.25,
+            "width": 0.5,
+            "decay": 5.0
+          },
+          "slew": {
+            "attack": 0.0,
+            "release": 0.0
+          },
+          "average": {
+            "window": 0.0
+          },
+          "curve": {
+            "in_min": 0.0,
+            "in_max": 1.0,
+            "easing": "linear",
+            "invert": false
+          },
+          "bipolar": true,
+          "amount": 3.0
+        },
+        "content.size": {
+          "source": {
+            "type": "random",
+            "rate": 0.5,
+            "seed": 918273,
+            "smooth": true
+          },
+          "slew": {
+            "attack": 0.0,
+            "release": 0.0
+          },
+          "average": {
+            "window": 0.0
+          },
+          "curve": {
+            "in_min": 0.0,
+            "in_max": 1.0,
+            "easing": "sine_in_out",
+            "invert": false
+          },
+          "bipolar": true,
+          "amount": 4.0
+        }
+      },
       "content": {
         "type": "text",
         "text": "Artist\nTrack title",

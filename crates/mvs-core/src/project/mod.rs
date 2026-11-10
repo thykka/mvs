@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use crate::modulation::Modulator;
 use crate::tempo::Tempo;
 use crate::time::Timing;
 
@@ -24,11 +25,6 @@ pub use text::{
     DEFAULT_FAMILY, FontRef, MAX_EFFECT_SIZE, MAX_TEXT_SIZE, Outline, Shadow, TextAlign,
     TextAnchor, TextContent,
 };
-
-/// A modulator, stored as plain JSON until the modulation feature gives it a
-/// type (`features/modulation.md` → Data model).
-// TODO(modulation): replace with the typed `Modulator` struct.
-pub type Modulator = Value;
 
 /// Per-project layer ID. Never reused: see [`Project::alloc_layer_id`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -235,7 +231,21 @@ impl Layer {
             Content::Text(text) => text.validate().map_err(|e| format!("layer {id}: {e}"))?,
             _ => {}
         }
+        for (path, m) in &self.modulation {
+            self.validate_modulator(path, m)?;
+        }
         Ok(())
+    }
+
+    /// Checks that `path` is a modulatable parameter of this layer and that
+    /// `m`'s values make sense.
+    pub fn validate_modulator(&self, path: &str, m: &Modulator) -> Result<(), String> {
+        let id = self.id;
+        if crate::modulation::params::find(&self.content, path).is_none() {
+            return Err(format!("layer {id}: {path} can't be modulated"));
+        }
+        m.validate()
+            .map_err(|e| format!("layer {id}: modulation of {path}: {e}"))
     }
 
     /// Media paths this layer references.

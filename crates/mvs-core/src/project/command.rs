@@ -148,8 +148,10 @@ impl Project {
                 modulator,
             } => {
                 let index = self.index_of(layer)?;
-                if path.is_empty() {
-                    return err("empty parameter path");
+                if let Some(m) = &modulator {
+                    self.layers[index]
+                        .validate_modulator(&path, m)
+                        .map_err(CommandError)?;
                 }
                 let map = &mut self.layers[index].modulation;
                 let old = match modulator {
@@ -409,7 +411,16 @@ mod tests {
     #[test]
     fn modulation() {
         let (mut p, a, _) = project();
-        let m = json!({"amount": 0.5});
+        let m = crate::modulation::Modulator {
+            amount: 0.5,
+            ..Default::default()
+        };
+        let bad = Command::SetModulation {
+            layer: a,
+            path: "compositing.blend".into(),
+            modulator: Some(m.clone()),
+        };
+        assert!(p.apply(bad).unwrap_err().0.contains("can't be modulated"));
         let inv = p
             .apply(Command::SetModulation {
                 layer: a,

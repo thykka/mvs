@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use mvs_core::modulation::{AudioFeature, Lfo, Modulator, Random, Slew, Source};
 use mvs_core::project::file::{self, CURRENT_VERSION, LoadError, Warning};
 use mvs_core::project::{
     AudioRef, Command, Content, Document, ImageContent, Layer, LayerId, Project, ScriptContent,
@@ -123,6 +124,26 @@ fn new_layer(p: &Project, rng: &mut SeededRng) -> Layer {
     Layer::new(id, "new", rng.next_u64(), content)
 }
 
+fn modulator(rng: &mut SeededRng) -> Modulator {
+    let source = match pick(rng, 3) {
+        0 => Source::Audio(AudioFeature::Bass),
+        1 => Source::Lfo(Lfo {
+            rate: [0.25, 1.0, 4.0][pick(rng, 3)],
+            ..Lfo::default()
+        }),
+        _ => Source::Random(Random {
+            seed: rng.next_u64(),
+            ..Random::default()
+        }),
+    };
+    let mut m = Modulator::new(source, unit(rng));
+    m.slew = Slew {
+        attack: unit(rng),
+        release: unit(rng),
+    };
+    m
+}
+
 fn generate(p: &Project, rng: &mut SeededRng) -> Command {
     let n = p.layers.len();
     let full = n as u64 + 1 >= p.next_layer_id;
@@ -161,8 +182,8 @@ fn generate(p: &Project, rng: &mut SeededRng) -> Command {
         }
         (5, Some(l)) => Command::SetModulation {
             layer: l.id,
-            path: ["compositing.opacity", "content.blur"][pick(rng, 2)].into(),
-            modulator: (!rng.next_u64().is_multiple_of(3)).then(|| json!({ "amount": unit(rng) })),
+            path: ["compositing.opacity", "compositing.transform.x"][pick(rng, 2)].into(),
+            modulator: (!rng.next_u64().is_multiple_of(3)).then(|| modulator(rng)),
         },
         (6, _) => {
             let (path, value) = match pick(rng, 4) {
