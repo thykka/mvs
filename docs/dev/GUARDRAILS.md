@@ -6,7 +6,7 @@ Planning a feature includes deciding which guardrails it needs, and those guardr
 
 ## Enforcement layers
 
-1. **Git hooks** (`.githooks/`): pre-commit runs Tier 0 and pre-push runs Tier 1. Install them with `cargo xtask install-hooks`.
+1. **Git hooks** (`.githooks/`): pre-commit runs Tier 0 and pre-push runs Tier 1, each skipped when only markdown changed (see `WORKFLOW.md` → Testing). Install them with `cargo xtask install-hooks`.
 2. **Claude Code hooks** (`.claude/settings.json`):
    - SessionStart installs the git hooks, so every agent session's commits and pushes are gated by them.
    - PreToolUse blocks git invocations that bypass the hooks (`--no-verify`, `commit -n`, `core.hooksPath` overrides).

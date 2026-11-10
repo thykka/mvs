@@ -14,6 +14,8 @@ _Last updated: 2026-11-09_
 
 - `render` compositor (`mvs-render`): pure, unit-tested math for the unit scale and preview scale (`units`), sRGB ↔ linear and color preparation (`color`), layer texture placement with clipping on/off and the layer transform (`geometry`), and which layers a frame draws with what fade (`frame`). On the GPU (wgpu 30, the version eframe uses), `Compositor` clears a pooled RGBA16F layer texture, lets the layer's `LayerContent` draw, runs its `Effect` stack (ping-pong plumbing, empty in the MVP), and composites onto the accumulator with the spec's blend formulas; `Readback` double-buffers frames for export. `content::Fill` (solid rectangles in units) is the only content so far. Blend modes: normal, add, screen, multiply and difference. `cargo run -p mvs-render --example contact_sheet` renders a sheet of blend modes, transforms, clipping and units for a check by eye. Guardrail #10 is active and #5 has its render-level test (`crates/mvs-render/tests/`), both on lavapipe in CI. Not wired into the app yet.
 
+- Markdown-only changes skip the checks: the git hooks pass `--skip-if-docs-only` to `cargo xtask check`/`ci`, and CI ignores pushes that change only `.md` files.
+
 ## In progress
 
 - Nothing.

@@ -70,6 +70,7 @@ Add a line here to introduce a new scope.
   - project round-trip
   - API definitions freshness check
   - a few tiny reference images for compositing math
+- **Markdown-only changes skip both tiers.** No check reads markdown, so the hooks pass `--skip-if-docs-only`: pre-commit skips Tier 0 when every staged file is `.md`, and pre-push skips Tier 1 when every file changed on the branch since `main` is `.md`. Run by hand, without the flag, `cargo xtask check` and `cargo xtask ci` always run. If a check ever starts reading markdown, drop this skip and the CI `paths-ignore`.
 - **Budgets are enforced:** a tier whose test execution (compilation excluded) exceeds its budget fails. Slim the suite; don't raise the budget without the user's agreement.
 - **Agent rules:**
   - During development, run only targeted tests (`cargo test -p <crate> <name>`).
@@ -78,7 +79,7 @@ Add a line here to introduce a new scope.
 
 ## CI (GitHub Actions)
 
-- **Every push to a feature branch:** `cargo xtask check` and `cargo xtask ci` on Linux, with caching.
+- **Every push to a feature branch:** `cargo xtask check` and `cargo xtask ci` on Linux, with caching. Pushes that change only `.md` files don't start a run (`paths-ignore`).
 - **Linux needs the ALSA headers** for cpal (`apt-get install libasound2-dev`). The workflow and the cloud environment's setup script install them.
 - **The render tests need a GPU adapter.** CI uses lavapipe, Mesa's software Vulkan driver (`apt-get install mesa-vulkan-drivers`).
 - **Not on `main`:** `main` only receives fast-forwards of branches CI already checked, and pushing `main` runs Tier 1 through the pre-push hook. To check `main` anyway, use "Run workflow" in the Actions tab.
