@@ -22,7 +22,7 @@ use mvs_render::{PreviewScale, RenderSize, Scene};
 use crate::export_ui::{Action, ExportContext, ExportUi};
 use crate::families::Families;
 use crate::images::ImageCache;
-use crate::inspector::{Edit, Inspector, new_seed};
+use crate::inspector::{Edit, Inspector, TimeContext, new_seed};
 use crate::layer_list::{
     LayerList, ListAction, Move, duplicate_name, image_layer_name, insert_index, layer_error,
     move_target, native_scale, selection_after,
@@ -32,6 +32,7 @@ use crate::position::{bar_beat, beat_step, drag_time, timecode};
 use crate::preview::{Preview, letterbox};
 use crate::stats::Stats;
 use crate::tick::{CATCH_UP_CAP, plan_tick};
+use crate::time_field::Grid;
 
 /// What the canvas texture currently shows. A new frame is rendered only when
 /// one of these changes.
@@ -678,7 +679,8 @@ impl App {
         if self.doc.project().layers.is_empty() {
             show_list(self, ui);
             // Ends a text field's gesture if its layer just went away.
-            let edits = self.inspector.show(ui, None, None);
+            let time = self.time_context();
+            let edits = self.inspector.show(ui, None, None, &time);
             self.inspector_edits(edits);
             return;
         }
@@ -689,13 +691,23 @@ impl App {
             .default_size(240.0)
             .size_range(80.0..=max)
             .show(ui, |ui| show_list(self, ui));
+        let time = self.time_context();
         egui::CentralPanel::default().show(ui, |ui| {
             let project = self.doc.project();
             let layer = self.selected.and_then(|id| project.layer(id));
             let error = layer.and_then(|l| layer_error(l, &self.images, &self.families));
-            let edits = self.inspector.show(ui, layer, error);
+            let edits = self.inspector.show(ui, layer, error, &time);
             self.inspector_edits(edits);
         });
+    }
+
+    /// What the inspector's time fields count on.
+    fn time_context(&self) -> TimeContext {
+        TimeContext {
+            grid: Grid::of(self.doc.project()),
+            playhead: frame_time(self.current_frame(), self.fps()),
+            end: self.project_end(),
+        }
     }
 
     /// Turns the inspector's edits into commands on the selected layer.
@@ -711,6 +723,15 @@ impl App {
                     continue;
                 }
                 Edit::Set(path, value) => (path, value),
+                Edit::Timing(timing) => {
+                    let Some(id) = self.selected else {
+                        continue;
+                    };
+                    if let Err(e) = self.doc.apply(Command::SetTiming { id, timing }) {
+                        self.messages = vec![format!("Not changed: {e}")];
+                    }
+                    continue;
+                }
                 Edit::Randomize => ("seed".into(), new_seed().into()),
                 Edit::Replace => match self.pick_replacement() {
                     Some(path) => ("content.path".into(), path.into()),

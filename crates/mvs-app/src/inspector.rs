@@ -16,7 +16,10 @@ use mvs_core::project::{
     TextContent,
 };
 use mvs_core::rng::SeededRng;
+use mvs_core::time::{Timing, frame_count};
 use serde_json::Value;
+
+use crate::time_field::{self, Field, Grid, Step};
 
 /// Something the user did in the inspector.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,7 +34,22 @@ pub enum Edit {
     Randomize,
     /// Picks a new file for the layer's media (`content.path`).
     Replace,
+    /// Sets the layer's timing (`Command::SetTiming`).
+    Timing(Timing),
 }
+
+/// What the time fields count on.
+#[derive(Clone, Copy, Debug)]
+pub struct TimeContext {
+    pub grid: Grid,
+    /// The playhead's frame time, for **Set to playhead**.
+    pub playhead: f64,
+    /// The project end: where a null out is, and where its drag starts.
+    pub end: f64,
+}
+
+/// A time field moves one step per this many pixels of drag.
+const TIME_STEP_PX: f32 = 6.0;
 
 /// The largest seed the seed field shows exactly: its drag field works in
 /// `f64`.
@@ -153,6 +171,15 @@ pub struct Inspector {
     picker_held: bool,
     /// Focus the text content field on its next frame (after Add text).
     focus_text: bool,
+    /// The time field being typed in, with its text so far.
+    time_text: Option<(egui::Id, String)>,
+    /// The time field just opened for typing: focus it on its first frame.
+    time_fresh: bool,
+    /// Drag distance not yet turned into time steps.
+    time_drag: f32,
+    /// The last value typed into a time field that couldn't be read, with
+    /// why.
+    time_error: Option<(egui::Id, String)>,
 }
 
 impl Inspector {
@@ -169,6 +196,7 @@ impl Inspector {
         ui: &mut egui::Ui,
         layer: Option<&Layer>,
         media_error: Option<String>,
+        time: &TimeContext,
     ) -> Vec<Edit> {
         let mut edits = Vec::new();
         // Before the fields too, so a button clicked after leaving a text
@@ -184,6 +212,7 @@ impl Inspector {
                 salt: layer.id.0,
                 edits: &mut edits,
                 field_width: 0.0,
+                time,
             };
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -229,6 +258,7 @@ struct Fields<'a> {
     /// The field column's width in the current grid, so every section's
     /// reset buttons line up on the right.
     field_width: f32,
+    time: &'a TimeContext,
 }
 
 impl Fields<'_> {
@@ -245,7 +275,11 @@ impl Fields<'_> {
                 f.row(ui, "Seed", Some("seed"), |f, ui| f.seed(ui));
             });
         });
-        // TODO(ui): the Timing section, with the time fields.
+        self.section(ui, "Timing", |f, ui| {
+            for field in Field::ALL {
+                f.time_row(ui, field, &layer.timing);
+            }
+        });
         self.section(ui, "Compositing", |f, ui| {
             let opacity = Some(0.0..=1.0);
             f.param(ui, "Opacity", "compositing.opacity", PERCENT, opacity);
@@ -339,6 +373,21 @@ impl Fields<'_> {
         reset: Option<&str>,
         field: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
+        self.row_with(ui, label, field, |f, ui| {
+            if let Some(path) = reset {
+                f.reset(ui, path);
+            }
+        });
+    }
+
+    /// One grid row with its own last column (reset, clear or nothing).
+    fn row_with(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: &str,
+        field: impl FnOnce(&mut Self, &mut egui::Ui),
+        last: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
         let height = ui.spacing().interact_size.y;
         let left = egui::Layout::left_to_right(egui::Align::Center);
         ui.allocate_ui_with_layout(egui::vec2(LABEL_WIDTH, height), left, |ui| {
@@ -349,9 +398,7 @@ impl Fields<'_> {
             ui.set_width(self.field_width);
             ui.horizontal(|ui| field(self, ui));
         });
-        if let Some(path) = reset {
-            self.reset(ui, path);
-        }
+        last(self, ui);
         ui.end_row();
     }
 
@@ -581,6 +628,156 @@ impl Fields<'_> {
         }
         if resp.changed() && parse_hex(text.trim()).is_some() {
             self.set(path, text.trim().to_lowercase().into());
+        }
+    }
+
+    /// A timing value: the time field, **Set to playhead** for in and out,
+    /// then reset (to 0) or, for out, clear (to the project end).
+    fn time_row(&mut self, ui: &mut egui::Ui, field: Field, timing: &Timing) {
+        let fps = self.time.grid.fps;
+        let field_ui = |f: &mut Self, ui: &mut egui::Ui| {
+            f.time_field(ui, field, timing);
+            if field.kind() == time_field::Kind::Position
+                && ui
+                    .small_button("playhead")
+                    .on_hover_text("Set to the playhead")
+                    .clicked()
+            {
+                let n = time_field::frame_of(f.time.playhead, fps);
+                f.set_timing(timing, field.set(timing, Some(n), fps));
+            }
+        };
+        self.row_with(ui, field.label(), field_ui, |f, ui| {
+            let (label, tip, target) = match field {
+                Field::Out => ("clear", "Back to null: the project end", None),
+                _ => ("reset", "Back to the default, 0", Some(0)),
+            };
+            let new = field.set(timing, target, fps);
+            if ui
+                .add_enabled(new != *timing, egui::Button::new(label).small())
+                .on_hover_text(tip)
+                .clicked()
+            {
+                f.set_timing(timing, new);
+            }
+        });
+    }
+
+    fn set_timing(&mut self, old: &Timing, new: Timing) {
+        if *old != new {
+            self.edits.push(Edit::Timing(new));
+        }
+    }
+
+    /// A time field: `bar:beat.ff`, `null` for a null out. Drag one beat a
+    /// step (Shift a frame, Ctrl a bar); click to type.
+    fn time_field(&mut self, ui: &mut egui::Ui, field: Field, timing: &Timing) {
+        let id = self.id(field.path());
+        let grid = self.time.grid;
+        let kind = field.kind();
+        let stored = field.get(timing);
+        let shown = match stored {
+            Some(t) => time_field::format(t, kind, &grid),
+            None => "null".to_owned(),
+        };
+        let width = 80.0;
+        let typing = matches!(&self.state.time_text, Some((tid, _)) if *tid == id);
+        if typing {
+            let mut text = self
+                .state
+                .time_text
+                .as_ref()
+                .map(|(_, t)| t.clone())
+                .unwrap_or_default();
+            let mut out = egui::TextEdit::singleline(&mut text)
+                .id(id)
+                .desired_width(width)
+                .font(egui::TextStyle::Monospace)
+                .show(ui);
+            let resp = out.response;
+            self.state.time_text = Some((id, text.clone()));
+            if std::mem::take(&mut self.state.time_fresh) {
+                // Opened with the value selected, so typing replaces it.
+                out.state
+                    .cursor
+                    .set_char_range(Some(egui::text::CCursorRange::select_all_str(&text)));
+                out.state.store(ui.ctx(), id);
+                resp.request_focus();
+            } else if !resp.has_focus() {
+                // Enter or a click elsewhere commits; Esc cancels.
+                self.state.time_text = None;
+                if !ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                    match time_field::parse(&text, kind, &grid) {
+                        Ok(n) => {
+                            self.state.time_error = None;
+                            self.set_timing(timing, field.set(timing, Some(n), grid.fps));
+                        }
+                        Err(e) => self.state.time_error = Some((id, format!("`{text}`: {e}"))),
+                    }
+                }
+            }
+            return;
+        }
+        let error = match &self.state.time_error {
+            Some((eid, e)) if *eid == id => Some(e.clone()),
+            _ => None,
+        };
+        let mut label = egui::RichText::new(&shown).monospace();
+        if error.is_some() {
+            label = label.color(ui.visuals().error_fg_color);
+        }
+        let resp = ui
+            .add(
+                egui::Button::new(label)
+                    .min_size(egui::vec2(width, 0.0))
+                    .sense(egui::Sense::click_and_drag()),
+            )
+            .on_hover_cursor(egui::CursorIcon::ResizeHorizontal)
+            .on_hover_text(match &error {
+                Some(e) => format!("Not changed: {e}"),
+                None => "Drag: a beat a step, Shift a frame, Ctrl a bar. Click to type \
+                         5 (a bar), 5:3, 5:3.7 (frames) or 83.25 (seconds)"
+                    .to_owned(),
+            });
+        if resp.clicked() {
+            let text = if stored.is_some() {
+                shown
+            } else {
+                String::new()
+            };
+            self.state.time_text = Some((id, text));
+            self.state.time_error = None;
+            self.state.time_fresh = true;
+        }
+        if resp.drag_started() {
+            self.state.time_drag = 0.0;
+            self.state.time_error = None;
+            self.edits.push(Edit::Begin);
+        }
+        if resp.dragged() {
+            self.state.time_drag += resp.drag_delta().x;
+            let steps = (self.state.time_drag / TIME_STEP_PX).trunc();
+            if steps != 0.0 {
+                self.state.time_drag -= steps * TIME_STEP_PX;
+                let by = ui.input(|i| {
+                    if i.modifiers.shift {
+                        Step::Frame
+                    } else if i.modifiers.command {
+                        Step::Bar
+                    } else {
+                        Step::Beat
+                    }
+                });
+                let from = match stored {
+                    Some(t) => time_field::frame_of(t, grid.fps),
+                    None => frame_count(self.time.end, grid.fps) as i64,
+                };
+                let n = time_field::step(from, steps as i64, by, kind, &grid);
+                self.set_timing(timing, field.set(timing, Some(n), grid.fps));
+            }
+        }
+        if resp.drag_stopped() {
+            self.edits.push(Edit::End);
         }
     }
 
