@@ -101,7 +101,12 @@ The #7 undo property test already covers the commands the UI issues. The impleme
 ## Implementation notes
 
 - No code chooses a seed yet; new layers use 1. **Randomize** needs a seed from the clock mixed through `mvs_core::rng`'s SplitMix64, behind one `new_seed()` function; the clock is banned by clippy's `disallowed_methods`, so it gets a local allow with the reason. It doesn't affect determinism: the seed is stored.
-- The app has no selection or Delete handling yet; `App::shortcuts` already skips while a text field has focus.
+- **Layer list** (`mvs-app/src/layer_list.rs`): the panel returns `ListAction`s and `App::list_action` turns them into commands. The pure helpers (row ↔ index, `insert_index`, `move_target`, `selection_after`, `duplicate_name`, `native_scale`, `image_layer_name`) are unit tested.
+  - One rule keeps the selection right after any layer command, undo or redo (`selection_after`): a single layer that appeared becomes the selection; otherwise it stays while its layer exists, or moves to the nearest remaining layer below, then above. So undoing any single removal selects the restored layer, not only the selected one's.
+  - The selected row's **duplicate** and **remove** buttons ignore clicks for 0.5 s after the selection changes: they appear under the pointer when a click selects the row, and the second click of a double-click (rename) used to hit them.
+  - The `error` label: an image's reason comes from `ImageCache::error` (no file, or the decode error); a text family is checked against `families::Families`, the background scan of `mvs_render::text::installed_families()`, which the text inspector's dropdown will reuse. No error shows until the scan is done.
+  - The image size for the native-size scale comes from `mvs_render::image::dimensions` (header only). If the header can't be read, the layer is added at 100 % with a message.
+  - The panel is 360 px wide by default (200–600) and holds only the list until the inspector lands.
 
 ## Later: project settings
 

@@ -26,7 +26,7 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `image-layers`: image layer with contain/cover/stretch/blur-extend/mirror-extend ([spec](features/compositor.md))
 - [x] `export`: offline deterministic render piped to ffmpeg (NVENC/x264, MP3 copied unchanged, FLAC → AAC 384k) ([spec](features/export.md))
 - [x] `text-layers`: text layer (fonts, styling, outline/shadow, timing, fades) ([spec](features/text-layer.md))
-- [ ] `ui`: layer list (add image/text, remove, duplicate, reorder, hide/show, rename, selection) ([spec](features/layer-list-inspector.md#1-layer-list))
+- [x] `ui`: layer list (add image/text, remove, duplicate, reorder, hide/show, rename, selection) ([spec](features/layer-list-inspector.md#1-layer-list))
 - [ ] `ui`: inspector core (sections, field types, reset/clear, image and script content) ([spec](features/layer-list-inspector.md#2-inspector-core))
 - [ ] `ui`: time fields (`bar:beat.ff` positions and durations, the Timing section) ([spec](features/layer-list-inspector.md#3-time-fields))
 - [ ] `ui`: text inspector (text fields, searchable installed-family dropdown) ([spec](features/layer-list-inspector.md#4-text-inspector))
