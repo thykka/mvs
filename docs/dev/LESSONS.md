@@ -150,10 +150,11 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Status: open
 
 ### workflow: merged onto a stale local `main` in a shallow clone
-- Count: 1
-- Seen: 2026-11-10 (merging `audio/device-recovery`)
+- Count: 2
+- Seen: 2026-11-10 (merging `audio/device-recovery`), 2026-11-10 (merging `script/vector-mode`)
 - What happened: the merge flow's `git checkout main && git pull --ff-only origin main` refused with "diverging branches". The session's local `main` had been created from `origin/main` when the container was cloned (`git reflog main`: 01:32), and `origin/main` had moved on 62 commits since. The clone is shallow (`--depth 50`), so git found no common ancestor and the two looked unrelated. `git fetch --unshallow origin main` then `git merge-base --is-ancestor <old main> origin/main` showed local `main` was only behind, so a fast-forward to `origin/main` lost nothing. In a cloud session, before fast-forwarding `main`, fetch `origin/main`, fast-forward local `main` to it first, and if git calls them diverged, deepen the history and check ancestry before touching either branch.
-- Status: open
+- Second time: `git checkout main && git merge --ff-only script/vector-mode` refused with "unrelated histories", and the push of `main` was rejected (nothing changed on the remote). Local `main` was still the container's original 7867e9c. Earlier in the session a plain `git fetch` had printed `+ 7867e9c...8aad487 main (forced update)`, and the agent told the user `main` had been force-updated without checking. `git fetch --unshallow origin main` and `git merge-base --is-ancestor 7867e9c origin/main` showed it was an ordinary fast-forward that the shallow clone hid. So the shallow clone fakes both "unrelated histories" and "forced update".
+- Status: proposed: the merge flow in WORKFLOW.md starts with `git fetch --unshallow origin main` (or `--deepen`), then fast-forwards local `main` to `origin/main` before merging (2026-11-10).
 
 ### tooling: a scripted text replacement silently matched nothing
 - Count: 2
