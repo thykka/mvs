@@ -72,6 +72,8 @@ Used by `timing.in`, `timing.out`, `timing.fade_in` and `timing.fade_out`. Times
 
 ## 4. Text inspector
 
+The text fields other than the font came early, with the inspector core (Implementation notes); this sub-feature adds the font family dropdown.
+
 - The text content is a multi-line field (Shared rules → text fields).
 - **Font family:** a searchable dropdown (type to filter) of installed families, with Inter Variable (bundled) pinned at the top. Names show in the UI font.
   - The family list comes from a new `mvs-render` function over the same font database `has_family` uses, scanned on a background thread at startup so opening the dropdown never stalls.
@@ -108,6 +110,16 @@ The #7 undo property test already covers the commands the UI issues. The impleme
   - The image size for the native-size scale comes from `mvs_render::image::dimensions` (header only). If the header can't be read, the layer is added at 100 % with a message.
   - The panel is 360 px wide by default (200–600) and holds only the list until the inspector lands.
   - Checked by eye under Xvfb, then by the user on Windows (2026-11-10): Add image's dialog, a second image at its pixel size, the font family `error`, and the other list actions.
+- **Inspector core** (`mvs-app/src/inspector.rs`): the panel returns `Edit`s (`Begin`, `End`, `Set(path, value)`, `Randomize`, `Replace`) and `App::inspector_edits` turns them into gestures and `SetParam`s on the selected layer.
+  - Fields read the layer's JSON form by parameter path, the same paths `SetParam` takes. **reset** compares with `defaults_for(layer)`: `Layer::new` with seed 1 and the default content of the same type (so an image's reset fit is `contain`, its scale 100 %).
+  - The split: the list is a resizable top panel (240 px by default) inside the right-hand panel, the inspector fills the rest and scrolls. Without layers, only the Add buttons show.
+  - Gestures: a drag field from `drag_started` to `drag_stopped`; a text or hex field while it has focus (tracked by widget ID, checked before and after the fields each frame, so a field that disappears or loses focus to a click ends its step); the color picker while the pointer is held after a change. Widget IDs include the layer ID, so changing the selection ends any of them.
+  - The hex field keeps what's typed while it's not a valid color yet, and applies each valid value live (lowercased).
+  - **Randomize** uses `new_seed()`: the clock through SplitMix64, masked to 53 bits so the `f64` drag field shows it exactly. A hand-edited larger seed displays rounded but is stored unchanged until edited.
+  - Ranges beyond `Layer::validate`'s: opacity and dim 0–100 %, image blur 0–500 u, text size 1–2000 u, line height 0.1–10×, weight 1–1000. Fields don't clamp a stored value outside their range until it's edited.
+  - **clear** isn't built yet: no field the inspector core shows is nullable. `timing.out` brings it with the time fields.
+  - The text fields came with the core (they needed its field types, and Add text focuses the text field with its text selected), except the font family dropdown: the font shows read-only until the text inspector.
+  - Checked by eye under Xvfb (2026-11-10): the split drag, a drag field and a picker drag each one undo step, a text field one step per focus with live preview, Ctrl+Enter, the hex field, reset, and the image section.
 
 ## Later: project settings
 
