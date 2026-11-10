@@ -52,6 +52,7 @@ fn main() -> ExitCode {
 
 fn check() -> Result {
     check_unsafe_contained()?;
+    check_hook_guard()?;
     step("fmt", &["fmt", "--all", "--check"])?;
     step(
         "clippy",
@@ -197,6 +198,27 @@ fn timed_step(name: &str, args: &[&str], budget: Duration) -> Result {
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// Guardrail #13: the hook-bypass guard's self-test. Skipped on Windows,
+/// where `bash` on PATH may be WSL's rather than Git's; CI runs it on Linux.
+fn check_hook_guard() -> Result {
+    if cfg!(windows) {
+        println!("xtask: hook-bypass guard (skipped on Windows; CI runs it)");
+        return Ok(());
+    }
+    println!("xtask: hook-bypass guard");
+    let out = Command::new("bash")
+        .arg(".claude/hooks/hook-bypass-guard.test.sh")
+        .current_dir(root())
+        .output()
+        .map_err(|e| format!("couldn't run bash for the hook-bypass guard test: {e}"))?;
+    if out.status.success() {
+        return Ok(());
+    }
+    print!("{}", String::from_utf8_lossy(&out.stdout));
+    eprint!("{}", String::from_utf8_lossy(&out.stderr));
+    Err("the hook-bypass guard test failed".into())
 }
 
 /// Guardrail #17: `unsafe_code` is denied workspace-wide (#14), and may be
