@@ -5,7 +5,7 @@
 //! [`Script`] is single-threaded; [`crate::worker`] runs one on its own
 //! thread.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
@@ -15,7 +15,7 @@ use mvs_audio::analysis::Analyzer;
 use mvs_audio::data::AudioData;
 
 use crate::decl::{self, Info, ParamValue};
-use crate::draw::{DrawCmd, DrawList, Phase, drawing_fn};
+use crate::draw::{self, DrawList, DrawShared, Phase};
 use crate::sandbox::{Options, ScriptRuntime};
 
 /// The tempo at a frame, as scripts read it from `tempo`.
@@ -127,8 +127,7 @@ fn short_traceback(tb: &str) -> String {
 /// Shared between the state's Rust callbacks and [`Script`].
 #[derive(Default)]
 struct Shared {
-    phase: Cell<Phase>,
-    draw: RefCell<DrawList>,
+    draw: Rc<DrawShared>,
     analyzer: RefCell<Option<Analyzer>>,
 }
 
@@ -219,9 +218,14 @@ impl Script {
     }
 
     pub fn draw(&mut self, inputs: &FrameInputs) -> Result<DrawList, ScriptError> {
-        self.shared.draw.borrow_mut().cmds.clear();
-        self.call(Phase::Draw, "draw", inputs, false)?;
-        Ok(std::mem::take(&mut *self.shared.draw.borrow_mut()))
+        let draw = self.shared.draw.clone();
+        let canvas = &draw.canvas;
+        canvas
+            .borrow_mut()
+            .begin(self.info.meta.origin, inputs.size);
+        let result = self.call(Phase::Draw, "draw", inputs, false);
+        let list = canvas.borrow_mut().finish();
+        result.map(|()| list)
     }
 
     /// The lines printed since the last call.
@@ -264,14 +268,14 @@ impl Script {
             }
             Err(e) => return Err(ScriptError::from_lua(&e)),
         };
-        self.shared.phase.set(phase);
+        self.shared.draw.phase.set(phase);
         let dt = 1.0 / f64::from(inputs.fps.max(1));
         let result = if pass_dt {
             f.call::<()>(dt)
         } else {
             f.call::<()>(())
         };
-        self.shared.phase.set(Phase::Load);
+        self.shared.draw.phase.set(Phase::Load);
         result.map_err(|e| ScriptError::from_lua(&e))
     }
 }
@@ -288,7 +292,7 @@ fn run_chunk(
         .set_name(format!("@{name}"))
         .into_function()
         .map_err(|e| ScriptError::from_lua(&e))?;
-    shared.phase.set(Phase::Load);
+    shared.draw.phase.set(Phase::Load);
     chunk
         .call::<()>(())
         .map_err(|e| ScriptError::from_lua(&e))?;
@@ -297,16 +301,7 @@ fn run_chunk(
 
 /// The functions every script can call.
 fn install_api(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<()> {
-    let g = lua.globals();
-    let s = shared.clone();
-    let phase = move || s.phase.get();
-    let s = shared.clone();
-    let cls = drawing_fn(lua, phase, "cls", move |_, _| {
-        s.draw.borrow_mut().cmds.push(DrawCmd::Clear);
-        Ok(())
-    })?;
-    g.set("cls", cls)?;
-    Ok(())
+    draw::install(lua, &shared.draw)
 }
 
 /// Sets `t`, `frame`, `fps`, `dt`, `W`, `H`, `params`, `audio` and `tempo`.
@@ -422,6 +417,7 @@ fn audio_table(lua: &Lua, shared: &Rc<Shared>, inputs: &FrameInputs) -> mlua::Re
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::draw::DrawCmd;
 
     fn inputs(frame: u64) -> FrameInputs {
         FrameInputs {
@@ -482,7 +478,7 @@ mod tests {
             "{e:?}"
         );
         assert!(e.message.starts_with("test.lua:1:"), "{e:?}");
-        assert_eq!(s.draw(&inputs(0)).unwrap().cmds, [DrawCmd::Clear]);
+        assert_eq!(s.draw(&inputs(0)).unwrap().cmds, [DrawCmd::Clear([0.0; 4])]);
         let mut top = Script::new(1, Options::default());
         assert!(
             top.load("top.lua", "cls()").is_err(),

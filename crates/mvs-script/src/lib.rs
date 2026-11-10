@@ -6,6 +6,7 @@
 //!   reload, the per-frame globals and errors.
 //! - [`worker`]: a script on its own thread, with the watchdog.
 
+pub mod color;
 pub mod decl;
 pub mod draw;
 pub mod sandbox;
