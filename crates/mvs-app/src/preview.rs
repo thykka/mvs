@@ -7,7 +7,10 @@ use eframe::egui_wgpu::RenderState;
 use mvs_core::project::{Content, Layer, Project};
 use mvs_render::content::LayerContent;
 use mvs_render::frame::frame_layers;
+use mvs_render::image_layer::Image;
 use mvs_render::{Compositor, FrameSettings, LayerInput, PreviewScale, RenderSize};
+
+use crate::images::ImageCache;
 
 pub struct Preview {
     compositor: Compositor,
@@ -20,11 +23,16 @@ pub struct Preview {
 }
 
 /// Where a layer's drawing comes from. `None` for content types that don't
-/// draw yet; they are left out of the frame.
-fn content_for(layer: &Layer) -> Option<Box<dyn LayerContent>> {
+/// draw yet, and for images that haven't loaded; they are left out of the
+/// frame.
+fn content_for(layer: &Layer, images: &ImageCache) -> Option<Box<dyn LayerContent>> {
     match &layer.content {
-        // TODO(image-layers): image content with fit modes.
-        Content::Image(_) => None,
+        Content::Image(img) => Some(Box::new(Image {
+            texture: images.get(&img.path)?,
+            fit: img.fit,
+            blur: img.blur,
+            dim: img.dim,
+        })),
         // TODO(script): script layers draw through the script runtime.
         Content::Script(_) => None,
     }
@@ -48,6 +56,7 @@ impl Preview {
         t: f64,
         project_end: f64,
         scale: PreviewScale,
+        images: &ImageCache,
     ) -> (egui::TextureId, RenderSize) {
         let out = &project.output;
         let settings = FrameSettings {
@@ -57,7 +66,7 @@ impl Preview {
         let shown = frame_layers(project, t, project_end);
         let mut contents: Vec<_> = shown
             .iter()
-            .map(|f| content_for(&project.layers[f.index]))
+            .map(|f| content_for(&project.layers[f.index], images))
             .collect();
         let mut layers: Vec<LayerInput> = shown
             .iter()

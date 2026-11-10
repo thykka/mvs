@@ -15,6 +15,7 @@ use mvs_core::project::{AudioRef, Command, Document, Project, file};
 use mvs_core::time::{frame_at, frame_count, frame_time};
 use mvs_render::{PreviewScale, RenderSize};
 
+use crate::images::ImageCache;
 use crate::position::{bar_beat, beat_step, drag_time, timecode};
 use crate::preview::{Preview, letterbox};
 use crate::stats::Stats;
@@ -28,6 +29,8 @@ struct Shown {
     project: Project,
     /// The project end, which depends on the decoded audio's length.
     end: f64,
+    /// [`ImageCache::version`]: which images were loaded.
+    images: u64,
     texture: egui::TextureId,
     size: RenderSize,
 }
@@ -54,6 +57,7 @@ pub struct App {
     /// The playhead when there's no audio output to keep it.
     local_t: f64,
     preview: Option<Preview>,
+    images: ImageCache,
     scale: PreviewScale,
     /// The last simulated frame; `None` after a seek.
     last_simulated: Option<u64>,
@@ -89,6 +93,7 @@ impl App {
             analysis: None,
             local_t: 0.0,
             preview: cc.wgpu_render_state.as_ref().map(Preview::new),
+            images: ImageCache::default(),
             scale: PreviewScale::default(),
             last_simulated: None,
             pending_seek: None,
@@ -138,6 +143,7 @@ impl App {
         self.doc = Document::new(project);
         self.project_path = is_project.then_some(path);
         self.base_dir = dir;
+        self.images = ImageCache::default();
         self.loaded = None;
         self.decode = None;
         self.analysis_job = None;
@@ -216,6 +222,15 @@ impl App {
                 Ok(track) => self.analysis = Some(track),
                 Err(e) => self.messages.push(format!("Audio analysis failed: {e}")),
             }
+        }
+    }
+
+    /// Loads the images the project's layers use and uploads finished ones.
+    fn sync_images(&mut self, rs: Option<&RenderState>) {
+        self.images.sync(self.doc.project(), &self.base_dir);
+        if let Some(rs) = rs {
+            let errors = self.images.poll(&rs.device, &rs.queue);
+            self.messages.extend(errors);
         }
     }
 
@@ -633,20 +648,25 @@ impl App {
         let project = self.doc.project();
         let end = project.duration(self.loaded.as_ref().map_or(0.0, |l| l.audio.duration()));
         let fresh = self.shown.as_ref().is_some_and(|s| {
-            s.frame == plan.draw && s.scale == self.scale && s.end == end && s.project == *project
+            s.frame == plan.draw
+                && s.scale == self.scale
+                && s.end == end
+                && s.images == self.images.version()
+                && s.project == *project
         });
         if fresh {
             return;
         }
         let timer = self.stats.start_frame();
         let t = frame_time(plan.draw, project.output.fps.max(1));
-        let (texture, size) = preview.render(rs, project, t, end, self.scale);
+        let (texture, size) = preview.render(rs, project, t, end, self.scale, &self.images);
         self.stats.end_frame(timer);
         self.shown = Some(Shown {
             frame: plan.draw,
             scale: self.scale,
             project: project.clone(),
             end,
+            images: self.images.version(),
             texture,
             size,
         });
@@ -680,6 +700,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.poll_jobs();
         self.sync_audio();
+        self.sync_images(frame.wgpu_render_state());
         self.shortcuts(&ctx);
         self.update_title(&ctx);
 
@@ -692,7 +713,7 @@ impl eframe::App for App {
             .show(ui, |ui| self.canvas(ui));
 
         // Repaint continuously while playing; on input only while paused.
-        let busy = self.decode.is_some() || self.analysis_job.is_some();
+        let busy = self.decode.is_some() || self.analysis_job.is_some() || self.images.is_loading();
         if self.is_playing() || self.scrub_frame.is_some() || busy {
             ctx.request_repaint();
         }

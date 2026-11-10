@@ -5,6 +5,7 @@
 //! tested; the window itself has no UI tests.
 
 pub mod app;
+pub mod images;
 pub mod position;
 pub mod preview;
 pub mod stats;
