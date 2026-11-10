@@ -11,7 +11,7 @@ use mvs_audio::analysis::{AnalysisJob, AnalysisParams, AnalysisTrack};
 use mvs_audio::decode::{DecodeJob, LoadedAudio};
 use mvs_audio::output::AudioOutput;
 use mvs_core::media_path;
-use mvs_core::project::{AudioRef, Document, Project, file};
+use mvs_core::project::{AudioRef, Command, Document, Project, file};
 use mvs_core::time::{frame_at, frame_count, frame_time};
 use mvs_render::{PreviewScale, RenderSize};
 
@@ -39,8 +39,6 @@ pub struct App {
     /// The folder relative media paths resolve against: the project file's
     /// folder, or the audio file's for a project not saved yet.
     base_dir: PathBuf,
-    /// The text in the "Open" field.
-    open_field: String,
 
     decode: Option<DecodeJob>,
     loaded: Option<LoadedAudio>,
@@ -80,7 +78,6 @@ impl App {
             doc: Document::new(Project::default()),
             project_path: None,
             base_dir: std::env::current_dir().unwrap_or_default(),
-            open_field: String::new(),
             decode: None,
             loaded: None,
             output: None,
@@ -112,7 +109,9 @@ impl App {
     fn open(&mut self, path: &Path) {
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
         let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        let is_project = path.to_string_lossy().ends_with(".mvs.json");
+        let is_project = path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("json"));
         let project = if is_project {
             match file::load_file(&path) {
                 Ok(loaded) => {
@@ -375,6 +374,9 @@ impl App {
         if pressed(Modifiers::COMMAND, Key::S) {
             self.save();
         }
+        if pressed(Modifiers::COMMAND, Key::O) {
+            self.open_dialog();
+        }
     }
 
     fn update_title(&mut self, ctx: &egui::Context) {
@@ -394,19 +396,38 @@ impl App {
         }
     }
 
+    /// Ctrl+O: picks a project or audio file with the OS file dialog.
+    fn open_dialog(&mut self) {
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Open a project or a song")
+            .add_filter("Project or audio", &["json", "mp3", "flac"])
+            .add_filter("mvs project", &["json"])
+            .add_filter("Audio", &["mp3", "flac"]);
+        if self.base_dir.is_dir() {
+            dialog = dialog.set_directory(&self.base_dir);
+        }
+        if let Some(path) = dialog.pick_file() {
+            self.open(&path);
+        }
+    }
+
     fn top_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            ui.label("Open:");
-            let edit = ui.add(
-                egui::TextEdit::singleline(&mut self.open_field)
-                    .hint_text("project.mvs.json or song.mp3")
-                    .desired_width(400.0),
-            );
-            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if (ui.button("Open").clicked() || enter) && !self.open_field.trim().is_empty() {
-                let path = PathBuf::from(self.open_field.trim());
-                self.open(&path);
+            if ui
+                .button("Open…")
+                .on_hover_text(
+                    "Open a .mvs.json project, or an MP3/FLAC to start a new one (Ctrl+O)",
+                )
+                .clicked()
+            {
+                self.open_dialog();
             }
+            let current = match (&self.project_path, &self.doc.project().audio) {
+                (Some(p), _) => p.display().to_string(),
+                (None, Some(a)) => self.base_dir.join(&a.path).display().to_string(),
+                (None, None) => "No project open".into(),
+            };
+            ui.label(current);
         });
         if let Some(job) = &self.decode {
             ui.add(egui::ProgressBar::new(job.progress()).text("Decoding…"));
@@ -417,10 +438,11 @@ impl App {
     }
 
     fn transport(&mut self, ui: &mut egui::Ui) {
-        let project = self.doc.project();
         let fps = self.fps();
         let frame = self.current_frame();
         let t = frame_time(frame, fps);
+        let project = self.doc.project();
+        let position = bar_beat(project.beat_at(t), project.tempo.beats_per_bar);
         let playing = self.is_playing();
         let mut toggle = false;
         let mut scale = self.scale;
@@ -434,13 +456,15 @@ impl App {
                 .on_hover_text("Play/pause (Space)")
                 .clicked();
             ui.separator();
-            ui.heading(bar_beat(project.beat_at(t), project.tempo.beats_per_bar));
+            ui.heading(position);
             ui.monospace(format!("{}  frame {frame}", timecode(frame, fps),));
             ui.separator();
             ui.label("Preview scale:");
             ui.selectable_value(&mut scale, PreviewScale::Full, "1");
             ui.selectable_value(&mut scale, PreviewScale::Half, "½");
             ui.selectable_value(&mut scale, PreviewScale::Quarter, "¼");
+            ui.separator();
+            self.tempo_controls(ui, t);
             ui.separator();
             let fps_now = self.stats.fps();
             ui.monospace(format!(
@@ -459,6 +483,50 @@ impl App {
             self.toggle_play();
         }
         self.waveform(ui);
+    }
+
+    /// The BPM field and the "Beat 1 here" button. A drag on the BPM field
+    /// is one undo step.
+    fn tempo_controls(&mut self, ui: &mut egui::Ui, t: f64) {
+        let project = self.doc.project();
+        let old_bpm = project.tempo.bpm;
+        let first_beat = project.audio_time(t);
+        let mut bpm = old_bpm;
+        let resp = ui
+            .add(
+                egui::DragValue::new(&mut bpm)
+                    .range(10.0..=999.0)
+                    .speed(0.05)
+                    .max_decimals(3)
+                    .suffix(" BPM"),
+            )
+            .on_hover_text("Drag, or double-click to type");
+        let downbeat = ui
+            .button("Beat 1 here")
+            .on_hover_text("Put a downbeat (the start of a bar) at the playhead")
+            .clicked();
+        let set = |path: &str, v: f64| Command::SetProjectSetting {
+            path: path.into(),
+            value: v.into(),
+        };
+        if resp.drag_started() {
+            self.doc.begin_gesture();
+        }
+        let cmd = if resp.changed() && bpm != old_bpm {
+            Some(set("tempo.bpm", bpm))
+        } else if downbeat {
+            Some(set("tempo.first_beat", first_beat))
+        } else {
+            None
+        };
+        if let Some(cmd) = cmd
+            && let Err(e) = self.doc.apply(cmd)
+        {
+            self.messages = vec![format!("Tempo not changed: {e}")];
+        }
+        if resp.drag_stopped() {
+            self.doc.end_gesture();
+        }
     }
 
     /// The scrub bar: the audio's waveform across the project, with the

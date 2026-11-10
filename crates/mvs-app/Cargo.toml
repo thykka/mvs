@@ -19,6 +19,7 @@ mvs-audio.workspace = true
 mvs-render.workspace = true
 eframe.workspace = true
 wgpu.workspace = true
+rfd = "0.18"
 
 [lints]
 workspace = true

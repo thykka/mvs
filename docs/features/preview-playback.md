@@ -15,6 +15,8 @@ Play the project in real time, as well as the machine allows, in sync with the a
   - play/pause
   - the position as **bar:beat** (primary, for example `17:3`, 1-based from the first beat), `mm:ss.ff`, and the frame number
   - a preview scale selector (1, ½, ¼)
+  - the tempo: an editable BPM field (a drag is one undo step) and **Beat 1 here**, which sets `tempo.first_beat` to the playhead, so the frame shown becomes the start of a bar
+- An **Open…** button (Ctrl+O) above the canvas picks a `.mvs.json` project, or an MP3/FLAC to start a new project, with the OS file dialog (`rfd`).
 - A **stats** readout shows rendered fps, frame ms and skipped frames.
 - The layer list, inspector and timeline strip have their own ROADMAP lines and dock around the canvas.
 
@@ -45,6 +47,7 @@ Stateful content (script `update` calls and modulation filters) always advances 
 | Shift+← / Shift+→ | Step one beat |
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
 | Ctrl+S | Save |
+| Ctrl+O | Open (file dialog) |
 
 Until there's a Save As dialog, Ctrl+S on a project opened from an audio file saves `<audio name>.mvs.json` next to the audio, and refuses if that file exists.
 
