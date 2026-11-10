@@ -26,7 +26,7 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-09 (`guardrails/skeleton`), 2026-11-10 (`ui/inspector-core`, twice)
 - What happened: the first version of the hook-bypass guard grepped the whole Bash command text, so it blocked a docs edit that only mentioned `--no-verify`. It was narrowed to inspect only git invocations.
 - Second time: a read-only query of git's hooks-path setting (to see where the hooks live) was blocked as a bypass, though only setting it bypasses the hooks. `git rev-parse --git-path hooks` answered the same question. Then a Bash command that wrote this very entry through a heredoc and also ran `git commit` was blocked, because the entry's text named that setting: the guard still matches the whole command once any git invocation is in it.
-- Status: proposed (2026-11-10): match only the arguments of the git invocation itself, and block the hooks-path setting only when a value or `--unset` is given.
+- Status: resolved → guardrail #13 rewritten (2026-11-10, approved by the user): the guard parses the command like a shell and checks only git's own arguments; reading the hooks path is allowed. Its self-test runs in `cargo xtask check`.
 
 ### workflow: retried an action the environment forbids
 - Count: 2

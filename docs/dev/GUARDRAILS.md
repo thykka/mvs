@@ -9,7 +9,7 @@ Planning a feature includes deciding which guardrails it needs, and those guardr
 1. **Git hooks** (`.githooks/`): pre-commit runs Tier 0 and pre-push runs Tier 1, each skipped when only markdown changed (see `WORKFLOW.md` → Testing). Install them with `cargo xtask install-hooks`.
 2. **Claude Code hooks** (`.claude/settings.json`):
    - SessionStart installs the git hooks, so every agent session's commits and pushes are gated by them.
-   - PreToolUse blocks git invocations that bypass the hooks (`--no-verify`, `commit -n`, `core.hooksPath` overrides).
+   - PreToolUse blocks git invocations that bypass the hooks (`--no-verify`, `commit -n`, setting `core.hooksPath`). It parses the command like a shell (`.claude/hooks/hook-bypass-guard.awk`) and checks only the arguments of commands that are git, so mentions in messages, heredoc bodies and patterns pass, and reading `core.hooksPath` is allowed. Its cases are in `hook-bypass-guard.test.sh`, which `cargo xtask check` runs (on Linux).
    - PostToolUse runs rustfmt after Rust files are edited.
 3. **CI** runs Tier 0 and Tier 1 on every push.
 4. **Merge rule:** merge only green branches. This is honor-system, because branch protection isn't available on this private repo's plan.
@@ -32,7 +32,7 @@ Status values: `planned`, `partial`, `active`.
 | 10 | A few tiny (64×64) reference images for compositing math: blend modes, linear vs sRGB. `crates/mvs-render/tests/compositing.rs` compares each render with `tests/reference/*.png` and with a CPU model of the spec's formulas, so blessing (`MVS_BLESS=1`) can't hide a wrong result. | Our color pipeline | Test | 1 | active |
 | 11 | Tier time budgets on test execution, excluding compilation: Tier 0 under 30 s, Tier 1 under 2 min. A tier that exceeds its budget is stopped and fails. | The test suite stays lean | xtask | 0/1 | active |
 | 12 | Warning (not a failure) when `crates/` or `xtask/` changed but `docs/STATUS.md` didn't, compared with `main` | Docs stay current | xtask (pre-push) | 1 | active |
-| 13 | Hook-bypass guard: the Claude Code PreToolUse hook blocks git invocations that skip hooks | The other guardrails can't be skipped | Claude Code hook | — | active |
+| 13 | Hook-bypass guard: the Claude Code PreToolUse hook blocks git invocations that skip hooks, parsing the command so mere mentions pass. Self-test `.claude/hooks/hook-bypass-guard.test.sh` runs in `cargo xtask check` (skipped on Windows). | The other guardrails can't be skipped | Claude Code hook, xtask | 0 | active |
 | 14 | `unsafe_code = "deny"` workspace-wide; `dbg!` and `todo!` denied by clippy | Safety, no leftover debug code | Lints | 0 | active |
 | 15 | Old project fixtures: a committed `crates/mvs-core/tests/fixtures/project_v<N>.mvs.json` for every schema version must keep loading through the migrations. Harness in `mvs_core::testkit::fixtures`; checked by `crates/mvs-core/tests/project.rs`, which also requires the current fixture to load without warnings and save back unchanged. | Old projects keep opening | Test | 1 | active |
 | 16 | Seek equivalence: modulation warm-up and script resimulate after a seek match a continuous run from frame 0 (modulation within ε, scripts by hash). The harness (`mvs_core::testkit::seek`) is active; the tests land with modulation and the script runtime. | Seeking shows what export renders | Test | 1 | partial |
