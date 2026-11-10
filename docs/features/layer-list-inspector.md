@@ -117,9 +117,16 @@ The #7 undo property test already covers the commands the UI issues. The impleme
   - The hex field keeps what's typed while it's not a valid color yet, and applies each valid value live (lowercased).
   - **Randomize** uses `new_seed()`: the clock through SplitMix64, masked to 53 bits so the `f64` drag field shows it exactly. A hand-edited larger seed displays rounded but is stored unchanged until edited.
   - Ranges beyond `Layer::validate`'s: opacity and dim 0–100 %, image blur 0–500 u, text size 1–2000 u, line height 0.1–10×, weight 1–1000. Fields don't clamp a stored value outside their range until it's edited.
-  - **clear** isn't built yet: no field the inspector core shows is nullable. `timing.out` brings it with the time fields.
+  - **clear** came with the time fields: `timing.out` is the only nullable field so far.
   - The text fields came with the core (they needed its field types, and Add text focuses the text field with its text selected), except the font family dropdown: the font shows read-only until the text inspector.
   - Checked by eye under Xvfb (2026-11-10): the split drag, a drag field and a picker drag each one undo step, a text field one step per focus with live preview, Ctrl+Enter, the hex field, reset, and the image section. Then by the user on Windows (2026-11-10), Replace… included.
+- **Time fields** (`mvs-app/src/time_field.rs`, the Timing section in `inspector.rs`): the pure helpers (`Grid`, `format`, `parse`, `step`, `Field::set`) work in whole frames and are unit tested; the panel returns `Edit::Timing(Timing)` and the app applies it as `SetTiming`. `Document` folds a gesture's `SetTiming`s on one layer into one step, like `SetParam`.
+  - A field is a button: drag 6 px a step (one beat; Shift a frame; Ctrl a bar), click to type (opened with the value selected; Enter or a click elsewhere commits, Esc cancels). Typing is one undo step, a drag one step per drag. Text that can't be read leaves the value unchanged, turns it red, and says why in the tooltip.
+  - **Deviation from "snapped to the nearest frame":** a typed `bar` or `bar:beat` lands on the first frame at or after the beat (then `+ff` frames), the frame the field shows as that beat's `.00`. Nearest would put a beat that falls at 14.06 frames on frame 14, which shows as the previous beat's `.14`. Seconds snap to the nearest frame as specified.
+  - Every edit stores a frame time (`n / fps`) and is kept valid: nothing below 0, in not past out, out not before in. A null out drags from the project end's first frame.
+  - A beat step keeps the offset in frames, capped at the target beat's last frame (beats differ by a frame when frames per beat are fractional).
+  - **Set to playhead** is a `playhead` button; reset (in, fades) sets 0, clear (out) sets null.
+  - Checked by eye under Xvfb (2026-11-10): the values of the fixture project, typing `5:3.7` and `83.25`, an unreadable value, a drag, clear, and undo.
 
 ## Later: project settings
 
