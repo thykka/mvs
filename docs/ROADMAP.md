@@ -26,7 +26,10 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `image-layers`: image layer with contain/cover/stretch/blur-extend/mirror-extend ([spec](features/compositor.md))
 - [x] `export`: offline deterministic render piped to ffmpeg (NVENC/x264, MP3 copied unchanged, FLAC → AAC 384k) ([spec](features/export.md))
 - [x] `text-layers`: text layer (fonts, styling, outline/shadow, timing, fades) ([spec](features/text-layer.md))
-- [ ] `ui`: layer list and inspector
+- [ ] `ui`: layer list (add image/text, remove, duplicate, reorder, hide/show, rename, selection) ([spec](features/layer-list-inspector.md#1-layer-list))
+- [ ] `ui`: inspector core (sections, field types, reset/clear, image and script content) ([spec](features/layer-list-inspector.md#2-inspector-core))
+- [ ] `ui`: time fields (`bar:beat.ff` positions and durations, the Timing section) ([spec](features/layer-list-inspector.md#3-time-fields))
+- [ ] `ui`: text inspector (text fields, searchable installed-family dropdown) ([spec](features/layer-list-inspector.md#4-text-inspector))
 - [ ] `timeline`: waveform strip with zoom, draggable in/out bars, beat/bar grid and the looping scrub snippet ([spec](features/timeline-strip.md))
 - [ ] `modulation`: sources (audio features, tempo LFOs, seeded random) and the processing chain ([spec](features/modulation.md))
 - [ ] `script`: Lua runtime (sandbox, lifecycle, params → inspector, hot reload, error overlay, watchdog, seek modes) ([spec](features/script-runtime.md))
@@ -65,7 +68,11 @@ Unscheduled ideas:
 - Publish the project under a copyleft license (GPL-3.0 or similar): check what that needs, such as dependency license compatibility (e.g. via `cargo deny`), a LICENSE file, headers and attribution for bundled assets
 - Optional nearest-neighbour filtering per layer (for pixel art)
 - Document the implemented features in README.md, with sections on keyboard shortcuts and command-line arguments
-- UI for project-wide settings
+- UI for project-wide settings (decided so far: [spec](features/layer-list-inspector.md#later-project-settings))
+- Multi-select in the layer list, with batch editing of the selected layers' parameters; picking layers on the canvas
+- Picking font files for text layers in the UI (the model and renderer already support them)
+- Adding several images at once, and dropping files onto the window to add layers
+- A global option for the format of timing values (bars, timecode, seconds)
 - Option to show the preview at a fixed size independent of the window, with pixels 1:1 to the output size
 - Effect layers: apply one or more effects to everything composited below, like an adjustment layer in Photoshop
 - Text layer letter spacing that can be changed and animated

@@ -132,8 +132,8 @@ The model leaves room for later layer types (video clips) and keyframed paramete
 
 - A preview canvas with play/pause, scrubbing and preview scale
 - A timeline strip showing the audio waveform, with draggable in/out bars for each layer and a beat/bar grid
-- A layer list for adding, removing, reordering and toggling layers
-- An inspector for the selected layer's parameters and modulation
+- A layer list for adding, removing, duplicating, reordering and toggling layers
+- An inspector for the selected layer's parameters and modulation, with timing values in `bar:beat.ff` (`features/layer-list-inspector.md`)
 
 ## Decided by the implementer
 
