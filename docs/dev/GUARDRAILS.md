@@ -10,7 +10,7 @@ Planning a feature includes deciding which guardrails it needs, and those guardr
 2. **Claude Code hooks** (`.claude/settings.json`):
    - SessionStart installs the git hooks, so every agent session's commits and pushes are gated by them.
    - PreToolUse blocks git invocations that bypass the hooks (`--no-verify`, `commit -n`, setting `core.hooksPath`). It parses the command like a shell (`.claude/hooks/hook-bypass-guard.awk`) and checks only the arguments of commands that are git, so mentions in messages, heredoc bodies and patterns pass, and reading `core.hooksPath` is allowed. Its cases are in `hook-bypass-guard.test.sh`, which `cargo xtask check` runs (on Linux).
-   - PostToolUse runs rustfmt after Rust files are edited.
+   - PostToolUse runs rustfmt after Rust files are edited: after Edit/Write on a `.rs` file, and after any Bash call while git sees a changed or new `.rs` file, since shell edits bypass the Edit/Write branch (`.claude/hooks/fmt-rust.sh`).
 3. **CI** runs Tier 0 and Tier 1 on every push.
 4. **Merge rule:** merge only green branches. This is honor-system, because branch protection isn't available on this private repo's plan.
 
