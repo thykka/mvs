@@ -3,14 +3,18 @@
 //! The pure math (units, color, transforms, which layers a frame draws) lives
 //! in modules with no GPU types, so it's unit-tested without a device. The
 //! GPU side is [`compositor::Compositor`], with headless devices from
-//! [`gpu::Gpu`] and readback in [`readback`].
+//! [`gpu::Gpu`] and readback in [`readback`]. Image layers: decoding and mips
+//! in [`image`], fitting in [`fit`], drawing in [`image_layer`].
 
 pub mod color;
 pub mod compositor;
 pub mod content;
+pub mod fit;
 pub mod frame;
 pub mod geometry;
 pub mod gpu;
+pub mod image;
+pub mod image_layer;
 pub mod readback;
 pub mod units;
 

@@ -12,12 +12,20 @@
 //!      rotation around the top-left anchor plus a move.
 //! 7.   Units: one layout at 16:9, at ½ preview scale (shown 2× enlarged),
 //!      and at 9:16.
+//! 8-9. Image fit modes (contain, cover, stretch, blur-extend, mirror-extend)
+//!      of a 4:3 test image at 16:9, then at 9:16. The image has a white
+//!      border, a grid, a red circle in the middle and a corner marker
+//!      (yellow, top left), so crops and reflections are easy to see.
 
 use std::path::{Path, PathBuf};
 
-use mvs_core::project::{BlendMode, Compositing};
-use mvs_render::content::{Fill, FillRect};
+use std::sync::Arc;
+
+use mvs_core::project::{BlendMode, Compositing, Fit};
+use mvs_render::content::{Fill, FillRect, LayerContent};
 use mvs_render::gpu::Gpu;
+use mvs_render::image::ImageData;
+use mvs_render::image_layer::{Image, ImageTexture};
 use mvs_render::readback::{self, Frame};
 use mvs_render::{Compositor, FrameSettings, LayerInput, PreviewScale, RenderSize};
 
@@ -51,8 +59,33 @@ fn render(gpu: &Gpu, compositor: &mut Compositor, s: FrameSettings, layers: &mut
             effects: &mut [],
         })
         .collect();
+    render_inputs(gpu, compositor, s, &mut inputs)
+}
+
+fn render_content(
+    gpu: &Gpu,
+    compositor: &mut Compositor,
+    s: FrameSettings,
+    content: &mut dyn LayerContent,
+) -> Frame {
+    let compositing = Compositing::default();
+    let mut inputs = [LayerInput {
+        compositing: &compositing,
+        fade: 1.0,
+        content,
+        effects: &mut [],
+    }];
+    render_inputs(gpu, compositor, s, &mut inputs)
+}
+
+fn render_inputs(
+    gpu: &Gpu,
+    compositor: &mut Compositor,
+    s: FrameSettings,
+    inputs: &mut [LayerInput],
+) -> Frame {
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    compositor.render(&gpu.device, &gpu.queue, &mut encoder, &s, &mut inputs);
+    compositor.render(&gpu.device, &gpu.queue, &mut encoder, &s, inputs);
     gpu.queue.submit([encoder.finish()]);
     readback::read_texture(
         &gpu.device,
@@ -140,6 +173,32 @@ fn units_scene() -> Vec<Layer> {
 }
 
 /// Nearest-neighbor enlargement.
+/// A 400×300 test image: a blue-to-purple gradient with a grid, a white
+/// border, a red circle in the middle and a yellow marker in the top-left
+/// corner.
+fn test_image() -> ImageData {
+    let (w, h) = (400u32, 300u32);
+    let mut px = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let (dx, dy) = (x as f64 - 200.0, y as f64 - 150.0);
+            let c: [u8; 3] = if x < 6 || y < 6 || x >= w - 6 || y >= h - 6 {
+                [255, 255, 255]
+            } else if x < 60 && y < 60 {
+                [255, 220, 0]
+            } else if dx * dx + dy * dy < 80.0 * 80.0 {
+                [220, 30, 40]
+            } else if x % 50 < 2 || y % 50 < 2 {
+                [200, 200, 220]
+            } else {
+                [(40 + x * 120 / w) as u8, 40, (200 - y * 100 / h) as u8]
+            };
+            px.extend([c[0], c[1], c[2], 255]);
+        }
+    }
+    ImageData::new([w, h], px).expect("valid image")
+}
+
 fn enlarge(f: &Frame, k: u32) -> Frame {
     let (w, h) = (f.width * k, f.height * k);
     let mut pixels = Vec::with_capacity((w * h * 4) as usize);
@@ -238,6 +297,27 @@ fn main() {
         enlarge(&half, 2),
         render(&gpu, &mut c, settings(h, w, full, true), &mut units_scene()),
     ]);
+
+    let texture = Arc::new(ImageTexture::new(&gpu.device, &gpu.queue, &test_image()));
+    let fits = [
+        Fit::Contain,
+        Fit::Cover,
+        Fit::Stretch,
+        Fit::BlurExtend,
+        Fit::MirrorExtend,
+    ];
+    for (fw, fh) in [(w * 3 / 5, h * 3 / 5), (h * 3 / 5, w * 3 / 5)] {
+        let row = fits.map(|fit| {
+            let mut image = Image {
+                texture: texture.clone(),
+                fit,
+                blur: 40.0,
+                dim: 0.6,
+            };
+            render_content(&gpu, &mut c, settings(fw, fh, full, true), &mut image)
+        });
+        rows.push(row.into());
+    }
 
     let sheet_w = rows
         .iter()

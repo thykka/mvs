@@ -15,6 +15,7 @@ use wgpu::util::DeviceExt;
 
 use crate::content::{DrawContext, Effect, FillPipeline, LAYER_FORMAT, LayerContent, LayerTarget};
 use crate::geometry::{self, LayerSpace};
+use crate::image_layer::ImagePipeline;
 use crate::units::RenderSize;
 
 /// The accumulator's format: RGBA16F, premultiplied alpha.
@@ -109,7 +110,7 @@ impl TexturePool {
     }
 }
 
-fn create_texture(
+pub(crate) fn create_texture(
     device: &wgpu::Device,
     label: &str,
     size: [u32; 2],
@@ -133,7 +134,7 @@ fn create_texture(
     })
 }
 
-fn texture(
+pub(crate) fn texture(
     device: &wgpu::Device,
     label: &str,
     size: [u32; 2],
@@ -142,7 +143,7 @@ fn texture(
     create_texture(device, label, size, format).create_view(&Default::default())
 }
 
-fn clear(encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
+pub(crate) fn clear(encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
     encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("clear"),
         color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -158,7 +159,7 @@ fn clear(encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
     });
 }
 
-fn fullscreen_pass(
+pub(crate) fn fullscreen_pass(
     encoder: &mut wgpu::CommandEncoder,
     label: &str,
     target: &wgpu::TextureView,
@@ -184,7 +185,7 @@ fn fullscreen_pass(
     pass.draw(0..3, 0..1);
 }
 
-fn fullscreen_pipeline(
+pub(crate) fn fullscreen_pipeline(
     device: &wgpu::Device,
     label: &str,
     shader: &wgpu::ShaderModule,
@@ -223,7 +224,7 @@ fn fullscreen_pipeline(
     })
 }
 
-fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -236,7 +237,7 @@ fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
-fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn texture_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::FRAGMENT,
@@ -256,6 +257,7 @@ pub struct Compositor {
     output: wgpu::RenderPipeline,
     sampler: wgpu::Sampler,
     fill: FillPipeline,
+    image: ImagePipeline,
     pool: TexturePool,
     canvas: Option<CanvasTargets>,
 }
@@ -309,6 +311,7 @@ impl Compositor {
                 ..Default::default()
             }),
             fill: FillPipeline::new(device),
+            image: ImagePipeline::new(device),
             pool: TexturePool::default(),
             canvas: None,
         }
@@ -351,6 +354,7 @@ impl Compositor {
             queue,
             linear_blending: settings.linear_blending,
             fill: &self.fill,
+            image: &self.image,
         };
 
         let mut current = 0;
