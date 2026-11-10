@@ -15,7 +15,8 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 - Text inspector's font dropdown on Windows: how fast it opens and filters with the system's fonts, and a missing family's red name.
 - Timeline strip on Windows, after the user's first pass: dragging out to the end now sets `null`, the grid over the waveform (#808080 at 50 %/30 %), and loop scrub on at 2 frames by default.
 - Modulation on Windows: a first try by the user looked good (2026-11-10). Not yet gone through one by one: the acceptance criteria (opacity on the bass with a snappy attack and slow release, a pulse LFO on the beat grid, a bipolar sine on rotation, random steps and glide, a seek mid-track) and an export with audio modulators.
-- Script runtime on Windows: nothing tried yet, and script layers draw nothing until the vector mode API (watch the inspector's log and state, and the overlay). To check: Add script; hot reload from a real editor (VS Code, Notepad++), including one that saves by replacing the file; a syntax error keeps the old version and shows `file:line`; fixing it resumes with state kept; `while true do end` in `draw` shows "hung" within 2 s and the UI recovers; params in the inspector (edit, reset, modulate, change a range in the script); resimulate's progress bar and Cancel; four heavy layers using several cores; an export stopping on a script error.
+- Script runtime on Windows: nothing tried yet. To check: Add script; hot reload from a real editor (VS Code, Notepad++), including one that saves by replacing the file; a syntax error keeps the old version and shows `file:line`; fixing it resumes with state kept; `while true do end` in `draw` shows "hung" within 2 s and the UI recovers; params in the inspector (edit, reset, modulate, change a range in the script); resimulate's progress bar and Cancel; four heavy layers using several cores; an export stopping on a script error.
+- Vector mode on Windows: nothing tried yet. To check: shapes look smooth at full and reduced preview scale; `meta.origin = "topleft"`; `blend("add")` and `"screen"`; `meta.persist` with `fade` trails while playing, while paused with a param edit (no extra fading), and after a seek; 20,000 circles per frame at 60 fps at 1080p (the spec's acceptance criterion; the cloud box measured only the CPU side, about 7 ms).
 
 ## In progress
 
@@ -23,7 +24,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-1. MVP implementation in ROADMAP order. Next is the vector mode API (`docs/features/script-drawing.md`): the draw list's commands and their GPU rendering, in the `TODO(script)` spot in `mvs_render::pipeline::FramePipeline::content_for`. The runtime's phase guard (`mvs_script::draw::drawing_fn`) and `DrawList` are ready for it.
+1. MVP implementation in ROADMAP order. Next is text and images in scripts (`load_font`, `font`, `text`, `load_image`, `image`; `docs/features/script-drawing.md`). They need the app's media loading (`crates/mvs-app/src/media.rs`, which loads only what layers reference) to also load files a script asks for, relative to the script's folder, and export to wait for them. Then the pixel mode API, whose drawing goes in the `TODO(script)` spot in `mvs_render::pipeline::FramePipeline::content_for`.
 2. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, the layer panel's width and split, and the loop scrub toggle and length) and the unsaved-changes prompt on close (also before Open replaces a dirty project). The `*` in the title is done.
 
 ## Known issues
