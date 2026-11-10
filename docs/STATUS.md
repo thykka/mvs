@@ -28,7 +28,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Known issues
 
-- None.
+- Opening OBS Studio while mvs runs breaks playback on Windows (reported by the user, 2026-11-10): the preview stops updating, or the playhead doesn't move when Play is pressed. Not investigated yet. Possibly related: the day before, FL Studio, opened while mvs ran, said its ASIO device wasn't available, as if mvs held the audio device. A ROADMAP item in Phase 1 (`audio`).
 
 ## Open questions
 

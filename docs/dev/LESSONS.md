@@ -116,7 +116,7 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-10 (merging `ui/app-shell`), 2026-11-10 (`modulation/sources-chain`, rebasing onto `main` before a merge)
 - What happened: after rebasing the branch onto `main`, the agent added `git push --force-with-lease` of the feature branch to the merge command, to keep the remote branch in step. The auto-mode classifier denied the whole command as destructive, so nothing in it ran. The WORKFLOW merge flow never asks for that push: rebase, fast-forward `main`, push `main`, then delete the local branch (`git branch -D` once `git merge-base --is-ancestor` confirms it's in `main`). The stale remote branch is left for the user's cleanup.
 - Second time: asked to make `modulation/sources-chain` mergeable after the timeline landed on `main`, the agent rebased it and tried `git push --force-with-lease` to update the pushed branch. Denied again as destructive. The rebased branch was pushed under a new name, `modulation/sources-chain-2`, instead; the old one is left for cleanup.
-- Status: proposed (2026-11-10): a WORKFLOW rule that a rebased branch is never force-pushed. To publish it before a merge, push it as `<scope>/<topic>-2` (the old name is left for cleanup); during a merge, don't push it at all.
+- Status: resolved → WORKFLOW.md rule "Never force-push a rebased branch" (Branches and merging), approved by the user 2026-11-10.
 
 
 ### environment: long-running session's container predates the setup script
