@@ -46,6 +46,10 @@ Stateful content (script `update` calls and modulation filters) always advances 
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
 | Ctrl+S | Save |
 
+Until there's a Save As dialog, Ctrl+S on a project opened from an audio file saves `<audio name>.mvs.json` next to the audio, and refuses if that file exists.
+
+A seek made while playing reaches the audio clock only on the next audio callback. Until the clock arrives within the catch-up cap of the seek target, the preview shows the target frame, so the stale clock doesn't cause a reset at the old position followed by a drift event.
+
 ## Acceptance criteria
 
 - A light project plays at the project fps with audio in sync, with less than one frame of visible offset.

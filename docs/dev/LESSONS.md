@@ -81,3 +81,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-09 (`render/compositor`, pointed out by the user)
 - What happened: the agent's first entry for the CI polling mistake said it had polled "25 minutes after the run finished", which was false, and pushed it. A lesson with the wrong cause teaches the wrong fix. The user caught it, and the entry was rewritten.
 - Status: resolved → CLAUDE.md "When something fails" step 1 (confirm the cause), approved 2026-11-09.
+
+### environment: the cloud box can't open the app window as set up
+- Count: 1
+- Seen: 2026-11-10 (`ui/app-shell`)
+- What happened: to smoke-test the app shell, the agent ran `target/debug/mvs` under Xvfb. It panicked at startup with "Library libxkbcommon-x11.so could not be loaded"; the environment's setup script doesn't install it. `apt-get install -y libxkbcommon-x11-0` fixed it for the session, after which Xvfb plus `import -window root` gave a screenshot (lavapipe Vulkan, no audio device). Adding the package to the setup script would make this repeatable.
+- Status: open
