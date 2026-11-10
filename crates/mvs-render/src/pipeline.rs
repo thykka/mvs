@@ -10,15 +10,20 @@
 //! plan asks for and draws the last.
 
 use std::sync::Arc;
+use std::time::Duration;
 
-use mvs_core::modulation::{AudioFeatures, ModulationState};
-use mvs_core::project::{Content, Layer, Project};
+use mvs_audio::data::AudioData;
+use mvs_core::modulation::ModulationState;
+use mvs_core::project::{Content, Layer, LayerId, Project};
 use mvs_core::time::frame_time;
+use mvs_script::Options;
+use mvs_script::draw::DrawList;
 
 use crate::compositor::{Compositor, FrameSettings, LayerInput};
 use crate::content::LayerContent;
 use crate::frame::frame_layers;
 use crate::image_layer::{Image, ImageTexture};
+use crate::scripts::{ScriptLayers, ScriptView};
 use crate::text_layer::{Text, TextRenderer};
 use crate::units::PreviewScale;
 
@@ -28,6 +33,12 @@ pub trait MediaSource {
     fn image(&self, stored_path: &str) -> Option<Arc<ImageTexture>>;
     /// A font file's decoded bytes (see [`crate::text::decode_font`]).
     fn font(&self, stored_path: &str) -> Option<Arc<Vec<u8>>>;
+    /// A script file's text. A new `Arc` with different text is a new
+    /// version: the layer hot-reloads it.
+    fn script(&self, stored_path: &str) -> Option<Arc<str>> {
+        let _ = stored_path;
+        None
+    }
 }
 
 /// What a frame is rendered from.
@@ -37,9 +48,9 @@ pub struct Scene<'a> {
     /// The project end in seconds (padding plus the audio's length).
     pub end: f64,
     pub media: &'a dyn MediaSource,
-    /// The analysis track that audio modulators read
-    /// ([`mvs_core::modulation::NoAudio`] until there is one).
-    pub audio: &'a dyn AudioFeatures,
+    /// The analysis track and samples that audio modulators and scripts
+    /// read ([`AudioData::silent`] until there are any).
+    pub audio: &'a AudioData,
 }
 
 /// Renders a project's frames. One per preview, and a fresh one per export.
@@ -50,9 +61,9 @@ pub struct FramePipeline {
     text: TextRenderer,
     /// The last frame stepped; `None` after a reset.
     simulated: Option<u64>,
-    // TODO(script): script runtimes, by layer.
     /// Slew and average state, by layer and parameter.
     modulation: ModulationState,
+    scripts: ScriptLayers,
 }
 
 impl FramePipeline {
@@ -65,13 +76,21 @@ impl FramePipeline {
             text: TextRenderer::default(),
             simulated: None,
             modulation: ModulationState::default(),
+            scripts: ScriptLayers::default(),
         }
+    }
+
+    /// Sets the script watchdog time and how script states are built
+    /// (export uses a longer watchdog; tests turn the JIT off).
+    pub fn with_scripts(mut self, watchdog: Duration, options: Options) -> Self {
+        self.scripts = ScriptLayers::new(watchdog, options);
+        self
     }
 
     /// Starts state fresh. Stateful layers then follow their seek mode.
     pub fn reset(&mut self) {
-        // TODO(script): reset script runtimes per their seek mode.
         self.modulation.reset();
+        self.scripts.reset();
         self.simulated = None;
     }
 
@@ -79,9 +98,56 @@ impl FramePipeline {
     /// the first step may be any frame; then frames go forward, one step per
     /// frame except where the preview skips to catch up.
     pub fn step(&mut self, scene: &Scene, frame: u64) {
-        // TODO(script): run `update` for `frame`, with modulated params.
         self.modulation.step(scene.project, scene.audio, frame);
+        self.scripts.step(scene, frame, &self.modulation);
         self.simulated = Some(frame);
+    }
+
+    /// Finishes script work still pending at the frame last stepped: the
+    /// next chunk of a resimulation, a Reset, or a layer that just loaded.
+    /// Does nothing when there's none, so the preview calls it every tick.
+    pub fn settle(&mut self, scene: &Scene) {
+        if let Some(frame) = self.simulated {
+            self.scripts.step(scene, frame, &self.modulation);
+        }
+    }
+
+    /// A script layer's status, for the inspector and the preview overlay.
+    pub fn script_view(&self, id: LayerId) -> Option<&ScriptView> {
+        self.scripts.view(id)
+    }
+
+    /// The draw list a script layer shows.
+    pub fn script_draw_list(&self, id: LayerId) -> Option<&DrawList> {
+        self.scripts.drawn(id)
+    }
+
+    /// Reset: starts a script layer fresh at the current frame (on the next
+    /// [`FramePipeline::settle`] or step).
+    pub fn restart_script(&mut self, id: LayerId) {
+        self.scripts.restart(id);
+    }
+
+    /// Resimulation progress over all script layers: frames done and total.
+    pub fn resimulating(&self) -> Option<(u64, u64)> {
+        self.scripts.resimulating()
+    }
+
+    /// Cancels resimulation; those layers start fresh at the seek time.
+    pub fn cancel_resimulation(&mut self) {
+        self.scripts.cancel_resimulation();
+    }
+
+    /// Changes whenever something a frame shows of a script may have, such
+    /// as a hot reload: the preview draws again.
+    pub fn scripts_version(&self) -> u64 {
+        self.scripts.version()
+    }
+
+    /// Every script layer's error, hang or unreadable file, as
+    /// `layer "name": problem`. Export stops on any.
+    pub fn script_problems(&self, project: &Project) -> Vec<String> {
+        self.scripts.problems(project)
     }
 
     /// The last frame stepped; `None` after a reset or before the first step.
@@ -106,6 +172,7 @@ impl FramePipeline {
         scale: PreviewScale,
     ) -> &wgpu::Texture {
         // Every modulated parameter at its effective value for this frame.
+        self.scripts.draw(scene, frame, &self.modulation);
         let effective = self.modulation.effective(scene.project, scene.audio, frame);
         let project: &Project = &effective;
         let settings = FrameSettings::for_project(project, scale);
@@ -160,7 +227,7 @@ impl FramePipeline {
                         })?;
                 Some(Box::new(Text::new(texture, text)))
             }
-            // TODO(script): script layers draw through the script runtime.
+            // TODO(script): vector and pixel drawing of the draw list.
             Content::Script(_) => None,
         }
     }

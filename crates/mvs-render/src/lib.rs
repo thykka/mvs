@@ -20,6 +20,7 @@ pub mod image;
 pub mod image_layer;
 pub mod pipeline;
 pub mod readback;
+pub mod scripts;
 pub mod text;
 pub mod text_layer;
 pub mod units;

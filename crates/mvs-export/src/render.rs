@@ -15,6 +15,8 @@ use mvs_render::image_layer::ImageTexture;
 use mvs_render::readback::{Frame, Readback};
 use mvs_render::text::load_font_file;
 use mvs_render::{FramePipeline, MediaSource, PreviewScale, Scene};
+use mvs_script::Options;
+use mvs_script::worker::EXPORT_WATCHDOG;
 
 /// Where rendered frames go: ffmpeg, or a test's hash list.
 pub trait FrameSink {
@@ -26,6 +28,7 @@ pub trait FrameSink {
 pub struct LoadedMedia {
     images: BTreeMap<String, Arc<ImageTexture>>,
     fonts: BTreeMap<String, Arc<Vec<u8>>>,
+    scripts: BTreeMap<String, Arc<str>>,
 }
 
 impl LoadedMedia {
@@ -42,6 +45,7 @@ impl LoadedMedia {
         let base = base_dir.to_string_lossy();
         let mut images = BTreeMap::new();
         let mut fonts = BTreeMap::new();
+        let mut scripts = BTreeMap::new();
         for layer in &project.layers {
             match &layer.content {
                 Content::Image(img) if !img.path.is_empty() && !images.contains_key(&img.path) => {
@@ -59,11 +63,18 @@ impl LoadedMedia {
                         .map_err(|e| format!("couldn't load the font {file}: {e}"))?;
                     fonts.insert(path.clone(), Arc::new(data));
                 }
+                Content::Script(s) if !scripts.contains_key(&s.path) => {
+                    let file = media_path::resolve(&base, &s.path);
+                    let text = std::fs::read_to_string(&file)
+                        .map_err(|e| format!("couldn't read the script {file}: {e}"))?;
+                    scripts.insert(s.path.clone(), Arc::from(text));
+                }
                 _ => {}
             }
         }
         let mut media = Self::from_data(device, queue, images);
         media.fonts = fonts;
+        media.scripts = scripts;
         Ok(media)
     }
 
@@ -80,7 +91,13 @@ impl LoadedMedia {
         Self {
             images,
             fonts: BTreeMap::new(),
+            scripts: BTreeMap::new(),
         }
+    }
+
+    /// Adds a script's text under its stored path.
+    pub fn insert_script(&mut self, stored_path: &str, source: &str) {
+        self.scripts.insert(stored_path.into(), source.into());
     }
 }
 
@@ -92,11 +109,17 @@ impl MediaSource for LoadedMedia {
     fn font(&self, stored_path: &str) -> Option<Arc<Vec<u8>>> {
         self.fonts.get(stored_path).cloned()
     }
+
+    fn script(&self, stored_path: &str) -> Option<Arc<str>> {
+        self.scripts.get(stored_path).cloned()
+    }
 }
 
 /// Renders `frames` in order into `sink`, from a fresh pipeline. `keep_going`
 /// is asked before each frame with the number of frames written so far;
-/// `false` stops the loop (cancel) and returns `Ok(false)`.
+/// `false` stops the loop (cancel) and returns `Ok(false)`. A script error,
+/// hang or unreadable script stops the export with an error naming the
+/// layer, file and line.
 pub fn render_frames(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -105,7 +128,14 @@ pub fn render_frames(
     sink: &mut dyn FrameSink,
     keep_going: &mut dyn FnMut(u64) -> bool,
 ) -> Result<bool, String> {
-    let mut pipeline = FramePipeline::new(device.clone(), queue.clone());
+    let mut pipeline = FramePipeline::new(device.clone(), queue.clone())
+        .with_scripts(EXPORT_WATCHDOG, Options::default());
+    let script_problem = |pipeline: &FramePipeline| -> Result<(), String> {
+        match pipeline.script_problems(scene.project).first() {
+            Some(p) => Err(format!("script error in {p}")),
+            None => Ok(()),
+        }
+    };
     let mut readback = Readback::new();
     let mut written = 0;
     for n in frames {
@@ -114,11 +144,14 @@ pub fn render_frames(
             return Ok(false);
         }
         pipeline.step(scene, n);
+        script_problem(&pipeline)?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("export frame"),
         });
         let output = pipeline.draw(&mut encoder, scene, n, PreviewScale::Full);
         let done = readback.copy(device, &mut encoder, output, n)?;
+        // A draw error: its frame isn't written.
+        script_problem(&pipeline)?;
         readback.submitted(queue.submit([encoder.finish()]));
         if let Some(frame) = done {
             sink.write(&frame)?;

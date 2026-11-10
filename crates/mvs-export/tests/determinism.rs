@@ -4,12 +4,13 @@
 //! same frame of a full run. Needs a GPU adapter (lavapipe in CI).
 
 use std::collections::BTreeMap;
-use std::sync::MutexGuard;
+use std::sync::{Arc, MutexGuard};
+
+use mvs_audio::analysis::{AnalysisParams, AnalysisTrack, FrameFeatures, SPECTRUM_BANDS};
+use mvs_audio::data::AudioData;
 
 use mvs_core::determinism::hash_bytes;
-use mvs_core::modulation::{
-    AudioFeature, AudioFeatures, Lfo, Modulator, Random, Shape, Slew, Source,
-};
+use mvs_core::modulation::{AudioFeature, Lfo, Modulator, Random, Shape, Slew, Source};
 use mvs_core::project::{
     BlendMode, Content, Fit, ImageContent, Layer, LayerId, Project, Shadow, TextContent,
 };
@@ -53,12 +54,27 @@ fn gradient(w: u32, h: u32, tint: [u8; 3]) -> ImageData {
     ImageData::new([w, h], px).unwrap()
 }
 
-/// A stand-in analysis track: a kick every 8 frames.
-struct Kicks;
-
-impl AudioFeatures for Kicks {
-    fn feature(&self, n: u64, _: &AudioFeature) -> f64 {
-        if n % 8 < 2 { 1.0 } else { 0.1 }
+/// A stand-in analysis track: a kick every 8 frames, in every feature.
+fn kicks() -> AudioData {
+    let frames = (0..64)
+        .map(|n| {
+            let v = if n % 8 < 2 { 1.0 } else { 0.1 };
+            FrameFeatures {
+                spectrum: [v; SPECTRUM_BANDS],
+                rms: v,
+                bass: v,
+                mid: v,
+                treble: v,
+            }
+        })
+        .collect();
+    let track = AnalysisTrack {
+        params: AnalysisParams::for_project(&project(), 64.0 / 30.0),
+        frames,
+    };
+    AudioData {
+        track: Some(Arc::new(track)),
+        decoded: None,
     }
 }
 
@@ -144,11 +160,12 @@ fn project() -> Project {
 
 fn run(gpu: &Gpu, images: &LoadedMedia, frames: std::ops::Range<u64>) -> Vec<(u64, u64)> {
     let project = project();
+    let audio = kicks();
     let scene = Scene {
         project: &project,
         end: project.duration(0.0),
         media: images,
-        audio: &Kicks,
+        audio: &audio,
     };
     let mut sink = Hashes::default();
     let finished = render_frames(
@@ -195,11 +212,12 @@ fn cancel_stops_the_loop() {
     let gpu = gpu();
     let project = project();
     let images = LoadedMedia::default();
+    let audio = kicks();
     let scene = Scene {
         project: &project,
         end: project.duration(0.0),
         media: &images,
-        audio: &Kicks,
+        audio: &audio,
     };
     let mut sink = Hashes::default();
     let finished = render_frames(
@@ -213,4 +231,45 @@ fn cancel_stops_the_loop() {
     .expect("render");
     assert!(!finished);
     assert!(sink.0.len() <= 6, "{}", sink.0.len());
+}
+
+#[test]
+fn a_script_error_stops_the_export_with_its_layer_file_and_line() {
+    let gpu = gpu();
+    let mut project = project();
+    let id = project.alloc_layer_id();
+    let script = mvs_core::project::ScriptContent {
+        path: "scripts/bad.lua".into(),
+        ..Default::default()
+    };
+    project
+        .layers
+        .push(Layer::new(id, "bars", 1, Content::Script(script)));
+    let mut media = LoadedMedia::default();
+    media.insert_script(
+        "scripts/bad.lua",
+        "function update() if frame == 3 then error('no bars') end end",
+    );
+    let audio = kicks();
+    let scene = Scene {
+        project: &project,
+        end: project.duration(0.0),
+        media: &media,
+        audio: &audio,
+    };
+    let mut sink = Hashes::default();
+    let err = render_frames(
+        &gpu.device,
+        &gpu.queue,
+        &scene,
+        0..FRAMES,
+        &mut sink,
+        &mut |_| true,
+    )
+    .unwrap_err();
+    assert!(
+        err.starts_with("script error in layer \"bars\": scripts/bad.lua:1: no bars"),
+        "{err}"
+    );
+    assert!(sink.0.len() <= 4);
 }

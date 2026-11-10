@@ -13,7 +13,9 @@ use std::time::Instant;
 
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
+use mvs_audio::DecodedAudio;
 use mvs_audio::analysis::AnalysisTrack;
+use mvs_audio::data::AudioData;
 use mvs_core::modulation::Source;
 use mvs_core::project::{Encoder, Project, Quality};
 use mvs_export::ffmpeg::{AudioInput, Detected, detect};
@@ -47,14 +49,16 @@ pub fn default_output(
     dir.join(format!("{}.mp4", stem.unwrap_or_else(|| "export".into())))
 }
 
-/// Whether any modulator reads the audio analysis (with audio to analyze).
+/// Whether any modulator or script reads the audio analysis (with audio to
+/// analyze).
 pub fn needs_analysis(project: &Project) -> bool {
-    project.audio.is_some()
-        && project
-            .layers
-            .iter()
-            .flat_map(|l| l.modulation.values())
-            .any(|m| matches!(m.source, Source::Audio(_)))
+    let reads_audio = |l: &mvs_core::project::Layer| {
+        matches!(l.content, mvs_core::project::Content::Script(_))
+            || l.modulation
+                .values()
+                .any(|m| matches!(m.source, Source::Audio(_)))
+    };
+    project.audio.is_some() && project.layers.iter().any(reads_audio)
 }
 
 /// What the dialog needs from the app.
@@ -66,6 +70,8 @@ pub struct ExportContext<'a> {
     pub audio_len: Option<f64>,
     /// The analysis track, once computed.
     pub analysis: Option<&'a Arc<AnalysisTrack>>,
+    /// The decoded samples, which scripts read.
+    pub decoded: Option<&'a Arc<DecodedAudio>>,
     pub render_state: Option<&'a RenderState>,
 }
 
@@ -307,7 +313,7 @@ impl ExportUi {
             ui.label(audio_text(ctx.project));
             let waiting = needs_analysis(ctx.project) && ctx.analysis.is_none();
             if waiting {
-                ui.label("Waiting for the audio analysis (audio modulators read it)…");
+                ui.label("Waiting for the audio analysis (audio modulators and scripts read it)…");
             }
             ui.separator();
             let ready = matches!(&ffmpeg, Some(Ok(_)))
@@ -337,7 +343,10 @@ impl ExportUi {
             project: ctx.project.clone(),
             base_dir: ctx.base_dir.to_path_buf(),
             audio_len,
-            analysis: ctx.analysis.cloned(),
+            audio: AudioData {
+                track: ctx.analysis.cloned(),
+                decoded: ctx.decoded.cloned(),
+            },
             output: output.clone(),
             ffmpeg: ffmpeg.path,
             encoder,
@@ -463,7 +472,7 @@ mod tests {
     }
 
     #[test]
-    fn export_waits_for_analysis_only_with_audio_modulators() {
+    fn export_waits_for_analysis_only_with_audio_modulators_or_scripts() {
         use mvs_core::modulation::{AudioFeature, Lfo, Modulator};
         use mvs_core::project::{AudioRef, Content, ImageContent, Layer, LayerId};
         let mut p = Project::default();
@@ -483,6 +492,12 @@ mod tests {
             Modulator::new(Source::Audio(AudioFeature::Bass), 10.0),
         );
         assert!(needs_analysis(&p));
+        p.layers[0].modulation.clear();
+        assert!(!needs_analysis(&p));
+        let script = Content::Script(mvs_core::project::ScriptContent::default());
+        p.layers.push(Layer::new(LayerId(2), "", 1, script));
+        p.next_layer_id = 3;
+        assert!(needs_analysis(&p), "scripts read the audio");
         p.audio = None;
         assert!(!needs_analysis(&p), "no audio, nothing to wait for");
     }

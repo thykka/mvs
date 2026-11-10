@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::time::{Duration, Instant};
 
 use mvs_audio::analysis::{AnalysisParams, AnalysisTrack};
+use mvs_audio::data::AudioData;
 use mvs_audio::decode::decode_file;
 use mvs_core::media_path;
 use mvs_core::project::{Encoder, file};
@@ -36,8 +37,9 @@ fn main() -> Result<(), String> {
     }
     let project = loaded.project;
 
-    // The audio's length, and its analysis for audio modulators.
-    let (audio_len, analysis) = match &project.audio {
+    // The audio's length, and the samples and analysis that audio
+    // modulators and scripts read.
+    let (audio_len, audio) = match &project.audio {
         Some(a) => {
             let path = media_path::resolve(&base_dir.to_string_lossy(), &a.path);
             let audio = decode_file(Path::new(&path), &AtomicBool::new(false), |_| {})
@@ -52,9 +54,14 @@ fn main() -> Result<(), String> {
                 &AtomicU64::new(0),
             )
             .ok_or("analysis was cancelled")?;
-            (audio.duration(), Some(Arc::new(track)))
+            let len = audio.duration();
+            let data = AudioData {
+                track: Some(Arc::new(track)),
+                decoded: Some(Arc::new(audio)),
+            };
+            (len, data)
         }
-        None => (0.0, None),
+        None => (0.0, AudioData::silent()),
     };
     let ffmpeg = detect(Path::new("ffmpeg"))?;
     let encoder = match rest.first().map(String::as_str) {
@@ -69,7 +76,7 @@ fn main() -> Result<(), String> {
         project,
         base_dir,
         audio_len,
-        analysis,
+        audio,
         output: PathBuf::from(output),
         ffmpeg: ffmpeg.path,
         encoder,

@@ -14,10 +14,13 @@ use std::ops::RangeInclusive;
 use eframe::egui;
 use egui::ecolor::Hsva;
 use mvs_core::color::parse_hex;
+use mvs_core::modulation::params::Param;
 use mvs_core::modulation::{Modulator, Reading, params};
 use mvs_core::project::{Content, FontRef, ImageContent, Layer, ScriptContent, TextContent};
 use mvs_core::rng::SeededRng;
 use mvs_core::time::{Timing, frame_count};
+use mvs_render::scripts::ScriptView;
+use mvs_script::decl::{ParamDecl, ParamKind};
 use serde_json::Value;
 
 use crate::families::{Families, matching};
@@ -41,6 +44,8 @@ pub enum Edit {
     /// Sets (`Some`) or removes (`None`) the modulator of a parameter path
     /// (`Command::SetModulation`).
     Modulate(String, Option<Box<Modulator>>),
+    /// Reset: starts the script layer fresh at the playhead.
+    RestartScript,
 }
 
 /// What the time fields count on.
@@ -107,6 +112,36 @@ pub fn defaults_for(layer: &Layer) -> Layer {
     Layer::new(layer.id, "", 1, content)
 }
 
+/// Puts every declared script param's value (stored, or the default) into
+/// the inspected layer's JSON, and its default into the defaults, so the
+/// generic fields read them like any other parameter.
+fn fill_script_params(
+    json: &mut Value,
+    defaults: &mut Value,
+    content: &ScriptContent,
+    decls: &[ParamDecl],
+) {
+    let values: serde_json::Map<String, Value> = decls
+        .iter()
+        .map(|d| {
+            (
+                d.name.clone(),
+                d.value_for(content.params.get(&d.name)).to_json(),
+            )
+        })
+        .collect();
+    let default_values: serde_json::Map<String, Value> = decls
+        .iter()
+        .map(|d| (d.name.clone(), d.default_value().to_json()))
+        .collect();
+    if let Some(c) = json.get_mut("content") {
+        c["params"] = Value::Object(values);
+    }
+    if let Some(c) = defaults.get_mut("content") {
+        c["params"] = Value::Object(default_values);
+    }
+}
+
 /// How a number shows: stored × `factor`, with a suffix.
 #[derive(Clone, Copy)]
 struct Unit {
@@ -170,6 +205,7 @@ pub const FITS: &[&str] = &[
     "mirror_extend",
 ];
 pub const ALIGNS: &[&str] = &["left", "center", "right"];
+pub const SEEK_CHOICES: &[&str] = &["script", "reset", "resimulate"];
 pub const ANCHORS: &[&str] = &[
     "top_left",
     "top",
@@ -181,6 +217,17 @@ pub const ANCHORS: &[&str] = &[
     "bottom",
     "bottom_right",
 ];
+
+/// The layer the inspector shows, with what it shows about it.
+pub struct Inspected<'a> {
+    pub layer: &'a Layer,
+    /// Why the layer's media can't be used.
+    pub media_error: Option<String>,
+    /// The layer's modulated parameters at the frame on screen.
+    pub readings: &'a BTreeMap<String, Reading>,
+    /// A script layer's runtime state.
+    pub script: Option<&'a ScriptView>,
+}
 
 /// The inspector's own UI state.
 #[derive(Default)]
@@ -225,19 +272,29 @@ impl Inspector {
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
-        layer: Option<&Layer>,
-        media_error: Option<String>,
+        inspected: Option<Inspected>,
         time: &TimeContext,
         families: &Families,
-        readings: &BTreeMap<String, Reading>,
     ) -> Vec<Edit> {
         let mut edits = Vec::new();
         // Before the fields too, so a button clicked after leaving a text
         // field isn't part of its undo step.
         self.finish_gestures(ui, &mut edits);
-        if let Some(layer) = layer {
-            let json = serde_json::to_value(layer).unwrap_or_default();
-            let defaults = serde_json::to_value(defaults_for(layer)).unwrap_or_default();
+        if let Some(Inspected {
+            layer,
+            media_error,
+            readings,
+            script,
+        }) = inspected
+        {
+            let mut json = serde_json::to_value(layer).unwrap_or_default();
+            let mut defaults = serde_json::to_value(defaults_for(layer)).unwrap_or_default();
+            let decls = script
+                .and_then(|s| s.info.as_ref())
+                .map(|i| i.params.as_slice());
+            if let (Content::Script(s), Some(decls)) = (&layer.content, decls) {
+                fill_script_params(&mut json, &mut defaults, s, decls);
+            }
             let mut f = Fields {
                 state: self,
                 layer,
@@ -249,6 +306,7 @@ impl Inspector {
                 field_width: 0.0,
                 time,
                 families,
+                script,
             };
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -302,6 +360,8 @@ struct Fields<'a> {
     field_width: f32,
     time: &'a TimeContext,
     families: &'a Families,
+    /// The script layer's runtime state, for a script layer.
+    script: Option<&'a ScriptView>,
 }
 
 impl Fields<'_> {
@@ -342,12 +402,171 @@ impl Fields<'_> {
                 f.param(ui, "Blur", "content.blur", UNITS);
                 f.param(ui, "Dim", "content.dim", PERCENT);
             }
-            Content::Script(_) => {
-                // TODO(script): the script's params.
-                f.media(ui, "Script", media_error);
-            }
+            Content::Script(content) => f.script_content(ui, content, media_error),
             Content::Text(text) => f.text_content(ui, text),
         });
+    }
+
+    /// The script file, its seek mode, Reset, its state, then the params it
+    /// declares; its print log in a section of its own.
+    fn script_content(
+        &mut self,
+        ui: &mut egui::Ui,
+        content: &ScriptContent,
+        media_error: Option<String>,
+    ) {
+        self.media(ui, "Script", media_error);
+        let script = self.script;
+        let declared = script
+            .and_then(|s| s.info.as_ref())
+            .map(|i| match i.meta.seek {
+                mvs_script::decl::SeekMode::Reset => "reset",
+                mvs_script::decl::SeekMode::Resimulate => "resimulate",
+            })
+            .unwrap_or("reset");
+        self.row(ui, "Seek", Some("content.seek"), |f, ui| {
+            let current = f
+                .get("content.seek")
+                .as_str()
+                .unwrap_or("script")
+                .to_owned();
+            let label = |o: &str| match o {
+                "script" => format!("as the script says ({declared})"),
+                other => other.to_owned(),
+            };
+            let mut picked = None;
+            egui::ComboBox::from_id_salt(f.id("content.seek"))
+                .selected_text(label(&current))
+                .show_ui(ui, |ui| {
+                    for &o in SEEK_CHOICES {
+                        if ui.selectable_label(o == current, label(o)).clicked() {
+                            picked = Some(o);
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "After a seek: reset calls init() at the seek; resimulate runs \
+                     update() from the layer's start up to it",
+                );
+            if let Some(o) = picked {
+                f.set("content.seek", o.into());
+            }
+        });
+        self.row(ui, "State", None, |f, ui| {
+            if ui
+                .small_button("Reset")
+                .on_hover_text("Start the script fresh at the playhead: init() runs again")
+                .clicked()
+            {
+                f.edits.push(Edit::RestartScript);
+            }
+            match script {
+                Some(s) if s.hung => {
+                    ui.colored_label(ui.visuals().error_fg_color, "hung")
+                        .on_hover_text("A call took too long. Fix the script and save it.");
+                }
+                Some(s) if s.error.is_some() => {
+                    ui.colored_label(ui.visuals().error_fg_color, "error, frozen");
+                }
+                Some(s) if s.load_error.is_some() => {
+                    ui.colored_label(ui.visuals().warn_fg_color, "save didn't load");
+                }
+                Some(s) if s.resimulating.is_some() => {
+                    ui.label("resimulating");
+                }
+                Some(s) if s.info.is_some() => {
+                    ui.label("running");
+                }
+                _ => {
+                    ui.weak("not loaded");
+                }
+            }
+        });
+        if let Some(problem) = script.and_then(ScriptView::problem) {
+            ui.label("");
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(problem)
+                        .monospace()
+                        .color(ui.visuals().error_fg_color),
+                )
+                .wrap(),
+            );
+            ui.label("");
+            ui.end_row();
+        }
+        let abandoned = mvs_script::worker::abandoned();
+        if abandoned > 0 {
+            ui.label("");
+            ui.weak(format!(
+                "{abandoned} hung script thread{} still running; each uses a CPU core \
+                 until mvs restarts",
+                if abandoned == 1 { " is" } else { "s are" }
+            ));
+            ui.label("");
+            ui.end_row();
+        }
+        let decls = script
+            .and_then(|s| s.info.as_ref())
+            .map(|i| i.params.clone())
+            .unwrap_or_default();
+        for decl in &decls {
+            self.script_param(ui, content, decl);
+        }
+        let log = script.map(|s| &s.log).filter(|l| !l.is_empty());
+        if let Some(log) = log {
+            ui.label("Log");
+            ui.vertical(|ui| {
+                ui.set_width(self.field_width);
+                egui::ScrollArea::vertical()
+                    .id_salt(self.id("log"))
+                    .max_height(120.0)
+                    .stick_to_bottom(true)
+                    .show(ui, |ui| {
+                        for line in log {
+                            ui.add(egui::Label::new(egui::RichText::new(line).monospace()));
+                        }
+                    });
+            });
+            ui.label("");
+            ui.end_row();
+        }
+    }
+
+    /// One declared script parameter. Reset removes the stored value, so the
+    /// script's default (even a changed one) applies.
+    fn script_param(&mut self, ui: &mut egui::Ui, content: &ScriptContent, decl: &ParamDecl) {
+        let path = format!("content.params.{}", decl.name);
+        let label = decl.name.replace('_', " ");
+        match &decl.kind {
+            ParamKind::Number {
+                min,
+                max,
+                step,
+                integer,
+                ..
+            } => {
+                let span = max - min;
+                let speed = step.unwrap_or(if span.is_finite() { span / 200.0 } else { 0.05 });
+                let unit = Unit {
+                    factor: 1.0,
+                    suffix: "",
+                    decimals: if *integer { 0 } else { 3 },
+                    speed: if *integer { speed.max(0.2) } else { speed },
+                    coarse: None,
+                };
+                let param = Param::script(*min, *max, *integer);
+                self.param_with(ui, &label, &path, unit, &param);
+            }
+            ParamKind::Bool { .. } => self.checkbox(ui, &label, &path),
+            ParamKind::Color { .. } => self.color(ui, &label, &path),
+            ParamKind::Choice { choices, .. } => {
+                let options: Vec<&str> = choices.iter().map(String::as_str).collect();
+                self.choice(ui, &label, &path, &options);
+            }
+        }
+        let _ = content;
     }
 
     fn text_content(&mut self, ui: &mut egui::Ui, text: &TextContent) {
@@ -454,6 +673,24 @@ impl Fields<'_> {
         let default = value_at(self.defaults, path)
             .cloned()
             .unwrap_or(Value::Null);
+        if let Some(name) = path.strip_prefix("content.params.") {
+            // A script param: reset removes the stored value.
+            let stored = match &self.layer.content {
+                Content::Script(s) => s.params.contains_key(name),
+                _ => false,
+            };
+            if ui
+                .add_enabled(stored, egui::Button::new("reset").small())
+                .on_hover_text(format!(
+                    "Back to the script's default, {}",
+                    show_default(&default)
+                ))
+                .clicked()
+            {
+                self.edits.push(Edit::Set(path.into(), Value::Null));
+            }
+            return;
+        }
         let differs = *self.get(path) != default;
         if ui
             .add_enabled(differs, egui::Button::new("reset").small())
@@ -484,6 +721,18 @@ impl Fields<'_> {
     fn param(&mut self, ui: &mut egui::Ui, label: &str, path: &str, unit: Unit) {
         let param = params::find(&self.layer.content, path)
             .unwrap_or_else(|| panic!("{path} isn't in the modulatable parameters"));
+        self.param_with(ui, label, path, unit, param);
+    }
+
+    /// [`Fields::param`] with the parameter given, for a script's own.
+    fn param_with(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: &str,
+        path: &str,
+        unit: Unit,
+        param: &Param,
+    ) {
         let range = param.range();
         self.row(ui, label, Some(path), |f, ui| {
             let stored = f.get(path).as_f64().unwrap_or_default();

@@ -7,14 +7,21 @@ mod common;
 use std::sync::Arc;
 
 use common::gpu;
+use mvs_audio::data::AudioData;
 use mvs_core::determinism::hash_bytes;
-use mvs_core::modulation::{Lfo, Modulator, NoAudio, Random, Slew, Source};
+use mvs_core::modulation::{Lfo, Modulator, Random, Slew, Source};
 use mvs_core::project::{Content, Layer, LayerId, Project, TextContent};
 use mvs_core::time::Timing;
 use mvs_render::gpu::Gpu;
 use mvs_render::image_layer::ImageTexture;
 use mvs_render::readback;
 use mvs_render::{FramePipeline, MediaSource, PreviewScale, Scene};
+
+/// No audio. A static, so scenes can borrow it.
+static SILENT: AudioData = AudioData {
+    track: None,
+    decoded: None,
+};
 
 struct NoMedia;
 
@@ -57,7 +64,7 @@ fn scene(p: &Project) -> Scene<'_> {
         project: p,
         end: 2.0,
         media: &NoMedia,
-        audio: &NoAudio,
+        audio: &SILENT,
     }
 }
 
@@ -163,4 +170,70 @@ fn modulation_moves_frames_and_a_seek_matches_a_straight_run() {
     seeked.reset();
     seeked.step(&scene, 35);
     assert_eq!(draw_hash(&gpu, &mut seeked, &scene, 35), frames[35]);
+}
+
+/// One script file, for the script layer below.
+struct ScriptFile(Arc<str>);
+
+impl MediaSource for ScriptFile {
+    fn image(&self, _: &str) -> Option<Arc<ImageTexture>> {
+        None
+    }
+    fn font(&self, _: &str) -> Option<Arc<Vec<u8>>> {
+        None
+    }
+    fn script(&self, _: &str) -> Option<Arc<str>> {
+        Some(self.0.clone())
+    }
+}
+
+#[test]
+fn a_resimulating_script_seeked_through_the_pipeline_matches_a_straight_run() {
+    // Guardrail #16, script half, through the pipeline's own protocol:
+    // reset, one step, then `settle` each tick until resimulation is done.
+    // Modulation warm-up matches only within ε this far in, so the
+    // project has none: the frame must match exactly.
+    let gpu = gpu();
+    let mut p = project();
+    let script = mvs_core::project::ScriptContent {
+        path: "walk.lua".into(),
+        seek: mvs_core::project::SeekChoice::Resimulate,
+        ..Default::default()
+    };
+    let id = p.alloc_layer_id();
+    p.layers
+        .push(Layer::new(id, "walk", 5, Content::Script(script)));
+    let media = ScriptFile(
+        "function init() x = 0 end\n\
+         function update() x = x + math.random() - 0.5 end\n\
+         function draw() print(string.format('%.12f', x)) end"
+            .into(),
+    );
+    let scene = Scene {
+        project: &p,
+        end: 30.0,
+        media: &media,
+        audio: &SILENT,
+    };
+    let target = 600;
+    let mut straight = FramePipeline::new(gpu.device.clone(), gpu.queue.clone());
+    for n in 0..=target {
+        straight.step(&scene, n);
+    }
+    let frame = draw_hash(&gpu, &mut straight, &scene, target);
+    let state = straight.script_view(id).unwrap().log.back().cloned();
+    assert!(state.is_some());
+
+    let mut seeked = FramePipeline::new(gpu.device.clone(), gpu.queue.clone());
+    seeked.step(&scene, 3);
+    seeked.reset();
+    seeked.step(&scene, target);
+    let mut ticks = 0;
+    while seeked.resimulating().is_some() {
+        seeked.settle(&scene);
+        ticks += 1;
+    }
+    assert!(ticks > 0, "resimulated in chunks");
+    assert_eq!(draw_hash(&gpu, &mut seeked, &scene, target), frame);
+    assert_eq!(seeked.script_view(id).unwrap().log.back().cloned(), state);
 }

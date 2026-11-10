@@ -10,27 +10,29 @@ use std::sync::Arc;
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use mvs_audio::analysis::{AnalysisJob, AnalysisParams, AnalysisTrack};
+use mvs_audio::data::AudioData;
 use mvs_audio::decode::{DecodeJob, LoadedAudio};
 use mvs_audio::engine::LoopBuf;
 use mvs_audio::output::{AudioOutput, Recovery};
 use mvs_core::media_path;
 use mvs_core::modulation::{AudioFeatures, NoAudio, Reading};
 use mvs_core::project::{
-    AudioRef, Command, Content, Document, Fit, ImageContent, Layer, LayerId, Project, TextContent,
-    file,
+    AudioRef, Command, Content, Document, Fit, ImageContent, Layer, LayerId, Project,
+    ScriptContent, TextContent, file,
 };
 use mvs_core::time::{frame_at, frame_count, frame_time};
+use mvs_render::scripts::script_reading;
 use mvs_render::{PreviewScale, RenderSize, Scene};
 
 use crate::export_ui::{Action, ExportContext, ExportUi};
 use crate::families::Families;
 use crate::images::ImageCache;
-use crate::inspector::{Edit, Inspector, TimeContext, new_seed};
+use crate::inspector::{Edit, Inspected, Inspector, TimeContext, new_seed};
 use crate::layer_list::{
-    LayerList, ListAction, Move, duplicate_name, image_layer_name, insert_index, layer_error,
+    LayerList, ListAction, Move, duplicate_name, insert_index, layer_error, media_layer_name,
     move_target, native_scale, selection_after,
 };
-use crate::media::{FontFiles, Media};
+use crate::media::{FontFiles, Media, ScriptFiles};
 use crate::position::{bar_beat, beat_step, timecode};
 use crate::preview::{Preview, letterbox};
 use crate::stats::Stats;
@@ -55,9 +57,11 @@ struct Shown {
     project: Project,
     /// The project end, which depends on the decoded audio's length.
     end: f64,
-    /// [`ImageCache::version`] and [`FontFiles::version`]: which media
-    /// were loaded.
-    media: (u64, u64),
+    /// [`ImageCache::version`], [`FontFiles::version`] and
+    /// [`ScriptFiles::version`]: which media were loaded.
+    media: (u64, u64, u64),
+    /// The pipeline's script version: script state the frame showed.
+    scripts: u64,
     texture: egui::TextureId,
     size: RenderSize,
 }
@@ -86,6 +90,7 @@ pub struct App {
     preview: Option<Preview>,
     images: ImageCache,
     fonts: FontFiles,
+    scripts: ScriptFiles,
     export: ExportUi,
     scale: PreviewScale,
     /// A seek made while playing. The audio clock reports it only from the
@@ -129,6 +134,7 @@ impl App {
             preview: cc.wgpu_render_state.as_ref().map(Preview::new),
             images: ImageCache::default(),
             fonts: FontFiles::default(),
+            scripts: ScriptFiles::new(Some(cc.egui_ctx.clone())),
             export: ExportUi::new(),
             scale: PreviewScale::default(),
             pending_seek: None,
@@ -292,6 +298,7 @@ impl App {
             base_dir: &self.base_dir,
             audio_len,
             analysis: self.analysis.as_ref(),
+            decoded: self.loaded.as_ref().map(|l| &l.audio),
             render_state: None,
         });
     }
@@ -307,6 +314,7 @@ impl App {
                 base_dir: &self.base_dir,
                 audio_len,
                 analysis: self.analysis.as_ref(),
+                decoded: self.loaded.as_ref().map(|l| &l.audio),
                 render_state: rs,
             },
         );
@@ -346,6 +354,8 @@ impl App {
     /// finished images.
     fn sync_media(&mut self, rs: Option<&RenderState>) {
         let errors = self.fonts.sync(self.doc.project(), &self.base_dir);
+        self.messages.extend(errors);
+        let errors = self.scripts.sync(self.doc.project(), &self.base_dir);
         self.messages.extend(errors);
         self.images.sync(self.doc.project(), &self.base_dir);
         if let Some(rs) = rs {
@@ -396,6 +406,27 @@ impl App {
                 self.seek_reset();
             }
         }
+    }
+
+    /// Each script layer's problem, for the layer list and the inspector.
+    fn script_problems(&self) -> BTreeMap<LayerId, String> {
+        let pipeline = self.preview.as_ref().map(|p| &p.pipeline);
+        self.doc
+            .project()
+            .layers
+            .iter()
+            .filter_map(|l| {
+                let Content::Script(s) = &l.content else {
+                    return None;
+                };
+                let problem = self.scripts.error(&s.path).or_else(|| {
+                    let view = pipeline?.script_view(l.id)?;
+                    view.problem()
+                        .map(|p| p.lines().next().unwrap_or_default().to_string())
+                })?;
+                Some((l.id, problem))
+            })
+            .collect()
     }
 
     fn audio_len(&self) -> f64 {
@@ -494,11 +525,19 @@ impl App {
             .map_or_else(|| self.current_frame(), |s| s.frame);
         let audio = audio_features(&self.analysis);
         let modulation = preview.pipeline.modulation();
+        let info = preview
+            .pipeline
+            .script_view(layer.id)
+            .and_then(|v| v.info.as_ref());
         layer
             .modulation
             .keys()
             .filter_map(|path| {
-                let r = modulation.reading(project, audio, layer, path, frame)?;
+                let r = modulation
+                    .reading(project, audio, layer, path, frame)
+                    .or_else(|| {
+                        script_reading(project, audio, layer, info?, modulation, path, frame)
+                    })?;
                 Some((path.clone(), r))
             })
             .collect()
@@ -632,6 +671,7 @@ impl App {
         };
         match action {
             ListAction::AddImage => self.add_image(),
+            ListAction::AddScript => self.add_script(),
             ListAction::AddText => {
                 let id = self.doc.alloc_layer_id();
                 self.inspector.focus_text();
@@ -726,14 +766,40 @@ impl App {
             }
         }
         let id = self.doc.alloc_layer_id();
-        let mut layer = Layer::new(id, image_layer_name(&stored), 1, Content::Image(content));
+        let mut layer = Layer::new(id, media_layer_name(&stored), 1, Content::Image(content));
         layer.compositing.transform.scale = scale;
         self.add_layer(layer);
+    }
+
+    /// Add script: picks a `.lua` file and adds it over the whole track,
+    /// with a fresh seed.
+    // TODO(script): copy from the library into the project's scripts folder.
+    fn add_script(&mut self) {
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Add a script layer")
+            .add_filter("Lua script", &["lua"]);
+        if self.base_dir.is_dir() {
+            dialog = dialog.set_directory(&self.base_dir);
+        }
+        let Some(path) = dialog.pick_file() else {
+            return;
+        };
+        let path = std::path::absolute(&path).unwrap_or(path);
+        let base = self.base_dir.to_string_lossy();
+        let stored = media_path::rebase(&path.to_string_lossy(), &base, &base);
+        let content = ScriptContent {
+            path: stored.clone(),
+            ..ScriptContent::default()
+        };
+        let id = self.doc.alloc_layer_id();
+        let name = media_layer_name(&stored);
+        self.add_layer(Layer::new(id, name, new_seed(), Content::Script(content)));
     }
 
     /// The right-hand panel: the layer list above the inspector, with a
     /// draggable split. Without layers, only the list's Add buttons.
     fn layer_panel(&mut self, ui: &mut egui::Ui) {
+        let problems = self.script_problems();
         let show_list = |app: &mut Self, ui: &mut egui::Ui| {
             let actions = app.layer_list.show(
                 ui,
@@ -741,6 +807,7 @@ impl App {
                 app.selected,
                 &app.images,
                 &app.families,
+                &problems,
             );
             for action in actions {
                 app.list_action(action);
@@ -750,9 +817,7 @@ impl App {
             show_list(self, ui);
             // Ends a text field's gesture if its layer just went away.
             let time = self.time_context();
-            let edits =
-                self.inspector
-                    .show(ui, None, None, &time, &self.families, &BTreeMap::new());
+            let edits = self.inspector.show(ui, None, &time, &self.families);
             self.inspector_edits(edits);
             return;
         }
@@ -768,10 +833,16 @@ impl App {
         egui::CentralPanel::default().show(ui, |ui| {
             let project = self.doc.project();
             let layer = self.selected.and_then(|id| project.layer(id));
-            let error = layer.and_then(|l| layer_error(l, &self.images, &self.families));
-            let edits = self
-                .inspector
-                .show(ui, layer, error, &time, &self.families, &readings);
+            let inspected = layer.map(|layer| Inspected {
+                layer,
+                media_error: layer_error(layer, &self.images, &self.families, &problems),
+                readings: &readings,
+                script: self
+                    .preview
+                    .as_ref()
+                    .and_then(|p| p.pipeline.script_view(layer.id)),
+            });
+            let edits = self.inspector.show(ui, inspected, &time, &self.families);
             self.inspector_edits(edits);
         });
     }
@@ -818,6 +889,12 @@ impl App {
                     };
                     if let Err(e) = self.doc.apply(Command::SetTiming { id, timing }) {
                         self.messages = vec![format!("Not changed: {e}")];
+                    }
+                    continue;
+                }
+                Edit::RestartScript => {
+                    if let (Some(id), Some(preview)) = (self.selected, &mut self.preview) {
+                        preview.pipeline.restart_script(id);
                     }
                     continue;
                 }
@@ -1106,12 +1183,17 @@ impl App {
         let media = Media {
             images: &self.images,
             fonts: &self.fonts,
+            scripts: &self.scripts,
+        };
+        let audio = AudioData {
+            track: self.analysis.clone(),
+            decoded: self.loaded.as_ref().map(|l| l.audio.clone()),
         };
         let scene = Scene {
             project,
             end,
             media: &media,
-            audio: audio_features(&self.analysis),
+            audio: &audio,
         };
         if plan.reset {
             preview.pipeline.reset();
@@ -1119,8 +1201,15 @@ impl App {
         for n in plan.steps {
             preview.pipeline.step(&scene, n);
         }
+        // Pending script work: a resimulation chunk, a Reset, a new load.
+        preview.pipeline.settle(&scene);
 
-        let media_version = (self.images.version(), self.fonts.version());
+        let media_version = (
+            self.images.version(),
+            self.fonts.version(),
+            self.scripts.version(),
+        );
+        let scripts_version = preview.pipeline.scripts_version();
         // After a reset, warmed-up modulation may differ from before, even at
         // the same frame (a new analysis track resets too).
         let fresh = !plan.reset
@@ -1129,6 +1218,7 @@ impl App {
                     && s.scale == self.scale
                     && s.end == end
                     && s.media == media_version
+                    && s.scripts == scripts_version
                     && s.project == *project
             });
         if fresh {
@@ -1143,6 +1233,7 @@ impl App {
             project: project.clone(),
             end,
             media: media_version,
+            scripts: preview.pipeline.scripts_version(),
             texture,
             size,
         });
@@ -1167,7 +1258,66 @@ impl App {
                 egui::Color32::from_gray(96),
             );
         }
+        self.script_overlay(ui, rect);
         ui.allocate_rect(avail, egui::Sense::hover());
+    }
+
+    /// Over the preview: each visible script layer's error or hang, and the
+    /// resimulation progress with Cancel (`features/script-runtime.md` →
+    /// Errors, Seek modes).
+    fn script_overlay(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let Some(preview) = &self.preview else {
+            return;
+        };
+        let project = self.doc.project();
+        let t = frame_time(self.current_frame(), self.fps());
+        let end = self.project_end();
+        let problems: Vec<String> = project
+            .layers
+            .iter()
+            .filter(|l| l.enabled && l.timing.is_visible(t, end))
+            .filter_map(|l| {
+                let problem = preview.pipeline.script_view(l.id)?.problem()?;
+                Some(format!("{}: {problem}", l.name))
+            })
+            .collect();
+        let resim = preview.pipeline.resimulating();
+        if problems.is_empty() && resim.is_none() {
+            return;
+        }
+        let mut cancel = false;
+        let area = egui::Area::new(egui::Id::unique("script_overlay"))
+            .fixed_pos(rect.left_top() + egui::vec2(8.0, 8.0))
+            .order(egui::Order::Foreground);
+        area.show(ui.ctx(), |ui| {
+            ui.set_max_width((rect.width() - 16.0).max(120.0));
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                for p in &problems {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(p)
+                                .monospace()
+                                .color(ui.visuals().error_fg_color),
+                        )
+                        .wrap(),
+                    );
+                }
+                if let Some((done, total)) = resim {
+                    ui.horizontal(|ui| {
+                        ui.label("Resimulating");
+                        let progress = done as f32 / total.max(1) as f32;
+                        ui.add(egui::ProgressBar::new(progress).desired_width(160.0));
+                        cancel = ui
+                            .button("Cancel")
+                            .on_hover_text("Start fresh at the playhead instead (reset)")
+                            .clicked();
+                    });
+                }
+            });
+        });
+        if cancel && let Some(preview) = &mut self.preview {
+            preview.pipeline.cancel_resimulation();
+        }
     }
 }
 
@@ -1201,7 +1351,14 @@ impl eframe::App for App {
         self.export_ui(&ctx, frame.wgpu_render_state());
 
         // Repaint continuously while playing; on input only while paused.
-        let busy = self.decode.is_some() || self.analysis_job.is_some() || self.images.is_loading();
+        let resimulating = self
+            .preview
+            .as_ref()
+            .is_some_and(|p| p.pipeline.resimulating().is_some());
+        let busy = self.decode.is_some()
+            || self.analysis_job.is_some()
+            || self.images.is_loading()
+            || resimulating;
         if self.is_playing() || self.strip.is_scrubbing() || busy {
             ctx.request_repaint();
         } else if self.output.as_ref().is_some_and(AudioOutput::is_lost) {

@@ -1,0 +1,640 @@
+//! Script layers in the frame pipeline (`features/script-runtime.md`):
+//! one [`Worker`] per script layer, hot reload when the file's text
+//! changes, the seek modes, the watchdog, and each layer's status for the
+//! UI.
+//!
+//! Each step fans out to every visible script layer's worker, then collects
+//! the results in layer order, so the workers run in parallel and the order
+//! can't affect the output.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::sync::Arc;
+use std::time::Duration;
+
+use mvs_audio::data::AudioData;
+use mvs_core::modulation::eval::apply;
+use mvs_core::modulation::params::Param;
+use mvs_core::modulation::{AudioFeatures, ModulationState, Reading};
+use mvs_core::project::{Content, Layer, LayerId, Project, SeekChoice};
+use mvs_core::time::{frame_count, frame_time};
+use mvs_script::Options;
+use mvs_script::decl::{Info, Mode, ParamKind, ParamValue, SeekMode, resolve};
+use mvs_script::draw::DrawList;
+use mvs_script::script::{FrameInputs, ScriptError, TempoInputs};
+use mvs_script::worker::{Job, Outcome, PREVIEW_WATCHDOG, Reply, Worker};
+
+use crate::pipeline::Scene;
+use crate::units::{PreviewScale, RenderSize};
+
+/// Resimulation steps at most this many frames per [`ScriptLayers::step`],
+/// so the preview stays responsive and can show progress.
+pub const RESIM_CHUNK: u64 = 240;
+
+/// The most log lines kept per layer.
+pub const LOG_LINES: usize = 200;
+
+/// A script layer's state, as the UI shows it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ScriptView {
+    /// What the running version declares; `None` until a version loads.
+    pub info: Option<Info>,
+    /// The file couldn't be read (the app reports why).
+    pub missing: bool,
+    /// The latest version didn't load. The last good one keeps running.
+    pub load_error: Option<ScriptError>,
+    /// `update` or `draw` failed: the layer is frozen until the next
+    /// successful reload.
+    pub error: Option<ScriptError>,
+    /// A call didn't return within the watchdog time. Saving the script
+    /// starts a fresh worker.
+    pub hung: bool,
+    /// Resimulation after a seek: frames done and total.
+    pub resimulating: Option<(u64, u64)>,
+    /// The latest `print` lines, oldest first.
+    pub log: VecDeque<String>,
+}
+
+impl ScriptView {
+    /// The problem to show over the preview, if any.
+    pub fn problem(&self) -> Option<String> {
+        if self.hung {
+            return Some("hung, fix the script and save".into());
+        }
+        let e = self.error.as_ref().or(self.load_error.as_ref())?;
+        Some(if e.traceback.is_empty() {
+            e.message.clone()
+        } else {
+            format!("{}\n{}", e.message, e.traceback)
+        })
+    }
+}
+
+/// An unfinished resimulation.
+struct Resim {
+    /// The next frame to update.
+    next: u64,
+    /// The layer's first frame.
+    first: u64,
+    /// The frame to reach.
+    target: u64,
+    /// Modulation for the frames simulated, stepped along with them.
+    modulation: ModulationState,
+}
+
+struct ScriptLayer {
+    worker: Option<Worker>,
+    seed: u64,
+    path: String,
+    /// The version last sent to the worker.
+    sent: Option<Arc<str>>,
+    view: ScriptView,
+    /// The last frame updated; `None` when the next visible frame starts
+    /// fresh, per the seek mode.
+    last: Option<u64>,
+    /// The seek mode for the next fresh start, instead of the layer's.
+    start_as: Option<SeekMode>,
+    resim: Option<Resim>,
+    /// The last good draw, with its frame. Kept when the layer freezes, so
+    /// its last good frame stays on screen.
+    drawn: Option<(u64, DrawList)>,
+    /// State changed since `drawn`.
+    dirty: bool,
+}
+
+impl ScriptLayer {
+    fn new(layer: &Layer, path: &str) -> Self {
+        Self {
+            worker: None,
+            seed: layer.seed,
+            path: path.to_string(),
+            sent: None,
+            view: ScriptView::default(),
+            last: None,
+            start_as: None,
+            resim: None,
+            drawn: None,
+            dirty: true,
+        }
+    }
+
+    /// Whether `update` and `draw` may run.
+    fn runnable(&self) -> bool {
+        self.worker.is_some()
+            && self.view.info.is_some()
+            && self.view.error.is_none()
+            && !self.view.hung
+    }
+
+    fn push_log(&mut self, lines: Vec<String>) {
+        self.view.log.extend(lines);
+        while self.view.log.len() > LOG_LINES {
+            self.view.log.pop_front();
+        }
+    }
+
+    fn seek_mode(&self, layer: &Layer) -> SeekMode {
+        match &layer.content {
+            Content::Script(s) => match s.seek {
+                SeekChoice::Reset => SeekMode::Reset,
+                SeekChoice::Resimulate => SeekMode::Resimulate,
+                SeekChoice::Script => self
+                    .view
+                    .info
+                    .as_ref()
+                    .map(|i| i.meta.seek)
+                    .unwrap_or_default(),
+            },
+            _ => SeekMode::Reset,
+        }
+    }
+}
+
+/// Every script layer's runtime, by layer.
+pub struct ScriptLayers {
+    layers: BTreeMap<LayerId, ScriptLayer>,
+    watchdog: Duration,
+    options: Options,
+    /// Bumped whenever anything a frame shows of a script may have changed.
+    version: u64,
+}
+
+impl Default for ScriptLayers {
+    fn default() -> Self {
+        Self::new(PREVIEW_WATCHDOG, Options::default())
+    }
+}
+
+/// The first frame at or after `t`.
+fn first_frame(t: f64, fps: u32) -> u64 {
+    frame_count(t, fps)
+}
+
+impl ScriptLayers {
+    pub fn new(watchdog: Duration, options: Options) -> Self {
+        Self {
+            layers: BTreeMap::new(),
+            watchdog,
+            options,
+            version: 0,
+        }
+    }
+
+    /// Changes whenever a frame's script content may have.
+    pub fn version(&self) -> u64 {
+        self.version
+    }
+
+    pub fn view(&self, id: LayerId) -> Option<&ScriptView> {
+        self.layers.get(&id).map(|l| &l.view)
+    }
+
+    /// The draw list a layer shows, for tests and the vector renderer.
+    pub fn drawn(&self, id: LayerId) -> Option<&DrawList> {
+        self.layers.get(&id)?.drawn.as_ref().map(|(_, d)| d)
+    }
+
+    /// Every layer's problem, as `layer name: problem`, in layer order.
+    pub fn problems(&self, project: &Project) -> Vec<String> {
+        project
+            .layers
+            .iter()
+            .filter_map(|l| {
+                let s = self.layers.get(&l.id)?;
+                let problem = if s.view.missing {
+                    Some("the script file couldn't be read".to_string())
+                } else {
+                    s.view.problem()
+                }?;
+                Some(format!("layer \"{}\": {problem}", l.name))
+            })
+            .collect()
+    }
+
+    /// Resimulation progress over every layer: frames done and total.
+    pub fn resimulating(&self) -> Option<(u64, u64)> {
+        let mut any = None;
+        for l in self.layers.values() {
+            if let Some((done, total)) = l.view.resimulating {
+                let (d, t) = any.unwrap_or((0, 0));
+                any = Some((d + done, t + total));
+            }
+        }
+        any
+    }
+
+    /// Starts every layer fresh at its next visible frame, per its seek mode.
+    pub fn reset(&mut self) {
+        for l in self.layers.values_mut() {
+            l.last = None;
+            l.resim = None;
+            l.start_as = None;
+            l.view.resimulating = None;
+            l.dirty = true;
+        }
+        self.version += 1;
+    }
+
+    /// Reset: starts a layer fresh at the current frame on the next step,
+    /// whatever its seek mode.
+    pub fn restart(&mut self, id: LayerId) {
+        if let Some(l) = self.layers.get_mut(&id) {
+            l.last = None;
+            l.resim = None;
+            l.view.resimulating = None;
+            l.start_as = Some(SeekMode::Reset);
+            l.dirty = true;
+            self.version += 1;
+        }
+    }
+
+    /// Cancels resimulation: those layers start fresh at the frame they
+    /// were heading for, as in reset mode.
+    pub fn cancel_resimulation(&mut self) {
+        for l in self.layers.values_mut() {
+            if l.resim.take().is_some() {
+                l.last = None;
+                l.start_as = Some(SeekMode::Reset);
+                l.view.resimulating = None;
+                l.dirty = true;
+            }
+        }
+        self.version += 1;
+    }
+
+    /// Follows the project: starts and drops workers, and (re)loads every
+    /// script whose text changed.
+    fn sync(&mut self, scene: &Scene) {
+        let project = scene.project;
+        let before = self.layers.len();
+        self.layers.retain(|id, _| {
+            project
+                .layer(*id)
+                .is_some_and(|l| matches!(l.content, Content::Script(_)))
+        });
+        if self.layers.len() != before {
+            self.version += 1;
+        }
+        let mut loading = Vec::new();
+        for layer in &project.layers {
+            let Content::Script(content) = &layer.content else {
+                continue;
+            };
+            let s = self
+                .layers
+                .entry(layer.id)
+                .or_insert_with(|| ScriptLayer::new(layer, &content.path));
+            if s.seed != layer.seed || s.path != content.path {
+                *s = ScriptLayer::new(layer, &content.path);
+                self.version += 1;
+            }
+            let source = scene.media.script(&content.path);
+            let missing = source.is_none();
+            if s.view.missing != missing {
+                s.view.missing = missing;
+                self.version += 1;
+            }
+            let Some(source) = source else {
+                continue;
+            };
+            let changed = s
+                .sent
+                .as_ref()
+                .is_none_or(|sent| !Arc::ptr_eq(sent, &source) && **sent != *source);
+            if !changed {
+                // Includes a hung layer: it waits for a new version.
+                continue;
+            }
+            if s.worker.is_none() {
+                // A first load, or a new version after a hang: a new thread.
+                let label = layer.name.as_str();
+                s.worker = Some(Worker::spawn(label, layer.seed, self.options.clone()));
+                s.view = ScriptView {
+                    log: std::mem::take(&mut s.view.log),
+                    missing: false,
+                    ..ScriptView::default()
+                };
+                s.last = None;
+                s.resim = None;
+                s.drawn = None;
+            }
+            s.sent = Some(source.clone());
+            let job = Job::Load {
+                name: content.path.clone(),
+                source: source.to_string(),
+            };
+            if let Some(w) = &mut s.worker {
+                w.submit(job);
+                loading.push(layer.id);
+            }
+        }
+        for id in loading {
+            let s = self.layers.get_mut(&id).expect("just synced");
+            let reply = s.worker.as_mut().map(|w| w.wait(self.watchdog));
+            match reply {
+                Some(Ok(Reply { result, log })) => {
+                    s.push_log(log);
+                    match result {
+                        Ok(Outcome::Loaded(info)) => {
+                            s.view.info = Some(info);
+                            s.view.load_error = None;
+                            s.view.error = None;
+                        }
+                        Ok(_) => {}
+                        Err(e) => s.view.load_error = Some(e),
+                    }
+                }
+                Some(Err(_)) => hang(s),
+                None => {}
+            }
+            s.dirty = true;
+            self.version += 1;
+        }
+    }
+
+    /// Advances every visible script layer to frame `n`, following the seek
+    /// modes after a reset. Frames already reached do nothing, so calling
+    /// it again continues a resimulation or a Reset.
+    pub fn step(&mut self, scene: &Scene, n: u64, modulation: &ModulationState) {
+        self.sync(scene);
+        let project = scene.project;
+        let fps = project.output.fps.max(1);
+        let t = frame_time(n, fps);
+        let mut running = Vec::new();
+        for layer in &project.layers {
+            let Some(s) = self.layers.get_mut(&layer.id) else {
+                continue;
+            };
+            if !s.runnable() || !layer.enabled || !layer.timing.is_visible(t, scene.end) {
+                continue;
+            }
+            let first = first_frame(layer.timing.in_, fps).min(n);
+            let job = match (&mut s.resim, s.last) {
+                (Some(r), _) => {
+                    r.target = r.target.max(n);
+                    Some(resim_chunk(scene, layer, s.view.info.as_ref(), r, false))
+                }
+                (None, Some(last)) if last == n => None,
+                (None, Some(last)) if last < n => Some(Job::Run {
+                    restart: false,
+                    init: None,
+                    updates: vec![inputs(scene, layer, s.view.info.as_ref(), modulation, n)],
+                }),
+                _ => match s.start_as.take().unwrap_or_else(|| s.seek_mode(layer)) {
+                    SeekMode::Reset => {
+                        let i = inputs(scene, layer, s.view.info.as_ref(), modulation, n);
+                        Some(Job::Run {
+                            restart: true,
+                            init: Some(Box::new(i.clone())),
+                            updates: vec![i],
+                        })
+                    }
+                    SeekMode::Resimulate => {
+                        let mut r = Resim {
+                            next: first,
+                            first,
+                            target: n,
+                            modulation: ModulationState::default(),
+                        };
+                        let job = resim_chunk(scene, layer, s.view.info.as_ref(), &mut r, true);
+                        s.resim = Some(r);
+                        Some(job)
+                    }
+                },
+            };
+            if let (Some(job), Some(w)) = (job, &mut s.worker) {
+                w.submit(job);
+                running.push(layer.id);
+            }
+        }
+        for id in running {
+            let s = self.layers.get_mut(&id).expect("just stepped");
+            let reply = s.worker.as_mut().map(|w| w.wait(self.watchdog));
+            match reply {
+                Some(Ok(Reply { result, log })) => {
+                    s.push_log(log);
+                    match result {
+                        Ok(_) => match &mut s.resim {
+                            Some(r) if r.next <= r.target => {
+                                s.view.resimulating =
+                                    Some((r.next - r.first, r.target + 1 - r.first));
+                            }
+                            Some(r) => {
+                                s.last = Some(r.target);
+                                s.resim = None;
+                                s.view.resimulating = None;
+                            }
+                            None => s.last = Some(n),
+                        },
+                        Err(e) => {
+                            s.view.error = Some(e);
+                            s.resim = None;
+                            s.view.resimulating = None;
+                        }
+                    }
+                }
+                Some(Err(_)) => hang(s),
+                None => {}
+            }
+            s.dirty = true;
+            self.version += 1;
+        }
+    }
+
+    /// Calls `draw()` on every visible script layer that reached frame `n`
+    /// and changed since its last draw. Frozen layers keep their last good
+    /// draw.
+    pub fn draw(&mut self, scene: &Scene, n: u64, modulation: &ModulationState) {
+        self.sync(scene);
+        let project = scene.project;
+        let t = frame_time(n, project.output.fps.max(1));
+        let mut drawing = Vec::new();
+        for layer in &project.layers {
+            let Some(s) = self.layers.get_mut(&layer.id) else {
+                continue;
+            };
+            let visible = layer.enabled && layer.timing.is_visible(t, scene.end);
+            let current = s.last == Some(n) && s.resim.is_none();
+            let stale = s.dirty || s.drawn.as_ref().is_none_or(|(f, _)| *f != n);
+            if !(s.runnable() && visible && current && stale) {
+                continue;
+            }
+            let i = inputs(scene, layer, s.view.info.as_ref(), modulation, n);
+            if let Some(w) = &mut s.worker {
+                w.submit(Job::Draw(Box::new(i)));
+                drawing.push(layer.id);
+            }
+        }
+        for id in drawing {
+            let s = self.layers.get_mut(&id).expect("just drawn");
+            let reply = s.worker.as_mut().map(|w| w.wait(self.watchdog));
+            match reply {
+                Some(Ok(Reply { result, log })) => {
+                    s.push_log(log);
+                    match result {
+                        Ok(Outcome::Drew(list)) => s.drawn = Some((n, list)),
+                        Ok(_) => {}
+                        Err(e) => s.view.error = Some(e),
+                    }
+                }
+                Some(Err(_)) => hang(s),
+                None => {}
+            }
+            // Not a version change: this draw is what the frame shows.
+            s.dirty = false;
+        }
+    }
+}
+
+/// Marks a layer hung and abandons its worker.
+fn hang(s: &mut ScriptLayer) {
+    s.view.hung = true;
+    s.view.resimulating = None;
+    s.resim = None;
+    // Abandoned; a new version gets a fresh worker.
+    s.worker = None;
+}
+
+/// The next resimulation chunk: from `r.next`, at most [`RESIM_CHUNK`]
+/// frames up to `r.target`. The first chunk starts fresh with `init()` at
+/// the layer's first frame.
+fn resim_chunk(
+    scene: &Scene,
+    layer: &Layer,
+    info: Option<&Info>,
+    r: &mut Resim,
+    start: bool,
+) -> Job {
+    let end = r.target.min(r.next + RESIM_CHUNK - 1);
+    let mut updates = Vec::new();
+    let mut init = None;
+    for f in r.next..=end {
+        r.modulation.step(scene.project, scene.audio, f);
+        let i = inputs(scene, layer, info, &r.modulation, f);
+        if start && f == r.first {
+            init = Some(Box::new(i.clone()));
+        }
+        updates.push(i);
+    }
+    r.next = end + 1;
+    Job::Run {
+        restart: start,
+        init,
+        updates,
+    }
+}
+
+/// The parameters a script sees at frame `n`: stored values or the
+/// declared defaults, plus modulation within the declared range.
+pub fn param_values(
+    project: &Project,
+    audio: &AudioData,
+    layer: &Layer,
+    info: &Info,
+    modulation: &ModulationState,
+    n: u64,
+) -> BTreeMap<String, ParamValue> {
+    let Content::Script(content) = &layer.content else {
+        return BTreeMap::new();
+    };
+    let mut values = resolve(&info.params, &content.params);
+    for decl in &info.params {
+        let ParamKind::Number {
+            min, max, integer, ..
+        } = decl.kind
+        else {
+            continue;
+        };
+        let path = format!("content.params.{}", decl.name);
+        let (Some(m), Some(ParamValue::Number(base))) =
+            (layer.modulation.get(&path), values.get(&decl.name))
+        else {
+            continue;
+        };
+        let shaped = modulation.shaped(layer.id, &path, m, project, audio, n);
+        let v = apply(m, &Param::script(min, max, integer), *base, shaped);
+        values.insert(decl.name.clone(), ParamValue::Number(v));
+    }
+    values
+}
+
+/// A modulated script parameter's reading at frame `n`, for the
+/// inspector's meter; `None` unless `path` is a declared number param with
+/// a modulator.
+pub fn script_reading(
+    project: &Project,
+    audio: &dyn AudioFeatures,
+    layer: &Layer,
+    info: &Info,
+    modulation: &ModulationState,
+    path: &str,
+    n: u64,
+) -> Option<Reading> {
+    let Content::Script(content) = &layer.content else {
+        return None;
+    };
+    let m = layer.modulation.get(path)?;
+    let name = path.strip_prefix("content.params.")?;
+    let decl = info.params.iter().find(|d| d.name == name)?;
+    let ParamKind::Number {
+        min, max, integer, ..
+    } = decl.kind
+    else {
+        return None;
+    };
+    let ParamValue::Number(base) = decl.value_for(content.params.get(name)) else {
+        return None;
+    };
+    let shaped = modulation.shaped(layer.id, path, m, project, audio, n);
+    Some(Reading {
+        shaped,
+        value: apply(m, &Param::script(min, max, integer), base, shaped),
+    })
+}
+
+/// `W` and `H`: the canvas in units (vector mode), or the buffer size
+/// (pixel mode).
+pub fn canvas_size(project: &Project, info: Option<&Info>) -> [f64; 2] {
+    let out = &project.output;
+    match info.map(|i| (&i.meta.mode, i.meta.resolution)) {
+        Some((Mode::Pixel, Some([w, h]))) => [f64::from(w), f64::from(h)],
+        Some((Mode::Pixel, None)) => [f64::from(out.width), f64::from(out.height)],
+        _ => {
+            let (w, h) =
+                RenderSize::scaled(out.width, out.height, PreviewScale::Full).size_in_units();
+            [w, h]
+        }
+    }
+}
+
+/// Everything a lifecycle call sees at frame `n`.
+fn inputs(
+    scene: &Scene,
+    layer: &Layer,
+    info: Option<&Info>,
+    modulation: &ModulationState,
+    n: u64,
+) -> FrameInputs {
+    let project = scene.project;
+    let fps = project.output.fps.max(1);
+    let t = frame_time(n, fps);
+    let audio_t = project.audio_time(t);
+    let tempo = &project.tempo;
+    FrameInputs {
+        n,
+        frame: n.saturating_sub(first_frame(layer.timing.in_, fps)),
+        t: t - layer.timing.in_,
+        fps,
+        size: canvas_size(project, info),
+        params: info
+            .map(|i| param_values(project, scene.audio, layer, i, modulation, n))
+            .unwrap_or_default(),
+        tempo: TempoInputs {
+            bpm: tempo.bpm,
+            beat: tempo.beat_at(audio_t),
+            bar: tempo.bar_at(audio_t),
+            beat_phase: tempo.beat_phase(audio_t),
+            bar_phase: tempo.bar_phase(audio_t),
+        },
+        audio: scene.audio.clone(),
+    }
+}

@@ -6,6 +6,8 @@
 //! The panel only reports what the user did as [`ListAction`]s; the app turns
 //! them into commands.
 
+use std::collections::BTreeMap;
+
 use eframe::egui;
 use mvs_core::project::{Content, FontRef, Layer, LayerId, Project};
 
@@ -101,7 +103,7 @@ pub fn native_scale(image: [u32; 2], output: [u32; 2]) -> f64 {
 }
 
 /// A new image layer's name: the file stem (`bg` for `img/bg.png`).
-pub fn image_layer_name(path: &str) -> String {
+pub fn media_layer_name(path: &str) -> String {
     let file = path.rsplit(['/', '\\']).next().unwrap_or(path);
     match file.rsplit_once('.') {
         Some((stem, _)) if !stem.is_empty() => stem.into(),
@@ -110,7 +112,14 @@ pub fn image_layer_name(path: &str) -> String {
 }
 
 /// Why a layer's media can't be used, for the row's `error` tooltip.
-pub fn layer_error(layer: &Layer, images: &ImageCache, families: &Families) -> Option<String> {
+/// `scripts` holds each script layer's problem (an unreadable file, an
+/// error, a hang).
+pub fn layer_error(
+    layer: &Layer,
+    images: &ImageCache,
+    families: &Families,
+    scripts: &BTreeMap<LayerId, String>,
+) -> Option<String> {
     match &layer.content {
         Content::Image(img) => images.error(&img.path),
         Content::Text(text) => match &text.font {
@@ -119,7 +128,7 @@ pub fn layer_error(layer: &Layer, images: &ImageCache, families: &Families) -> O
             )),
             _ => None,
         },
-        Content::Script(_) => None,
+        Content::Script(_) => scripts.get(&layer.id).cloned(),
     }
 }
 
@@ -136,6 +145,7 @@ fn type_label(content: &Content) -> &'static str {
 pub enum ListAction {
     AddImage,
     AddText,
+    AddScript,
     Select(LayerId),
     SetEnabled(LayerId, bool),
     Rename(LayerId, String),
@@ -175,6 +185,7 @@ impl LayerList {
         selected: Option<LayerId>,
         images: &ImageCache,
         families: &Families,
+        scripts: &BTreeMap<LayerId, String>,
     ) -> Vec<ListAction> {
         let mut actions = Vec::new();
         let now = ui.input(|i| i.time);
@@ -202,6 +213,13 @@ impl LayerList {
             {
                 actions.push(ListAction::AddText);
             }
+            if ui
+                .button("Add script")
+                .on_hover_text("Add a Lua script layer above the selected layer")
+                .clicked()
+            {
+                actions.push(ListAction::AddScript);
+            }
         });
         if project.layers.is_empty() {
             return actions;
@@ -214,7 +232,7 @@ impl LayerList {
             .show(ui, |ui| {
                 for row in 0..len {
                     let layer = &project.layers[row_to_index(len, row)];
-                    let error = layer_error(layer, images, families);
+                    let error = layer_error(layer, images, families, scripts);
                     let rect = self.row(ui, layer, selected == Some(layer.id), error, &mut actions);
                     row_rects.push(rect);
                 }
@@ -492,9 +510,9 @@ mod tests {
 
     #[test]
     fn image_names_are_file_stems() {
-        assert_eq!(image_layer_name("img/bg.png"), "bg");
-        assert_eq!(image_layer_name(r"C:\pics\cover.art.jpg"), "cover.art");
-        assert_eq!(image_layer_name("noext"), "noext");
-        assert_eq!(image_layer_name(".png"), ".png");
+        assert_eq!(media_layer_name("img/bg.png"), "bg");
+        assert_eq!(media_layer_name(r"C:\pics\cover.art.jpg"), "cover.art");
+        assert_eq!(media_layer_name("noext"), "noext");
+        assert_eq!(media_layer_name(".png"), ".png");
     }
 }

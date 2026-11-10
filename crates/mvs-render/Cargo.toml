@@ -6,6 +6,8 @@ publish.workspace = true
 
 [dependencies]
 mvs-core.workspace = true
+mvs-audio.workspace = true
+mvs-script.workspace = true
 wgpu.workspace = true
 bytemuck = { version = "1.25", features = ["derive"] }
 pollster = "1.0"
