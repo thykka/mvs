@@ -14,5 +14,7 @@ pub mod media;
 pub mod position;
 pub mod preview;
 pub mod stats;
+pub mod strip;
 pub mod tick;
 pub mod time_field;
+pub mod timeline;

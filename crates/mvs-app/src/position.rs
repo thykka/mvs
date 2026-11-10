@@ -19,7 +19,7 @@ pub fn bar_beat(beat: f64, beats_per_bar: u32) -> String {
     format!("{bar}:{}", b.rem_euclid(per_bar) + 1)
 }
 
-/// Shift-drag on the scrub bar moves this many frames per pixel, however
+/// Shift-drag on the timeline strip moves this many frames per pixel, however
 /// long the project is.
 pub const FINE_FRAMES_PER_PX: f64 = 0.25;
 

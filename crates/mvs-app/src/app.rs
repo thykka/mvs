@@ -1,8 +1,7 @@
 //! The app shell (`features/preview-playback.md`): the preview canvas, the
-//! transport bar with the scrub waveform, the stats readout and the keyboard
-//! shortcuts, and the right-hand panel with the layer list above the
-//! inspector (`features/layer-list-inspector.md`). The timeline strip docks
-//! around it later.
+//! transport bar with the timeline strip under it (`features/timeline-strip.md`),
+//! the stats readout and the keyboard shortcuts, and the right-hand panel with
+//! the layer list above the inspector (`features/layer-list-inspector.md`).
 
 use std::path::{Path, PathBuf};
 
@@ -10,6 +9,7 @@ use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use mvs_audio::analysis::{AnalysisJob, AnalysisParams, AnalysisTrack};
 use mvs_audio::decode::{DecodeJob, LoadedAudio};
+use mvs_audio::engine::LoopBuf;
 use mvs_audio::output::AudioOutput;
 use mvs_core::media_path;
 use mvs_core::project::{
@@ -28,9 +28,10 @@ use crate::layer_list::{
     move_target, native_scale, selection_after,
 };
 use crate::media::{FontFiles, Media};
-use crate::position::{bar_beat, beat_step, drag_time, timecode};
+use crate::position::{bar_beat, beat_step, timecode};
 use crate::preview::{Preview, letterbox};
 use crate::stats::Stats;
+use crate::strip::{Strip, StripAction, StripContext};
 use crate::tick::{CATCH_UP_CAP, plan_tick};
 use crate::time_field::Grid;
 
@@ -86,10 +87,12 @@ pub struct App {
     layer_list: LayerList,
     inspector: Inspector,
     families: Families,
-    /// The last frame a scrub snippet was requested for.
-    scrub_frame: Option<u64>,
-    /// The playhead time of the drag in progress, before snapping to frames.
-    drag_t: Option<f64>,
+    strip: Strip,
+    // TODO(ui): keep the loop toggle and length in app settings.
+    /// Whether holding the playhead repeats the audio there.
+    loop_scrub: bool,
+    /// The looping snippet's length in frames.
+    loop_frames: u32,
 
     messages: Vec<String>,
     title: String,
@@ -123,8 +126,9 @@ impl App {
             layer_list: LayerList::default(),
             inspector: Inspector::default(),
             families: Families::scan(),
-            scrub_frame: None,
-            drag_t: None,
+            strip: Strip::default(),
+            loop_scrub: false,
+            loop_frames: 1,
             messages: Vec::new(),
             title: String::new(),
         };
@@ -862,6 +866,18 @@ impl App {
             ui.selectable_value(&mut scale, PreviewScale::Half, "½");
             ui.selectable_value(&mut scale, PreviewScale::Quarter, "¼");
             ui.separator();
+            ui.checkbox(&mut self.loop_scrub, "Loop scrub").on_hover_text(
+                "While the mouse button is held on the timeline, repeat the audio at the playhead",
+            );
+            if self.loop_scrub {
+                ui.add(
+                    egui::DragValue::new(&mut self.loop_frames)
+                        .range(1..=30)
+                        .suffix(" fr"),
+                )
+                .on_hover_text("Loop length in frames");
+            }
+            ui.separator();
             self.tempo_controls(ui, t);
             ui.separator();
             let fps_now = self.stats.fps();
@@ -880,7 +896,7 @@ impl App {
         if toggle {
             self.toggle_play();
         }
-        self.waveform(ui);
+        self.strip(ui);
     }
 
     /// The BPM field and the "Beat 1 here" button. A drag on the BPM field
@@ -927,78 +943,63 @@ impl App {
         }
     }
 
-    /// The scrub bar: the audio's waveform across the project, with the
-    /// playhead. Click to seek; drag to scrub.
-    fn waveform(&mut self, ui: &mut egui::Ui) {
-        let size = egui::vec2(ui.available_width(), 64.0);
-        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
-        let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
-        let end = self.project_end();
-        if end <= 0.0 {
-            return;
-        }
-        let head = self.doc.project().padding.head;
-        let width = rect.width().max(1.0);
-        if let Some(loaded) = &self.loaded {
-            let color = ui.visuals().widgets.inactive.fg_stroke.color;
-            let (mid, half) = (rect.center().y, rect.height() / 2.0);
-            for px in 0..width as usize {
-                let t0 = end * px as f64 / f64::from(width) - head;
-                let t1 = end * (px + 1) as f64 / f64::from(width) - head;
-                if let Some((lo, hi)) = loaded.peaks.range(t0, t1) {
-                    let x = rect.left() + px as f32 + 0.5;
-                    painter.line_segment(
-                        [
-                            egui::pos2(x, mid - hi * half),
-                            egui::pos2(x, mid - lo * half),
-                        ],
-                        egui::Stroke::new(1.0, color),
-                    );
+    /// The timeline strip under the transport, and what its input does.
+    fn strip(&mut self, ui: &mut egui::Ui) {
+        let cx = StripContext {
+            project: self.doc.project(),
+            end: self.project_end(),
+            audio_len: self.audio_len(),
+            peaks: self.loaded.as_ref().map(|l| &*l.peaks),
+            playhead: frame_time(self.current_frame(), self.fps()),
+            clock: self.clock(),
+            playing: self.is_playing(),
+            selected: self.selected,
+        };
+        let playhead = cx.playhead;
+        let actions = self.strip.show(ui, &cx);
+        for action in actions {
+            match action {
+                StripAction::Playhead { t, first } => {
+                    if self.loop_scrub && !self.is_playing() && self.loop_at(t) {
+                        continue;
+                    }
+                    // A Shift press starts at the playhead: nothing to seek.
+                    if !(first && t == playhead) {
+                        self.seek(t, !first);
+                    }
+                }
+                StripAction::Released => {
+                    if let Some(out) = &self.output {
+                        out.stop_loop();
+                    }
+                }
+                StripAction::Select(id) => self.selected = Some(id),
+                StripAction::BeginEdge => self.doc.begin_gesture(),
+                StripAction::EndEdge => self.doc.end_gesture(),
+                StripAction::Timing(id, timing) => {
+                    if let Err(e) = self.doc.apply(Command::SetTiming { id, timing }) {
+                        self.messages = vec![format!("Timing not changed: {e}")];
+                    }
                 }
             }
         }
-        let fps = self.fps();
-        let fine = ui.input(|i| i.modifiers.shift);
-        let playhead = frame_time(self.current_frame(), fps);
-        if let Some(pos) = resp.interact_pointer_pos() {
-            let at_pointer = (f64::from((pos.x - rect.left()) / width) * end).clamp(0.0, end);
-            if resp.dragged() {
-                // A plain drag starts at the pointer, for rough positioning.
-                // A Shift-drag starts at the playhead, wherever it is, so it
-                // only ever fine-tunes. After the start, movement is relative,
-                // so Shift can be pressed or released mid-drag.
-                let start = if fine { playhead } else { at_pointer };
-                let t = match self.drag_t {
-                    Some(t) if !resp.drag_started() => drag_time(
-                        t,
-                        resp.drag_delta().x,
-                        end / f64::from(width),
-                        fine,
-                        fps,
-                        end,
-                    ),
-                    _ => start,
-                };
-                self.drag_t = Some(t);
-                let frame = frame_at(t, fps);
-                if self.scrub_frame != Some(frame) {
-                    self.scrub_frame = Some(frame);
-                    self.seek(frame_time(frame, fps), true);
-                }
-            } else if resp.clicked() && !fine {
-                self.seek(frame_time(frame_at(at_pointer, fps), fps), false);
-            }
-        }
-        if resp.drag_stopped() {
-            self.scrub_frame = None;
-            self.drag_t = None;
-        }
-        let x = rect.left() + (self.clock() / end) as f32 * width;
-        painter.line_segment(
-            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
-            egui::Stroke::new(2.0, ui.visuals().selection.bg_fill),
+    }
+
+    /// Moves the playhead to `t` and repeats the audio there while the
+    /// strip is held (the looping scrub snippet). `false` without audio.
+    fn loop_at(&mut self, t: f64) -> bool {
+        let (Some(out), Some(loaded)) = (&self.output, &self.loaded) else {
+            return false;
+        };
+        let t = t.clamp(0.0, self.project_end());
+        let len = f64::from(self.loop_frames.max(1)) / f64::from(self.fps());
+        let start = self.doc.project().audio_time(t);
+        out.loop_snippet(
+            t,
+            LoopBuf::new(&loaded.audio, start, len, out.device_rate()),
         );
+        self.seek_reset();
+        true
     }
 
     /// One tick of the fixed-step simulation, then draws the frame if it
@@ -1111,7 +1112,7 @@ impl eframe::App for App {
 
         // Repaint continuously while playing; on input only while paused.
         let busy = self.decode.is_some() || self.analysis_job.is_some() || self.images.is_loading();
-        if self.is_playing() || self.scrub_frame.is_some() || busy {
+        if self.is_playing() || self.strip.is_scrubbing() || busy {
             ctx.request_repaint();
         }
     }
