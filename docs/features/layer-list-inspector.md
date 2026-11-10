@@ -45,6 +45,7 @@ Build a project in the app instead of by hand: add, arrange, hide and remove lay
 - **All supported properties and sub-properties are shown**, except `id`, `content.type`, `effects` (no Effects section until Phase 2) and `modulation` (modulation adds its own UI).
 - **Field types:**
   - Numbers are drag fields like the BPM field, clamped to what `Layer::validate` allows. Per-field drag speeds are the implementer's choice.
+  - Distance fields (units): Ctrl-drag moves in steps of 10, five times faster than a plain drag, so large values don't need several drags.
   - Display units (stored values are unchanged): opacity, `dim`, scale and the anchors as **percentages**; rotation in **degrees**; distances (x, y, size, blur, offsets, outline width, shadow) in **units**.
   - Enums (blend, fit, align, anchor) are dropdowns. Booleans are checkboxes.
   - Colors: a swatch that opens egui's picker (with alpha) plus a hex field, both editing the same `#rrggbb[aa]`. A drag in the picker is one undo step.
@@ -117,6 +118,7 @@ The #7 undo property test already covers the commands the UI issues. The impleme
   - The hex field keeps what's typed while it's not a valid color yet, and applies each valid value live (lowercased).
   - **Randomize** uses `new_seed()`: the clock through SplitMix64, masked to 53 bits so the `f64` drag field shows it exactly. A hand-edited larger seed displays rounded but is stored unchanged until edited.
   - Ranges beyond `Layer::validate`'s: opacity and dim 0–100 %, image blur 0–500 u, text size 1–2000 u, line height 0.1–10×, weight 1–1000. Fields don't clamp a stored value outside their range until it's edited.
+  - Ctrl-drag on a distance field: the DragValue runs at 2.5 u/px while Ctrl is held and each change snaps to the nearest multiple of 10, clamped to the field's range (`coarse_value`, unit tested). egui keeps its own full-precision value during the drag, so snapping the output doesn't stall it. Checked under Xvfb (2026-11-10).
   - **clear** came with the time fields: `timing.out` is the only nullable field so far.
   - The text fields came with the core (they needed its field types, and Add text focuses the text field with its text selected), except the font family dropdown: the font shows read-only until the text inspector.
   - Checked by eye under Xvfb (2026-11-10): the split drag, a drag field and a picker drag each one undo step, a text field one step per focus with live preview, Ctrl+Enter, the hex field, reset, and the image section. Then by the user on Windows (2026-11-10), Replace… included.
