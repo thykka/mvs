@@ -207,6 +207,17 @@ pub fn nearest_beat_time(t: f64, grid: &Grid) -> f64 {
     frame_time(frame_count(beat_t, grid.fps), grid.fps)
 }
 
+/// Where a dragged edge lands for pointer time `t`: the project end itself
+/// within `end_tolerance` seconds of it (the end is rarely on a frame, so
+/// snapping alone would never reach it), otherwise `snap(t)`.
+pub fn snap_edge(t: f64, end: f64, end_tolerance: f64, snap: impl Fn(f64) -> f64) -> f64 {
+    if t >= end - end_tolerance {
+        end
+    } else {
+        snap(t)
+    }
+}
+
 /// A layer's in or out edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
@@ -445,6 +456,22 @@ mod tests {
             ..grid()
         };
         assert_eq!(nearest_beat_time(0.0, &g), 0.0);
+    }
+
+    #[test]
+    fn edges_reach_the_project_end_off_the_frame_grid() {
+        // A 10.01 s project: its nearest frame boundary is 10.0 s.
+        let snap = |t| nearest_frame_time(t, 30);
+        assert_eq!(snap_edge(10.008, 10.01, 0.004, snap), 10.01);
+        assert_eq!(snap_edge(10.01, 10.01, 0.0, snap), 10.01);
+        assert_eq!(snap_edge(9.99, 10.01, 0.004, snap), 10.0);
+        let t = Timing {
+            in_: 2.0,
+            out: Some(5.0),
+            ..Timing::default()
+        };
+        let out = snap_edge(10.008, 10.01, 0.004, snap);
+        assert_eq!(drag_edge(&t, Edge::Out, out, 10.01).out, None);
     }
 
     #[test]

@@ -127,8 +127,8 @@ impl App {
             inspector: Inspector::default(),
             families: Families::scan(),
             strip: Strip::default(),
-            loop_scrub: false,
-            loop_frames: 1,
+            loop_scrub: true,
+            loop_frames: 2,
             messages: Vec::new(),
             title: String::new(),
         };

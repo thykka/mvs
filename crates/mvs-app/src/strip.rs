@@ -22,9 +22,14 @@ use crate::position::drag_time;
 use crate::time_field::Grid;
 use crate::timeline::{
     Edge, LineKind, View, drag_edge, edge_at, grid_lines, nearest_beat_time, nearest_frame_time,
+    snap_edge,
 };
 
 const WAVE_HEIGHT: f32 = 64.0;
+/// Gridline and bar number grays, drawn opaque over the waveform.
+const BAR_LINE_GRAY: u8 = 160;
+const BEAT_LINE_GRAY: u8 = 95;
+const LABEL_GRAY: u8 = 210;
 const ROW_HEIGHT: f32 = 16.0;
 /// How close to an in/out edge, in pixels, a press grabs it.
 const EDGE_GRAB_PX: f32 = 4.0;
@@ -171,29 +176,6 @@ impl Strip {
             }
         }
 
-        let line_color = visuals.widgets.noninteractive.fg_stroke.color;
-        for line in grid_lines(&view, width, &grid) {
-            let x = x_of(line.t);
-            let (alpha, label) = match line.kind {
-                LineKind::Bar => (0.35, line.label),
-                LineKind::Beat => (0.12, None),
-            };
-            painter.vline(
-                x,
-                rect.y_range(),
-                egui::Stroke::new(1.0, line_color.gamma_multiply(alpha)),
-            );
-            if let Some(n) = label {
-                painter.text(
-                    egui::pos2(x + 2.0, wave_rect.top() + 1.0),
-                    egui::Align2::LEFT_TOP,
-                    n.to_string(),
-                    egui::FontId::proportional(10.0),
-                    visuals.weak_text_color(),
-                );
-            }
-        }
-
         if let Some(peaks) = cx.peaks {
             let color = visuals.widgets.inactive.fg_stroke.color;
             let (mid, half) = (wave_rect.center().y, WAVE_HEIGHT / 2.0 - 2.0);
@@ -211,6 +193,32 @@ impl Strip {
                         egui::Stroke::new(1.0, color),
                     );
                 }
+            }
+        }
+
+        // Gridlines and bar numbers go over the waveform, in solid grays
+        // (not translucent), so they stay visible against it.
+        for line in grid_lines(&view, width, &grid) {
+            let x = x_of(line.t);
+            let gray = match line.kind {
+                LineKind::Bar => BAR_LINE_GRAY,
+                LineKind::Beat => BEAT_LINE_GRAY,
+            };
+            painter.vline(
+                x,
+                rect.y_range(),
+                egui::Stroke::new(1.0, egui::Color32::from_gray(gray)),
+            );
+            if let Some(n) = line.label {
+                let galley = painter.layout_no_wrap(
+                    n.to_string(),
+                    egui::FontId::proportional(10.0),
+                    egui::Color32::from_gray(LABEL_GRAY),
+                );
+                let pos = egui::pos2(x + 2.0, wave_rect.top() + 1.0);
+                let backing = egui::Rect::from_min_size(pos, galley.size()).expand(1.0);
+                painter.rect_filled(backing, 2.0, visuals.extreme_bg_color);
+                painter.galley(pos, galley, egui::Color32::from_gray(LABEL_GRAY));
             }
         }
 
@@ -395,11 +403,14 @@ impl Strip {
                 let beat_snap = ui.input(|i| i.modifiers.command);
                 if let (Some(layer), Some(pos)) = (project.layer(id), resp.interact_pointer_pos()) {
                     let t = view.t_at(pos.x - left).clamp(0.0, end);
-                    let t = if beat_snap {
-                        nearest_beat_time(t, grid)
-                    } else {
-                        nearest_frame_time(t, fps)
-                    };
+                    let tolerance = f64::from(EDGE_GRAB_PX) * view.secs_per_px;
+                    let t = snap_edge(t, end, tolerance, |t| {
+                        if beat_snap {
+                            nearest_beat_time(t, grid)
+                        } else {
+                            nearest_frame_time(t, fps)
+                        }
+                    });
                     let timing = drag_edge(&layer.timing, edge, t, end);
                     if timing != layer.timing {
                         actions.push(StripAction::Timing(id, timing));
