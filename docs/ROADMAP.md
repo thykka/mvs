@@ -23,7 +23,7 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `timeline`: duration with head/tail padding, BPM and first-beat offset, beat/bar math ([spec](features/project-model.md))
 - [x] `render`: compositor (16F buffers, linear blending toggle, opacity, blend modes, transform, fades, empty effect stack) ([spec](features/compositor.md))
 - [x] `ui`: app shell (preview canvas, play/pause/scrub, preview scale, frame skipping) ([spec](features/preview-playback.md))
-- [ ] `image-layers`: image layer with contain/cover/stretch/blur-extend/mirror-extend ([spec](features/compositor.md))
+- [x] `image-layers`: image layer with contain/cover/stretch/blur-extend/mirror-extend ([spec](features/compositor.md))
 - [ ] `export`: offline deterministic render piped to ffmpeg (NVENC/x264, MP3 copied unchanged, FLAC → AAC 384k) ([spec](features/export.md))
 - [ ] `text-layers`: text layer (fonts, styling, outline/shadow, timing, fades)
 - [ ] `ui`: layer list and inspector

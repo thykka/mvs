@@ -80,6 +80,15 @@ Decided while building it (`crates/mvs-render`):
 - **Rotation is clockwise on screen** for positive degrees (y points down). The anchor is a fraction of the canvas, so `0.5, 0.5` is its center.
 - **Layers with zero opacity, a zero fade or scale 0 are skipped.** A negative scale mirrors.
 
+Image layer (`fit`, `image`, `image_layer`; loading in `crates/mvs-app/src/images.rs`):
+- **`fit_rect` returns a placement:** the destination rectangle in units and the part of the image shown across it, in texture coordinates. `cover` crops by narrowing the texture coordinates, so its overflow never shows, even with clipping off. `mirror_extend` draws over the whole canvas with coordinates past `[0, 1]` and a mirror-repeat sampler.
+- **`blur` is the Gaussian's standard deviation in units**, like CSS `blur()`. The backdrop renders at a power-of-two fraction of the canvas, so the blur needs at most 4 pixels of sigma there (`blur_plan`); 40 units at 1080p renders at 1/16 size. Its work textures are created per frame.
+- **`dim` is how much the backdrop darkens:** its color is multiplied by `1 − dim`, so 0 leaves it unchanged and 1 makes it black.
+- **Mipmaps are built on the CPU**, on the decoding thread: 2×2 averages in linear light, weighted by alpha. An image larger than the device's texture limit uploads from the first mip level that fits.
+- **Images keep straight alpha in the texture** and are premultiplied after sampling, so filtering can fringe slightly at hard alpha edges.
+- **One RGBA8 sRGB texture with two views:** the sRGB view decodes to linear for linear blending, the plain view passes the stored numbers through when it's off.
+- **The app decodes each image on a background thread** and leaves the layer out of the frame until it's loaded; a failed load shows a message once.
+
 ## Acceptance criteria
 
 - A 4:3 PNG on a 16:9 canvas looks correct in all five fit modes.
@@ -100,3 +109,5 @@ Implement these before the feature code:
   - the unit-scale formula
   - sRGB ↔ linear conversion
 - Not tested: wgpu itself, or image decoding.
+
+Built: `fit_rect`, `blur_plan` and the mip chain have unit tests; `crates/mvs-render/tests/image_layer.rs` renders each fit mode on the GPU, checks colors with linear blending on and off, and renders a `blur_extend` frame twice for #5. The contact sheet example has rows for the five fit modes of a 4:3 image at 16:9 and 9:16.
