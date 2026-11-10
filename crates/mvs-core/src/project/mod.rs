@@ -380,6 +380,19 @@ pub struct ScriptContent {
     /// Values set for the script's declared `params`. A missing entry uses the
     /// script's default.
     pub params: BTreeMap<String, Value>,
+    /// What a seek does to the script's state.
+    pub seek: SeekChoice,
+}
+
+/// A script layer's seek mode (`features/script-runtime.md` → Seek modes).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SeekChoice {
+    /// Whatever the script declares in `meta.seek` (reset when it doesn't).
+    #[default]
+    Script,
+    Reset,
+    Resimulate,
 }
 
 impl Project {

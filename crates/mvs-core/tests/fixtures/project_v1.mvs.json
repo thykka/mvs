@@ -141,7 +141,8 @@
           "color": "#ff0080",
           "count": 64,
           "speed": 1.5
-        }
+        },
+        "seek": "script"
       }
     },
     {
