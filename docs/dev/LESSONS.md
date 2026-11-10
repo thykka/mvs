@@ -86,3 +86,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Count: 1
 - Seen: 2026-11-10 (`ui/app-shell`)
 - What happened: to smoke-test the app shell, the agent ran `target/debug/mvs` under Xvfb. It panicked at startup with "Library libxkbcommon-x11.so could not be loaded"; the environment's setup script doesn't install it. `apt-get install -y libxkbcommon-x11-0` fixed it for the session, after which Xvfb plus `import -window root` gave a screenshot (lavapipe Vulkan, no audio device). - Status: resolved → `libxkbcommon-x11-0` added to the "mvs" environment's setup script (2026-11-10). Xvfb is already in the image.
+
+### workflow: shell edit skipped rustfmt, commit refused
+- Count: 1
+- Seen: 2026-11-10 (`ui/app-shell`)
+- What happened: the agent changed a Rust line with `sed` after its last `cargo fmt`. The PostToolUse rustfmt hook only runs on Edit/Write, so the line stayed unformatted and the pre-commit hook's fmt check refused the commit. Fix: run `cargo fmt` after any shell edit to Rust files, before committing.
+- Status: open
