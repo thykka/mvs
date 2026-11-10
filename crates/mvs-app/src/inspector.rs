@@ -6,15 +6,16 @@
 //! panel only reports what the user did as [`Edit`]s; the app turns them into
 //! commands and gestures.
 
+mod modulation;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
 use eframe::egui;
 use egui::ecolor::Hsva;
 use mvs_core::color::parse_hex;
-use mvs_core::project::{
-    Content, FontRef, ImageContent, Layer, MAX_EFFECT_SIZE, MAX_TEXT_SIZE, ScriptContent,
-    TextContent,
-};
+use mvs_core::modulation::{Modulator, Reading, params};
+use mvs_core::project::{Content, FontRef, ImageContent, Layer, ScriptContent, TextContent};
 use mvs_core::rng::SeededRng;
 use mvs_core::time::{Timing, frame_count};
 use serde_json::Value;
@@ -37,6 +38,9 @@ pub enum Edit {
     Replace,
     /// Sets the layer's timing (`Command::SetTiming`).
     Timing(Timing),
+    /// Sets (`Some`) or removes (`None`) the modulator of a parameter path
+    /// (`Command::SetModulation`).
+    Modulate(String, Option<Box<Modulator>>),
 }
 
 /// What the time fields count on.
@@ -203,6 +207,10 @@ pub struct Inspector {
     font_filter: String,
     /// The font dropdown was open last frame.
     font_open: bool,
+    /// Parameters whose modulation editor is open, by layer ID and path.
+    mod_open: BTreeSet<(u64, String)>,
+    /// Modulation editors showing their neutral chain stages.
+    chain_open: BTreeSet<(u64, String)>,
 }
 
 impl Inspector {
@@ -221,6 +229,7 @@ impl Inspector {
         media_error: Option<String>,
         time: &TimeContext,
         families: &Families,
+        readings: &BTreeMap<String, Reading>,
     ) -> Vec<Edit> {
         let mut edits = Vec::new();
         // Before the fields too, so a button clicked after leaving a text
@@ -231,6 +240,8 @@ impl Inspector {
             let defaults = serde_json::to_value(defaults_for(layer)).unwrap_or_default();
             let mut f = Fields {
                 state: self,
+                layer,
+                readings,
                 json: &json,
                 defaults: &defaults,
                 salt: layer.id.0,
@@ -277,6 +288,9 @@ const FONT_LIST_HEIGHT: f32 = 300.0;
 /// One frame's fields of one layer.
 struct Fields<'a> {
     state: &'a mut Inspector,
+    layer: &'a Layer,
+    /// The layer's modulated parameters at the frame on screen.
+    readings: &'a BTreeMap<String, Reading>,
     json: &'a Value,
     defaults: &'a Value,
     /// Keeps widget IDs apart between layers, so a field's focus and drag
@@ -310,25 +324,23 @@ impl Fields<'_> {
             }
         });
         self.section(ui, "Compositing", |f, ui| {
-            let opacity = Some(0.0..=1.0);
-            f.param(ui, "Opacity", "compositing.opacity", PERCENT, opacity);
+            f.param(ui, "Opacity", "compositing.opacity", PERCENT);
             f.choice(ui, "Blend", "compositing.blend", BLEND_MODES);
             f.checkbox(ui, "Clip", "compositing.clip");
             let tr = "compositing.transform";
-            f.param(ui, "X", &format!("{tr}.x"), UNITS, None);
-            f.param(ui, "Y", &format!("{tr}.y"), UNITS, None);
-            f.param(ui, "Scale", &format!("{tr}.scale"), PERCENT, None);
-            f.param(ui, "Rotation", &format!("{tr}.rotation"), DEGREES, None);
-            f.param(ui, "Anchor x", &format!("{tr}.anchor_x"), PERCENT, None);
-            f.param(ui, "Anchor y", &format!("{tr}.anchor_y"), PERCENT, None);
+            f.param(ui, "X", &format!("{tr}.x"), UNITS);
+            f.param(ui, "Y", &format!("{tr}.y"), UNITS);
+            f.param(ui, "Scale", &format!("{tr}.scale"), PERCENT);
+            f.param(ui, "Rotation", &format!("{tr}.rotation"), DEGREES);
+            f.param(ui, "Anchor x", &format!("{tr}.anchor_x"), PERCENT);
+            f.param(ui, "Anchor y", &format!("{tr}.anchor_y"), PERCENT);
         });
         self.section(ui, "Content", |f, ui| match &layer.content {
             Content::Image(_) => {
                 f.media(ui, "Image", media_error);
                 f.choice(ui, "Fit", "content.fit", FITS);
-                let blur = Some(0.0..=MAX_EFFECT_SIZE);
-                f.param(ui, "Blur", "content.blur", UNITS, blur);
-                f.param(ui, "Dim", "content.dim", PERCENT, Some(0.0..=1.0));
+                f.param(ui, "Blur", "content.blur", UNITS);
+                f.param(ui, "Dim", "content.dim", PERCENT);
             }
             Content::Script(_) => {
                 // TODO(script): the script's params.
@@ -345,25 +357,20 @@ impl Fields<'_> {
         });
         self.integer(ui, "Weight", "content.weight", 1..=1000);
         self.checkbox(ui, "Italic", "content.italic");
-        let size = Some(1.0..=MAX_TEXT_SIZE);
-        self.param(ui, "Size", "content.size", UNITS, size);
-        let line_height = Some(0.1..=10.0);
-        self.param(ui, "Line height", "content.line_height", TIMES, line_height);
+        self.param(ui, "Size", "content.size", UNITS);
+        self.param(ui, "Line height", "content.line_height", TIMES);
         self.color(ui, "Color", "content.color");
         self.choice(ui, "Align", "content.align", ALIGNS);
         self.choice(ui, "Anchor", "content.anchor", ANCHORS);
-        self.param(ui, "Offset x", "content.offset_x", UNITS, None);
-        self.param(ui, "Offset y", "content.offset_y", UNITS, None);
-        let effect = Some(0.0..=MAX_EFFECT_SIZE);
-        let offset = Some(-MAX_EFFECT_SIZE..=MAX_EFFECT_SIZE);
+        self.param(ui, "Offset x", "content.offset_x", UNITS);
+        self.param(ui, "Offset y", "content.offset_y", UNITS);
         self.checkbox(ui, "Outline", "content.outline.enabled");
-        let width = "content.outline.width";
-        self.param(ui, "   width", width, UNITS, effect.clone());
+        self.param(ui, "   width", "content.outline.width", UNITS);
         self.color(ui, "   color", "content.outline.color");
         self.checkbox(ui, "Shadow", "content.shadow.enabled");
-        self.param(ui, "   x", "content.shadow.x", UNITS, offset.clone());
-        self.param(ui, "   y", "content.shadow.y", UNITS, offset);
-        self.param(ui, "   blur", "content.shadow.blur", UNITS, effect);
+        self.param(ui, "   x", "content.shadow.x", UNITS);
+        self.param(ui, "   y", "content.shadow.y", UNITS);
+        self.param(ui, "   blur", "content.shadow.blur", UNITS);
         self.color(ui, "   color", "content.shadow.color");
     }
 
@@ -471,17 +478,13 @@ impl Fields<'_> {
     }
 
     /// A number field of a modulatable parameter: a drag field in display
-    /// units, then reset. Every such field goes through here, so modulation
-    /// can add its button in one place.
-    // TODO(modulation): the modulation button.
-    fn param(
-        &mut self,
-        ui: &mut egui::Ui,
-        label: &str,
-        path: &str,
-        unit: Unit,
-        range: Option<RangeInclusive<f64>>,
-    ) {
+    /// units with the **mod** button, then reset; and the modulation editor
+    /// under it while open. The range is the one modulation clamps to
+    /// ([`params`]).
+    fn param(&mut self, ui: &mut egui::Ui, label: &str, path: &str, unit: Unit) {
+        let param = params::find(&self.layer.content, path)
+            .unwrap_or_else(|| panic!("{path} isn't in the modulatable parameters"));
+        let range = param.range();
         self.row(ui, label, Some(path), |f, ui| {
             let stored = f.get(path).as_f64().unwrap_or_default();
             let mut shown = stored * unit.factor;
@@ -508,7 +511,11 @@ impl Fields<'_> {
             }
             let value = shown / unit.factor;
             f.drag_edits(&resp, path, value.is_finite().then(|| value.into()));
+            // At the column's right edge, so the buttons line up.
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            ui.with_layout(right, |ui| f.mod_button(ui, path));
         });
+        self.mod_editor(ui, path, param, unit);
     }
 
     /// An integer drag field (not modulatable), then reset.

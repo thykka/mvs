@@ -61,6 +61,7 @@ fn render(gpu: &Gpu, pipeline: &mut FramePipeline, p: &Project) -> Frame {
         project: p,
         end: 10.0,
         media: &NoMedia,
+        audio: &mvs_core::modulation::NoAudio,
     };
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     let output = pipeline.draw(&mut encoder, &scene, 0, PreviewScale::Full);

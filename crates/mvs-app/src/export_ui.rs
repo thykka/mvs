@@ -7,11 +7,14 @@
 #![allow(clippy::disallowed_methods)]
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Instant;
 
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
+use mvs_audio::analysis::AnalysisTrack;
+use mvs_core::modulation::Source;
 use mvs_core::project::{Encoder, Project, Quality};
 use mvs_export::ffmpeg::{AudioInput, Detected, detect};
 use mvs_export::job::{ExportJob, ExportRequest, Outcome};
@@ -44,6 +47,16 @@ pub fn default_output(
     dir.join(format!("{}.mp4", stem.unwrap_or_else(|| "export".into())))
 }
 
+/// Whether any modulator reads the audio analysis (with audio to analyze).
+pub fn needs_analysis(project: &Project) -> bool {
+    project.audio.is_some()
+        && project
+            .layers
+            .iter()
+            .flat_map(|l| l.modulation.values())
+            .any(|m| matches!(m.source, Source::Audio(_)))
+}
+
 /// What the dialog needs from the app.
 pub struct ExportContext<'a> {
     pub project: &'a Project,
@@ -51,6 +64,8 @@ pub struct ExportContext<'a> {
     pub base_dir: &'a Path,
     /// The decoded audio's length; `None` while the audio is still decoding.
     pub audio_len: Option<f64>,
+    /// The analysis track, once computed.
+    pub analysis: Option<&'a Arc<AnalysisTrack>>,
     pub render_state: Option<&'a RenderState>,
 }
 
@@ -290,9 +305,14 @@ impl ExportUi {
                 }
             }
             ui.label(audio_text(ctx.project));
+            let waiting = needs_analysis(ctx.project) && ctx.analysis.is_none();
+            if waiting {
+                ui.label("Waiting for the audio analysis (audio modulators read it)…");
+            }
             ui.separator();
             let ready = matches!(&ffmpeg, Some(Ok(_)))
                 && ctx.audio_len.is_some()
+                && !waiting
                 && ctx.render_state.is_some()
                 && !dialog.output.trim().is_empty();
             ui.horizontal(|ui| {
@@ -317,6 +337,7 @@ impl ExportUi {
             project: ctx.project.clone(),
             base_dir: ctx.base_dir.to_path_buf(),
             audio_len,
+            analysis: ctx.analysis.cloned(),
             output: output.clone(),
             ffmpeg: ffmpeg.path,
             encoder,
@@ -439,5 +460,30 @@ mod tests {
         assert!(audio_text(&p).contains("copied unchanged"));
         p.padding.head = 2.0;
         assert!(audio_text(&p).contains("delayed 2 s"));
+    }
+
+    #[test]
+    fn export_waits_for_analysis_only_with_audio_modulators() {
+        use mvs_core::modulation::{AudioFeature, Lfo, Modulator};
+        use mvs_core::project::{AudioRef, Content, ImageContent, Layer, LayerId};
+        let mut p = Project::default();
+        let mut layer = Layer::new(LayerId(1), "", 1, Content::Image(ImageContent::default()));
+        layer.modulation.insert(
+            "compositing.opacity".into(),
+            Modulator::new(Source::Lfo(Lfo::default()), 0.5),
+        );
+        p.layers.push(layer);
+        p.next_layer_id = 2;
+        p.audio = Some(AudioRef {
+            path: "a.flac".into(),
+        });
+        assert!(!needs_analysis(&p), "an LFO doesn't read the audio");
+        p.layers[0].modulation.insert(
+            "compositing.transform.x".into(),
+            Modulator::new(Source::Audio(AudioFeature::Bass), 10.0),
+        );
+        assert!(needs_analysis(&p));
+        p.audio = None;
+        assert!(!needs_analysis(&p), "no audio, nothing to wait for");
     }
 }

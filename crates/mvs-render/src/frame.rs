@@ -32,7 +32,7 @@ pub fn frame_layers(project: &Project, t: f64, project_end: f64) -> Vec<FrameLay
         .filter(|(_, l)| l.enabled && l.timing.is_visible(t, project_end))
         .map(|(index, l)| FrameLayer {
             index,
-            // TODO(modulation): evaluate modulators into the effective values.
+            // Already effective: the pipeline evaluates modulators first.
             compositing: l.compositing.clone(),
             fade: l.timing.fade_factor(t, project_end),
         })

@@ -3,7 +3,9 @@
 //! the stats readout and the keyboard shortcuts, and the right-hand panel with
 //! the layer list above the inspector (`features/layer-list-inspector.md`).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
@@ -12,6 +14,7 @@ use mvs_audio::decode::{DecodeJob, LoadedAudio};
 use mvs_audio::engine::LoopBuf;
 use mvs_audio::output::AudioOutput;
 use mvs_core::media_path;
+use mvs_core::modulation::{AudioFeatures, NoAudio, Reading};
 use mvs_core::project::{
     AudioRef, Command, Content, Document, Fit, ImageContent, Layer, LayerId, Project, TextContent,
     file,
@@ -37,6 +40,15 @@ use crate::time_field::Grid;
 
 /// What the canvas texture currently shows. A new frame is rendered only when
 /// one of these changes.
+/// What audio modulators read: the analysis track, or silence until it's
+/// computed.
+fn audio_features(analysis: &Option<Arc<AnalysisTrack>>) -> &dyn AudioFeatures {
+    match analysis {
+        Some(track) => track.as_ref(),
+        None => &NoAudio,
+    }
+}
+
 struct Shown {
     frame: u64,
     scale: PreviewScale,
@@ -66,8 +78,8 @@ pub struct App {
     analysis_job: Option<AnalysisJob>,
     /// Parameters of the running job, or of `analysis` once it's done.
     analysis_params: Option<AnalysisParams>,
-    // TODO(modulation): read audio features from the track.
-    analysis: Option<AnalysisTrack>,
+    /// The analysis track audio modulators read, once computed.
+    analysis: Option<Arc<AnalysisTrack>>,
 
     /// The playhead when there's no audio output to keep it.
     local_t: f64,
@@ -252,7 +264,11 @@ impl App {
         if let Some(result) = self.analysis_job.as_ref().and_then(AnalysisJob::poll) {
             self.analysis_job = None;
             match result {
-                Ok(track) => self.analysis = Some(track),
+                Ok(track) => {
+                    self.analysis = Some(Arc::new(track));
+                    // Audio modulators read it from now on: warm up again.
+                    self.seek_reset();
+                }
                 Err(e) => self.messages.push(format!("Audio analysis failed: {e}")),
             }
         }
@@ -275,6 +291,7 @@ impl App {
             project_path: self.project_path.as_deref(),
             base_dir: &self.base_dir,
             audio_len,
+            analysis: self.analysis.as_ref(),
             render_state: None,
         });
     }
@@ -289,6 +306,7 @@ impl App {
                 project_path: self.project_path.as_deref(),
                 base_dir: &self.base_dir,
                 audio_len,
+                analysis: self.analysis.as_ref(),
                 render_state: rs,
             },
         );
@@ -352,9 +370,12 @@ impl App {
         }
         let params = AnalysisParams::for_project(project, loaded.audio.duration());
         if self.analysis_params.as_ref() != Some(&params) {
-            self.analysis = None;
             self.analysis_job = Some(AnalysisJob::spawn(loaded.audio.clone(), params.clone()));
             self.analysis_params = Some(params);
+            if self.analysis.take().is_some() {
+                // Audio modulators read silence until the new track is done.
+                self.seek_reset();
+            }
         }
     }
 
@@ -436,6 +457,32 @@ impl App {
         if let Some(preview) = &mut self.preview {
             preview.pipeline.reset();
         }
+    }
+
+    /// The selected layer's modulated parameters at the frame on screen, for
+    /// the inspector's meters.
+    fn readings(&self) -> BTreeMap<String, Reading> {
+        let project = self.doc.project();
+        let (Some(layer), Some(preview)) = (
+            self.selected.and_then(|id| project.layer(id)),
+            self.preview.as_ref(),
+        ) else {
+            return BTreeMap::new();
+        };
+        let frame = self
+            .shown
+            .as_ref()
+            .map_or_else(|| self.current_frame(), |s| s.frame);
+        let audio = audio_features(&self.analysis);
+        let modulation = preview.pipeline.modulation();
+        layer
+            .modulation
+            .keys()
+            .filter_map(|path| {
+                let r = modulation.reading(project, audio, layer, path, frame)?;
+                Some((path.clone(), r))
+            })
+            .collect()
     }
 
     fn seek_frame(&mut self, n: u64) {
@@ -684,7 +731,9 @@ impl App {
             show_list(self, ui);
             // Ends a text field's gesture if its layer just went away.
             let time = self.time_context();
-            let edits = self.inspector.show(ui, None, None, &time, &self.families);
+            let edits =
+                self.inspector
+                    .show(ui, None, None, &time, &self.families, &BTreeMap::new());
             self.inspector_edits(edits);
             return;
         }
@@ -696,11 +745,14 @@ impl App {
             .size_range(80.0..=max)
             .show(ui, |ui| show_list(self, ui));
         let time = self.time_context();
+        let readings = self.readings();
         egui::CentralPanel::default().show(ui, |ui| {
             let project = self.doc.project();
             let layer = self.selected.and_then(|id| project.layer(id));
             let error = layer.and_then(|l| layer_error(l, &self.images, &self.families));
-            let edits = self.inspector.show(ui, layer, error, &time, &self.families);
+            let edits = self
+                .inspector
+                .show(ui, layer, error, &time, &self.families, &readings);
             self.inspector_edits(edits);
         });
     }
@@ -727,6 +779,20 @@ impl App {
                     continue;
                 }
                 Edit::Set(path, value) => (path, value),
+                Edit::Modulate(path, modulator) => {
+                    let Some(layer) = self.selected else {
+                        continue;
+                    };
+                    let cmd = Command::SetModulation {
+                        layer,
+                        path,
+                        modulator: modulator.map(|m| *m),
+                    };
+                    if let Err(e) = self.doc.apply(cmd) {
+                        self.messages = vec![format!("Not changed: {e}")];
+                    }
+                    continue;
+                }
                 Edit::Timing(timing) => {
                     let Some(id) = self.selected else {
                         continue;
@@ -1026,6 +1092,7 @@ impl App {
             project,
             end,
             media: &media,
+            audio: audio_features(&self.analysis),
         };
         if plan.reset {
             preview.pipeline.reset();
@@ -1035,13 +1102,16 @@ impl App {
         }
 
         let media_version = (self.images.version(), self.fonts.version());
-        let fresh = self.shown.as_ref().is_some_and(|s| {
-            s.frame == plan.draw
-                && s.scale == self.scale
-                && s.end == end
-                && s.media == media_version
-                && s.project == *project
-        });
+        // After a reset, warmed-up modulation may differ from before, even at
+        // the same frame (a new analysis track resets too).
+        let fresh = !plan.reset
+            && self.shown.as_ref().is_some_and(|s| {
+                s.frame == plan.draw
+                    && s.scale == self.scale
+                    && s.end == end
+                    && s.media == media_version
+                    && s.project == *project
+            });
         if fresh {
             return;
         }

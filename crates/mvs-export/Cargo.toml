@@ -7,10 +7,8 @@ publish.workspace = true
 [dependencies]
 mvs-core.workspace = true
 mvs-render.workspace = true
-wgpu.workspace = true
-
-[dev-dependencies]
 mvs-audio.workspace = true
+wgpu.workspace = true
 
 [lints]
 workspace = true

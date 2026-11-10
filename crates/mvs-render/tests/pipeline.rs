@@ -8,6 +8,7 @@ use std::sync::Arc;
 
 use common::gpu;
 use mvs_core::determinism::hash_bytes;
+use mvs_core::modulation::{Lfo, Modulator, NoAudio, Random, Slew, Source};
 use mvs_core::project::{Content, Layer, LayerId, Project, TextContent};
 use mvs_core::time::Timing;
 use mvs_render::gpu::Gpu;
@@ -56,6 +57,7 @@ fn scene(p: &Project) -> Scene<'_> {
         project: p,
         end: 2.0,
         media: &NoMedia,
+        audio: &NoAudio,
     }
 }
 
@@ -105,4 +107,60 @@ fn drawing_only_some_frames_matches_drawing_every_frame() {
             assert_eq!(draw_hash(&gpu, &mut preview, &scene, n), every[n as usize]);
         }
     }
+}
+
+/// [`project`] with its text swinging (an LFO on rotation) and its scale
+/// drifting through a slew whose warm-up covers the whole test.
+fn modulated() -> Project {
+    let mut p = project();
+    let layer = &mut p.layers[0];
+    layer.modulation.insert(
+        "compositing.transform.rotation".into(),
+        Modulator::new(Source::Lfo(Lfo::default()), 25.0),
+    );
+    let mut drift = Modulator::new(
+        Source::Random(Random {
+            rate: 0.5,
+            seed: 3,
+            smooth: false,
+        }),
+        0.4,
+    );
+    drift.slew = Slew {
+        attack: 0.3,
+        release: 0.3,
+    };
+    layer
+        .modulation
+        .insert("compositing.transform.scale".into(), drift);
+    p
+}
+
+#[test]
+fn modulation_moves_frames_and_a_seek_matches_a_straight_run() {
+    let gpu = gpu();
+    let still = project();
+    let p = modulated();
+    let scene = scene(&p);
+    let mut straight = FramePipeline::new(gpu.device.clone(), gpu.queue.clone());
+    let mut frames = Vec::new();
+    for n in 0..40 {
+        straight.step(&scene, n);
+        frames.push(draw_hash(&gpu, &mut straight, &scene, n));
+    }
+    let mut plain = FramePipeline::new(gpu.device.clone(), gpu.queue.clone());
+    let plain_scene = self::scene(&still);
+    plain.step(&plain_scene, 35);
+    assert_ne!(
+        draw_hash(&gpu, &mut plain, &plain_scene, 35),
+        frames[35],
+        "modulation changes the frame"
+    );
+    // A seek: reset, then one step. The slew's warm-up (1.5 s) reaches back
+    // to frame 0, so the frame matches exactly.
+    let mut seeked = FramePipeline::new(gpu.device.clone(), gpu.queue.clone());
+    seeked.step(&scene, 3);
+    seeked.reset();
+    seeked.step(&scene, 35);
+    assert_eq!(draw_hash(&gpu, &mut seeked, &scene, 35), frames[35]);
 }

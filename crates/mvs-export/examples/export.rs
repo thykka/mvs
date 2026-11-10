@@ -8,9 +8,11 @@
 #![allow(clippy::disallowed_methods)]
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::time::{Duration, Instant};
 
+use mvs_audio::analysis::{AnalysisParams, AnalysisTrack};
 use mvs_audio::decode::decode_file;
 use mvs_core::media_path;
 use mvs_core::project::{Encoder, file};
@@ -34,14 +36,25 @@ fn main() -> Result<(), String> {
     }
     let project = loaded.project;
 
-    let audio_len = match &project.audio {
+    // The audio's length, and its analysis for audio modulators.
+    let (audio_len, analysis) = match &project.audio {
         Some(a) => {
             let path = media_path::resolve(&base_dir.to_string_lossy(), &a.path);
-            decode_file(Path::new(&path), &AtomicBool::new(false), |_| {})
-                .map_err(|e| e.to_string())?
-                .duration()
+            let audio = decode_file(Path::new(&path), &AtomicBool::new(false), |_| {})
+                .map_err(|e| e.to_string())?;
+            let params = AnalysisParams::for_project(&project, audio.duration());
+            let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
+            let track = AnalysisTrack::compute(
+                &audio,
+                &params,
+                threads,
+                &AtomicBool::new(false),
+                &AtomicU64::new(0),
+            )
+            .ok_or("analysis was cancelled")?;
+            (audio.duration(), Some(Arc::new(track)))
         }
-        None => 0.0,
+        None => (0.0, None),
     };
     let ffmpeg = detect(Path::new("ffmpeg"))?;
     let encoder = match rest.first().map(String::as_str) {
@@ -56,6 +69,7 @@ fn main() -> Result<(), String> {
         project,
         base_dir,
         audio_len,
+        analysis,
         output: PathBuf::from(output),
         ffmpeg: ffmpeg.path,
         encoder,

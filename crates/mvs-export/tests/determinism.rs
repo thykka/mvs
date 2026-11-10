@@ -7,6 +7,9 @@ use std::collections::BTreeMap;
 use std::sync::MutexGuard;
 
 use mvs_core::determinism::hash_bytes;
+use mvs_core::modulation::{
+    AudioFeature, AudioFeatures, Lfo, Modulator, Random, Shape, Slew, Source,
+};
 use mvs_core::project::{
     BlendMode, Content, Fit, ImageContent, Layer, LayerId, Project, Shadow, TextContent,
 };
@@ -50,9 +53,20 @@ fn gradient(w: u32, h: u32, tint: [u8; 3]) -> ImageData {
     ImageData::new([w, h], px).unwrap()
 }
 
-/// Two image layers: a blur-extended background, and a screen-blended layer
-/// that fades in over the 30 frames and moves; and a text layer with a
-/// shadow that fades out.
+/// A stand-in analysis track: a kick every 8 frames.
+struct Kicks;
+
+impl AudioFeatures for Kicks {
+    fn feature(&self, n: u64, _: &AudioFeature) -> f64 {
+        if n % 8 < 2 { 1.0 } else { 0.1 }
+    }
+}
+
+/// Two image layers: a blur-extended background whose dim follows the
+/// audio, and a screen-blended layer that fades in over the 30 frames and
+/// swings and drifts with an LFO and random; and a text layer with a shadow
+/// that fades out. The slews warm up for longer than frame N, so a fresh
+/// start at N is exact.
 fn project() -> Project {
     let mut p = Project::default();
     p.output.width = 160;
@@ -67,12 +81,14 @@ fn project() -> Project {
             ..ImageContent::default()
         })
     };
-    p.layers.push(Layer::new(
-        LayerId(1),
-        "bg",
-        1,
-        image("bg.png", Fit::BlurExtend),
-    ));
+    let mut bg = Layer::new(LayerId(1), "bg", 1, image("bg.png", Fit::BlurExtend));
+    let mut kick = Modulator::new(Source::Audio(AudioFeature::Bass), -0.5);
+    kick.slew = Slew {
+        attack: 0.02,
+        release: 1.0,
+    };
+    bg.modulation.insert("content.dim".into(), kick);
+    p.layers.push(bg);
     let mut top = Layer::new(LayerId(2), "top", 2, image("top.png", Fit::Contain));
     top.timing = Timing {
         fade_in: 1.0,
@@ -81,6 +97,29 @@ fn project() -> Project {
     top.compositing.blend = BlendMode::Screen;
     top.compositing.transform.scale = 0.6;
     top.compositing.transform.rotation = 15.0;
+    let swing = Lfo {
+        shape: Shape::Triangle,
+        rate: 0.5,
+        ..Lfo::default()
+    };
+    top.modulation.insert(
+        "compositing.transform.rotation".into(),
+        Modulator::new(Source::Lfo(swing), 20.0),
+    );
+    let mut drift = Modulator::new(
+        Source::Random(Random {
+            rate: 0.25,
+            seed: 11,
+            smooth: true,
+        }),
+        30.0,
+    );
+    drift.slew = Slew {
+        attack: 0.5,
+        release: 0.5,
+    };
+    top.modulation
+        .insert("compositing.transform.x".into(), drift);
     p.layers.push(top);
     let text = TextContent {
         text: "Title\nline two".into(),
@@ -109,6 +148,7 @@ fn run(gpu: &Gpu, images: &LoadedMedia, frames: std::ops::Range<u64>) -> Vec<(u6
         project: &project,
         end: project.duration(0.0),
         media: images,
+        audio: &Kicks,
     };
     let mut sink = Hashes::default();
     let finished = render_frames(
@@ -159,6 +199,7 @@ fn cancel_stops_the_loop() {
         project: &project,
         end: project.duration(0.0),
         media: &images,
+        audio: &Kicks,
     };
     let mut sink = Hashes::default();
     let finished = render_frames(

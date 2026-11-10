@@ -11,6 +11,7 @@
 
 use std::sync::Arc;
 
+use mvs_core::modulation::{AudioFeatures, ModulationState};
 use mvs_core::project::{Content, Layer, Project};
 use mvs_core::time::frame_time;
 
@@ -36,6 +37,9 @@ pub struct Scene<'a> {
     /// The project end in seconds (padding plus the audio's length).
     pub end: f64,
     pub media: &'a dyn MediaSource,
+    /// The analysis track that audio modulators read
+    /// ([`mvs_core::modulation::NoAudio`] until there is one).
+    pub audio: &'a dyn AudioFeatures,
 }
 
 /// Renders a project's frames. One per preview, and a fresh one per export.
@@ -47,7 +51,8 @@ pub struct FramePipeline {
     /// The last frame stepped; `None` after a reset.
     simulated: Option<u64>,
     // TODO(script): script runtimes, by layer.
-    // TODO(modulation): modulation filters, by layer and parameter.
+    /// Slew and average state, by layer and parameter.
+    modulation: ModulationState,
 }
 
 impl FramePipeline {
@@ -59,13 +64,14 @@ impl FramePipeline {
             compositor,
             text: TextRenderer::default(),
             simulated: None,
+            modulation: ModulationState::default(),
         }
     }
 
     /// Starts state fresh. Stateful layers then follow their seek mode.
     pub fn reset(&mut self) {
         // TODO(script): reset script runtimes per their seek mode.
-        // TODO(modulation): reset modulation filters.
+        self.modulation.reset();
         self.simulated = None;
     }
 
@@ -73,15 +79,20 @@ impl FramePipeline {
     /// the first step may be any frame; then frames go forward, one step per
     /// frame except where the preview skips to catch up.
     pub fn step(&mut self, scene: &Scene, frame: u64) {
-        let _ = scene;
-        // TODO(script): run `update` for `frame`.
-        // TODO(modulation): step modulation filters for `frame`.
+        // TODO(script): run `update` for `frame`, with modulated params.
+        self.modulation.step(scene.project, scene.audio, frame);
         self.simulated = Some(frame);
     }
 
     /// The last frame stepped; `None` after a reset or before the first step.
     pub fn simulated(&self) -> Option<u64> {
         self.simulated
+    }
+
+    /// The modulation state, for reading modulated values (the inspector's
+    /// meters).
+    pub fn modulation(&self) -> &ModulationState {
+        &self.modulation
     }
 
     /// Records `frame` at `scale` into `encoder` and returns the output
@@ -94,7 +105,9 @@ impl FramePipeline {
         frame: u64,
         scale: PreviewScale,
     ) -> &wgpu::Texture {
-        let project = scene.project;
+        // Every modulated parameter at its effective value for this frame.
+        let effective = self.modulation.effective(scene.project, scene.audio, frame);
+        let project: &Project = &effective;
         let settings = FrameSettings::for_project(project, scale);
         let t = frame_time(frame, project.output.fps.max(1));
         let shown = frame_layers(project, t, scene.end);

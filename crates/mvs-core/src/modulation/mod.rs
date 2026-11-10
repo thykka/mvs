@@ -228,12 +228,15 @@ impl Default for Random {
     }
 }
 
+/// Random modulator seeds the UI hands out stay at or below this: short
+/// enough to read and type, and plenty for different patterns.
+pub const MAX_SEED: u64 = (1 << 24) - 1;
+
 /// The seed a new random modulator gets: derived from the layer's seed and
 /// the parameter path, so two layers with the same settings don't move in
 /// lockstep.
 pub fn default_seed(layer_seed: u64, path: &str) -> u64 {
-    // Kept within f64's exact integers, so the inspector's field shows it.
-    SeededRng::new(layer_seed ^ hash_bytes(path.as_bytes())).next_u64() & ((1 << 53) - 1)
+    SeededRng::new(layer_seed ^ hash_bytes(path.as_bytes())).next_u64() & MAX_SEED
 }
 
 /// A one-pole filter with separate attack (rising) and release (falling)
@@ -438,6 +441,6 @@ mod tests {
         assert_eq!(a, default_seed(1, "compositing.opacity"));
         assert_ne!(a, default_seed(2, "compositing.opacity"));
         assert_ne!(a, default_seed(1, "compositing.transform.x"));
-        assert!(a < 1 << 53);
+        assert!(a <= MAX_SEED);
     }
 }

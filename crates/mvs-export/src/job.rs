@@ -7,7 +7,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
+use mvs_audio::analysis::AnalysisTrack;
 use mvs_core::media_path;
+use mvs_core::modulation::{AudioFeatures, NoAudio};
 use mvs_core::project::{Encoder, Project, Quality};
 use mvs_core::time::frame_count;
 
@@ -24,6 +26,8 @@ pub struct ExportRequest {
     pub base_dir: PathBuf,
     /// The decoded audio's length in seconds, 0 without audio.
     pub audio_len: f64,
+    /// The analysis track audio modulators read. `None` reads silence.
+    pub analysis: Option<Arc<AnalysisTrack>>,
     pub output: PathBuf,
     pub ffmpeg: PathBuf,
     pub encoder: Encoder,
@@ -144,6 +148,10 @@ fn run(
         project: &request.project,
         end: request.project.duration(request.audio_len),
         media: &media,
+        audio: match &request.analysis {
+            Some(track) => track.as_ref() as &dyn AudioFeatures,
+            None => &NoAudio,
+        },
     };
     let mut keep_going = |n: u64| {
         written.store(n, Ordering::Relaxed);
