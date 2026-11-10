@@ -15,7 +15,7 @@ use mvs_core::project::{AudioRef, Command, Document, Project, file};
 use mvs_core::time::{frame_at, frame_count, frame_time};
 use mvs_render::{PreviewScale, RenderSize};
 
-use crate::position::{bar_beat, beat_step, timecode};
+use crate::position::{bar_beat, beat_step, drag_time, timecode};
 use crate::preview::{Preview, letterbox};
 use crate::stats::Stats;
 use crate::tick::{CATCH_UP_CAP, plan_tick};
@@ -65,6 +65,8 @@ pub struct App {
     stats: Stats,
     /// The last frame a scrub snippet was requested for.
     scrub_frame: Option<u64>,
+    /// The playhead time of the drag in progress, before snapping to frames.
+    drag_t: Option<f64>,
 
     messages: Vec<String>,
     title: String,
@@ -93,6 +95,7 @@ impl App {
             shown: None,
             stats: Stats::default(),
             scrub_frame: None,
+            drag_t: None,
             messages: Vec::new(),
             title: String::new(),
         };
@@ -320,6 +323,12 @@ impl App {
         self.seek(frame_time(n, self.fps()), false);
     }
 
+    /// A seek that plays a scrub snippet at `n` while paused (frame and beat
+    /// steps), so the playhead can be placed by ear.
+    fn seek_frame_audible(&mut self, n: u64) {
+        self.seek(frame_time(n, self.fps()), true);
+    }
+
     fn shortcuts(&mut self, ctx: &egui::Context) {
         if ctx.egui_wants_keyboard_input() {
             return;
@@ -345,7 +354,7 @@ impl App {
                 true,
                 self.last_frame(),
             );
-            self.seek_frame(n);
+            self.seek_frame_audible(n);
         }
         if pressed(shift, Key::ArrowLeft) {
             let n = beat_step(
@@ -354,16 +363,17 @@ impl App {
                 false,
                 self.last_frame(),
             );
-            self.seek_frame(n);
+            self.seek_frame_audible(n);
         }
         if pressed(Modifiers::NONE, Key::ArrowRight) {
             // A forward step simulates one frame, like export; not a seek.
+            // While paused it plays a scrub snippet there.
             let n = (self.current_frame() + 1).min(self.last_frame());
-            self.move_playhead(frame_time(n, self.fps()), false);
+            self.move_playhead(frame_time(n, self.fps()), true);
         }
         if pressed(Modifiers::NONE, Key::ArrowLeft) {
             let n = self.current_frame().saturating_sub(1);
-            self.seek_frame(n);
+            self.seek_frame_audible(n);
         }
         if pressed(cmd_shift, Key::Z) {
             self.doc.redo();
@@ -562,19 +572,35 @@ impl App {
         }
         let fps = self.fps();
         if let Some(pos) = resp.interact_pointer_pos() {
-            let t = (f64::from((pos.x - rect.left()) / width) * end).clamp(0.0, end);
+            let at_pointer = (f64::from((pos.x - rect.left()) / width) * end).clamp(0.0, end);
             if resp.dragged() {
+                // Relative from where the drag started, so Shift (fine) and
+                // plain movement can be mixed in one drag.
+                let fine = ui.input(|i| i.modifiers.shift);
+                let t = match self.drag_t {
+                    Some(t) if !resp.drag_started() => drag_time(
+                        t,
+                        resp.drag_delta().x,
+                        end / f64::from(width),
+                        fine,
+                        fps,
+                        end,
+                    ),
+                    _ => at_pointer,
+                };
+                self.drag_t = Some(t);
                 let frame = frame_at(t, fps);
                 if self.scrub_frame != Some(frame) {
                     self.scrub_frame = Some(frame);
                     self.seek(frame_time(frame, fps), true);
                 }
             } else if resp.clicked() {
-                self.seek(frame_time(frame_at(t, fps), fps), false);
+                self.seek(frame_time(frame_at(at_pointer, fps), fps), false);
             }
         }
         if resp.drag_stopped() {
             self.scrub_frame = None;
+            self.drag_t = None;
         }
         let x = rect.left() + (self.clock() / end) as f32 * width;
         painter.line_segment(

@@ -8,17 +8,31 @@ use mvs_core::time::{frame_count, frame_time};
 /// a frame landing exactly on a beat shows that beat.
 const BEAT_EPS: f64 = 1e-9;
 
-/// `bar:beat`, 1-based from the first beat: beat 0 is `1:1`. Before the first
-/// beat the count continues downwards, so the beat just before it is `0:4`
-/// (in 4/4) and the bar before that is `-1:…`.
+/// `bar:beat`, 1-based from the first beat: beat 0 is `1:1`. There is no bar
+/// 0: the bar before bar 1 is bar -1, so the beat just before `1:1` is `-1:4`
+/// (in 4/4), and beats within a negative bar still count up from 1.
 pub fn bar_beat(beat: f64, beats_per_bar: u32) -> String {
     let per_bar = i64::from(beats_per_bar.max(1));
     let b = (beat + BEAT_EPS).floor() as i64;
-    format!(
-        "{}:{}",
-        b.div_euclid(per_bar) + 1,
-        b.rem_euclid(per_bar) + 1
-    )
+    let bar = b.div_euclid(per_bar);
+    let bar = if bar >= 0 { bar + 1 } else { bar };
+    format!("{bar}:{}", b.rem_euclid(per_bar) + 1)
+}
+
+/// Shift-drag on the scrub bar moves this many frames per pixel, however
+/// long the project is.
+pub const FINE_FRAMES_PER_PX: f64 = 0.25;
+
+/// The dragged playhead time after the pointer moves `dx` pixels. A plain
+/// drag follows the pointer (`secs_per_px`); a fine drag moves at
+/// [`FINE_FRAMES_PER_PX`]. Clamped to `0..=end`.
+pub fn drag_time(t: f64, dx: f32, secs_per_px: f64, fine: bool, fps: u32, end: f64) -> f64 {
+    let per_px = if fine {
+        FINE_FRAMES_PER_PX / f64::from(fps.max(1))
+    } else {
+        secs_per_px
+    };
+    (t + f64::from(dx) * per_px).clamp(0.0, end.max(0.0))
 }
 
 /// `mm:ss.ff` for frame `n`, where `ff` is the frame within the second.
@@ -85,12 +99,30 @@ mod tests {
     }
 
     #[test]
-    fn bar_beat_before_the_first_beat_counts_down() {
-        assert_eq!(bar_beat(-0.25, 4), "0:4");
-        assert_eq!(bar_beat(-1.0, 4), "0:4");
-        assert_eq!(bar_beat(-1.5, 4), "0:3");
-        assert_eq!(bar_beat(-4.0, 4), "0:1");
-        assert_eq!(bar_beat(-4.5, 4), "-1:4");
+    fn bar_beat_before_the_first_beat_skips_bar_zero() {
+        assert_eq!(bar_beat(-0.25, 4), "-1:4");
+        assert_eq!(bar_beat(-1.0, 4), "-1:4");
+        assert_eq!(bar_beat(-1.5, 4), "-1:3");
+        assert_eq!(bar_beat(-4.0, 4), "-1:1");
+        assert_eq!(bar_beat(-4.5, 4), "-2:4");
+        assert_eq!(bar_beat(-8.0, 4), "-2:1");
+        assert_eq!(bar_beat(-1.0, 3), "-1:3");
+    }
+
+    #[test]
+    fn plain_drag_follows_the_pointer() {
+        assert_eq!(drag_time(10.0, 4.0, 0.5, false, 30, 100.0), 12.0);
+        assert_eq!(drag_time(10.0, -40.0, 0.5, false, 30, 100.0), 0.0);
+        assert_eq!(drag_time(99.0, 40.0, 0.5, false, 30, 100.0), 100.0);
+    }
+
+    #[test]
+    fn fine_drag_moves_a_frame_every_four_pixels() {
+        // Independent of the project length (`secs_per_px`).
+        let t = drag_time(10.0, 4.0, 3.75, true, 30, 6000.0);
+        assert!((t - (10.0 + 1.0 / 30.0)).abs() < 1e-12);
+        let t = drag_time(10.0, -8.0, 3.75, true, 60, 6000.0);
+        assert!((t - (10.0 - 2.0 / 60.0)).abs() < 1e-12);
     }
 
     #[test]
