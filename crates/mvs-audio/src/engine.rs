@@ -11,6 +11,9 @@
 //! - Starts, seeks and snippets fade in over 5 ms. Anything that interrupts
 //!   sound (pause, seek while playing, a new snippet) fades out over 5 ms
 //!   first, so there are no clicks.
+//! - A looping snippet ([`LoopBuf`]) repeats one stretch of audio until it's
+//!   released. The UI thread builds it at the device rate with its seam
+//!   crossfaded, so the callback only reads it round and round.
 //!
 //! The engine never allocates while rendering. Building it (and its
 //! resampler) does, so that happens on the UI thread; see [`Source`].
@@ -47,6 +50,75 @@ pub enum Command {
     Seek(f64),
     /// Moves the playhead and, while paused, plays a short snippet there.
     Scrub(f64),
+    /// Moves the playhead to `t` and, while paused, repeats `buf` until
+    /// [`Command::StopLoop`]. While playing it acts as a seek.
+    Loop {
+        t: f64,
+        buf: Box<LoopBuf>,
+    },
+    /// Fades out the looping snippet.
+    StopLoop,
+}
+
+/// One stretch of audio at the device rate, made to repeat without a gap or
+/// a click: its first few milliseconds are crossfaded (equal power) with the
+/// audio just after its end, so the last frame leads straight into the first.
+/// Built on the UI thread, because it allocates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoopBuf {
+    left: Vec<f32>,
+    right: Vec<f32>,
+}
+
+impl LoopBuf {
+    /// The `len` seconds of `audio` from audio time `start` (silence outside
+    /// the audio), resampled to `device_rate` by linear interpolation, which
+    /// is plenty for a preview loop a few milliseconds long. The crossfade is
+    /// [`FADE_SECS`] long, or half the loop if that's shorter.
+    pub fn new(audio: &DecodedAudio, start: f64, len: f64, device_rate: u32) -> Self {
+        let n = secs_to_device_frames(len, device_rate) as usize;
+        let xfade = (secs_to_device_frames(FADE_SECS, device_rate) as usize).min(n / 2);
+        let step = f64::from(audio.sample_rate) / f64::from(device_rate);
+        let first = start * f64::from(audio.sample_rate);
+        let at = |ch: &[f32], i: usize| -> f32 {
+            let pos = first + i as f64 * step;
+            let i0 = pos.floor();
+            let frac = (pos - i0) as f32;
+            let get = |k: f64| {
+                usize::try_from(k as i64)
+                    .ok()
+                    .and_then(|k| ch.get(k))
+                    .copied()
+                    .unwrap_or(0.0)
+            };
+            get(i0) * (1.0 - frac) + get(i0 + 1.0) * frac
+        };
+        let build = |ch: &[f32]| -> Vec<f32> {
+            (0..n)
+                .map(|i| {
+                    if i < xfade {
+                        let a = (i as f64 + 0.5) / xfade as f64 * std::f64::consts::FRAC_PI_2;
+                        at(ch, i) * a.sin() as f32 + at(ch, n + i) * a.cos() as f32
+                    } else {
+                        at(ch, i)
+                    }
+                })
+                .collect()
+        };
+        Self {
+            left: build(&audio.left),
+            right: build(&audio.right),
+        }
+    }
+
+    /// Length in device frames.
+    pub fn len(&self) -> usize {
+        self.left.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.left.is_empty()
+    }
 }
 
 /// Decoded audio plus the resampler that converts it to the device rate.
@@ -198,12 +270,19 @@ enum Mode {
     Play,
     /// Playing a scrub snippet; the playhead stays put.
     Snippet { remaining: u32 },
+    /// Repeating [`Engine::loop_buf`]; `idx` is the next frame to play.
+    Loop { idx: usize },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Action {
     Stop,
-    Start { pos: i64, snippet: bool },
+    Start {
+        pos: i64,
+        snippet: bool,
+    },
+    /// Starts repeating [`Engine::loop_next`].
+    Loop,
 }
 
 /// The playback state machine. See the module docs.
@@ -238,6 +317,11 @@ pub struct Engine {
     /// Device frames until the next snippet may start.
     cooldown: u32,
     queued_scrub: Option<i64>,
+    /// The looping snippet sounding now, and the one waiting for it to fade
+    /// out. Replacing one drops the old buffer in the callback, as
+    /// [`Command::Load`] does with the audio.
+    loop_buf: Option<Box<LoopBuf>>,
+    loop_next: Option<Box<LoopBuf>>,
 
     /// Callback-to-playback latency of the current callback, in seconds.
     latency: f64,
@@ -268,6 +352,8 @@ impl Engine {
             snippet_interval: secs_to_device_frames(SNIPPET_INTERVAL_SECS, device_rate),
             cooldown: 0,
             queued_scrub: None,
+            loop_buf: None,
+            loop_next: None,
             latency: 0.0,
             lag: 0.0,
         }
@@ -330,6 +416,8 @@ impl Engine {
                 self.playing = false;
                 self.pending = None;
                 self.queued_scrub = None;
+                self.loop_buf = None;
+                self.loop_next = None;
                 self.gain = 0;
                 self.target = 0;
                 self.paused_pos = 0;
@@ -383,6 +471,38 @@ impl Engine {
                     self.queued_scrub = Some(pos);
                 }
             }
+            Command::Loop { t, buf } => {
+                let pos = self.to_frames(t);
+                self.paused_pos = pos;
+                if self.playing {
+                    self.begin(pos, false);
+                } else if self.stream.is_some() && !buf.is_empty() {
+                    self.queued_scrub = None;
+                    self.loop_next = Some(buf);
+                    if self.mode == Mode::Idle || self.gain == 0 {
+                        self.run(Action::Loop);
+                    } else {
+                        self.target = 0;
+                        self.pending = Some(Action::Loop);
+                    }
+                }
+            }
+            Command::StopLoop => {
+                self.loop_next = None;
+                let looping = matches!(self.mode, Mode::Loop { .. });
+                if self.pending == Some(Action::Loop) {
+                    self.pending = None;
+                    if looping {
+                        self.stop();
+                    } else {
+                        // Whatever was fading out for the loop just stops.
+                        self.target = 0;
+                        self.pending = Some(Action::Stop);
+                    }
+                } else if looping && !self.playing {
+                    self.stop();
+                }
+            }
         }
     }
 
@@ -412,6 +532,16 @@ impl Engine {
                 self.mode = Mode::Idle;
                 self.gain = 0;
                 self.target = 0;
+            }
+            Action::Loop => {
+                let Some(buf) = self.loop_next.take() else {
+                    self.run(Action::Stop);
+                    return;
+                };
+                self.loop_buf = Some(buf);
+                self.gain = 0;
+                self.target = self.fade_len;
+                self.mode = Mode::Loop { idx: 0 };
             }
             Action::Start { pos, snippet } => {
                 if let Some(s) = &mut self.stream {
@@ -477,11 +607,18 @@ impl Engine {
         let Some(stream) = &mut self.stream else {
             return (0.0, 0.0);
         };
-        if self.mode == Mode::Idle {
-            return (0.0, 0.0);
-        }
-
-        let (l, r) = stream.next();
+        let (l, r) = match &mut self.mode {
+            Mode::Idle => return (0.0, 0.0),
+            Mode::Loop { idx } => match &self.loop_buf {
+                Some(buf) if !buf.is_empty() => {
+                    let i = *idx % buf.len();
+                    *idx = (i + 1) % buf.len();
+                    (buf.left[i], buf.right[i])
+                }
+                _ => (0.0, 0.0),
+            },
+            Mode::Play | Mode::Snippet { .. } => stream.next(),
+        };
         let g = self.gain as f32 / self.fade_len as f32;
         if self.gain < self.target {
             self.gain += 1;
@@ -498,7 +635,7 @@ impl Engine {
                     self.pending = Some(Action::Stop);
                 }
             }
-            Mode::Idle => {}
+            Mode::Idle | Mode::Loop { .. } => {}
         }
         if self.gain == 0
             && self.target == 0
@@ -722,6 +859,115 @@ mod tests {
         assert!(out.iter().any(|&s| s > 0.144));
         let cursor = e.stream.as_ref().map_or(0, |s| s.cursor);
         assert!((144_000..144_000 + 1440).contains(&cursor), "{cursor}");
+    }
+
+    /// Starts a loop of `len` seconds at project time `t` (no padding).
+    fn start_loop(e: &mut Engine, audio: &DecodedAudio, t: f64, len: f64) -> usize {
+        let buf = LoopBuf::new(audio, t, len, e.device_rate());
+        let n = buf.len();
+        e.apply(Command::Loop {
+            t,
+            buf: Box::new(buf),
+        });
+        n
+    }
+
+    #[test]
+    fn loop_repeats_the_same_samples() {
+        let audio = sine(RATE, 200.0, 2.0);
+        let mut e = engine_with(audio.clone(), RATE);
+        let n = start_loop(&mut e, &audio, 1.0, 1.0 / 30.0);
+        assert_eq!(n, 1600);
+        assert_eq!(e.clock(), 1.0, "the playhead moves to the loop");
+        let out = render(&mut e, n * 5, 0.0);
+        // After the fade-in, every pass plays the same frames.
+        let fade = fade_frames(RATE);
+        for k in n + fade..out.len() {
+            assert_eq!(out[k], out[k - n], "frame {k}");
+        }
+        // Outside the crossfade, the loop is the audio at 1 s.
+        for k in fade..n {
+            assert_eq!(out[n + k], audio.left[RATE as usize + k], "frame {k}");
+        }
+        assert_eq!(e.clock(), 1.0, "looping doesn't move the playhead");
+        assert!(!e.is_playing());
+    }
+
+    #[test]
+    fn loop_seam_has_no_discontinuity() {
+        // 1 frame at 60 fps, on a sine whose period doesn't divide it, so a
+        // plain cut would jump. 44.1 kHz audio on a 48 kHz device, too.
+        let audio = sine(44_100, 437.0, 1.0);
+        let mut e = engine_with(audio.clone(), RATE);
+        let n = start_loop(&mut e, &audio, 0.3, 1.0 / 60.0);
+        let out = render(&mut e, n * 6, 0.0);
+        // A 437 Hz sine at amplitude 0.5 moves at most ~0.029 per sample at
+        // 48 kHz; the crossfade's sum stays below 1.5 times that.
+        let max_step = out
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max);
+        assert!(max_step < 0.045, "max step {max_step}");
+        // The seam itself: the last frame of a pass and the first of the next.
+        for pass in 1..6 {
+            let step = (out[pass * n] - out[pass * n - 1]).abs();
+            assert!(step < 0.045, "seam {pass}: {step}");
+        }
+    }
+
+    #[test]
+    fn loop_stops_cleanly_on_release() {
+        let audio = sine(RATE, 200.0, 2.0);
+        let mut e = engine_with(audio.clone(), RATE);
+        let n = start_loop(&mut e, &audio, 0.5, 1.0 / 30.0);
+        render(&mut e, n * 2, 0.0);
+        e.apply(Command::StopLoop);
+        let out = render(&mut e, 2000, 0.0);
+        let fade = fade_frames(RATE);
+        let max_step = out
+            .windows(2)
+            .map(|w| (w[1] - w[0]).abs())
+            .fold(0.0, f32::max);
+        assert!(max_step < 0.02, "fades out without a click: {max_step}");
+        assert!(out[fade + 1..].iter().all(|&s| s == 0.0), "then silent");
+        assert_eq!(e.mode, Mode::Idle);
+        assert_eq!(e.clock(), 0.5, "the playhead stays at the loop");
+    }
+
+    #[test]
+    fn a_new_loop_replaces_the_old_after_a_fade() {
+        let audio = ramp(RATE, RATE as usize * 2);
+        let mut e = engine_with(audio.clone(), RATE);
+        let n = start_loop(&mut e, &audio, 0.5, 0.02);
+        render(&mut e, n, 0.0);
+        start_loop(&mut e, &audio, 1.0, 0.02);
+        assert_eq!(e.clock(), 1.0);
+        let out = render(&mut e, n * 2, 0.0);
+        let fade = fade_frames(RATE);
+        // The old loop (ramp values near 0.024) fades out, then the new one
+        // (near 0.048) plays.
+        assert!(out[..fade].iter().all(|&s| s < 0.03));
+        assert!(out[n..].iter().all(|&s| s > 0.04));
+        // Released while the old one fades out: nothing more plays.
+        start_loop(&mut e, &audio, 0.5, 0.02);
+        e.apply(Command::StopLoop);
+        render(&mut e, n, 0.0);
+        assert_eq!(e.mode, Mode::Idle);
+    }
+
+    #[test]
+    fn loop_while_playing_is_a_seek() {
+        let audio = ramp(RATE, RATE as usize * 4);
+        let mut e = engine_with(audio.clone(), RATE);
+        e.apply(Command::Play);
+        render(&mut e, 480, 0.0);
+        start_loop(&mut e, &audio, 2.0, 0.02);
+        render(&mut e, 4800, 0.0);
+        assert!(e.is_playing());
+        assert_eq!(e.mode, Mode::Play);
+        assert!(e.clock() >= 2.0);
+        e.apply(Command::StopLoop);
+        assert!(e.is_playing(), "release doesn't stop playback");
     }
 
     #[test]

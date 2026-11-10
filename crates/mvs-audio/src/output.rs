@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, Sender};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, OutputCallbackInfo, SampleFormat, SizedSample, StreamConfig};
 
-use crate::engine::{Command, Engine, Source};
+use crate::engine::{Command, Engine, LoopBuf, Source};
 use crate::{AudioError, DecodedAudio};
 
 /// State the callback publishes for the UI thread.
@@ -116,6 +116,21 @@ impl AudioOutput {
     pub fn scrub(&self, t: f64) {
         self.publish_paused(t);
         self.send(Command::Scrub(t));
+    }
+
+    /// Moves the playhead to `t` and, while paused, repeats `buf` (the
+    /// audio there, see [`LoopBuf::new`]) until [`AudioOutput::stop_loop`].
+    pub fn loop_snippet(&self, t: f64, buf: LoopBuf) {
+        self.publish_paused(t);
+        self.send(Command::Loop {
+            t,
+            buf: Box::new(buf),
+        });
+    }
+
+    /// Fades out the looping snippet.
+    pub fn stop_loop(&self) {
+        self.send(Command::StopLoop);
     }
 
     /// The audio clock in project seconds (see [`Engine::clock`]).
