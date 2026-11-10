@@ -66,3 +66,6 @@ Unscheduled ideas:
 - Optional nearest-neighbour filtering per layer (for pixel art)
 - Document the implemented features in README.md, with sections on keyboard shortcuts and command-line arguments
 - UI for project-wide settings
+- Option to show the preview at a fixed size independent of the window, with pixels 1:1 to the output size
+- Effect layers: apply one or more effects to everything composited below, like an adjustment layer in Photoshop
+- Text layer letter spacing that can be changed and animated
