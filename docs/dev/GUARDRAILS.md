@@ -37,6 +37,7 @@ Status values: `planned`, `partial`, `active`.
 | 15 | Old project fixtures: a committed `crates/mvs-core/tests/fixtures/project_v<N>.mvs.json` for every schema version must keep loading through the migrations. Harness in `mvs_core::testkit::fixtures`; checked by `crates/mvs-core/tests/project.rs`, which also requires the current fixture to load without warnings and save back unchanged. | Old projects keep opening | Test | 1 | active |
 | 16 | Seek equivalence: modulation warm-up and script resimulate after a seek match a continuous run from frame 0 (modulation within ε, scripts by hash). The harness (`mvs_core::testkit::seek`) is active; the tests land with modulation and the script runtime. | Seeking shows what export renders | Test | 1 | partial |
 | 17 | Contained unsafe: `unsafe_code` may appear (outside comments) only in files on `UNSAFE_ALLOWLIST` in xtask, which starts empty; the pixel-buffer module joins it when written. Also fails if a crate opts out of the workspace lints, the workspace drops `unsafe_code = "deny"`, or an allowlist entry is stale. | Memory safety outside one audited spot | xtask | 0 | active |
+| 18 | One GPU device per test process: clippy `disallowed_methods` forbids `Gpu::headless`; tests call `Gpu::shared_for_tests()`, which hands out one device behind a lock. Only that helper and the headless tools (examples) `#[allow]` it. | GPU tests don't crash software drivers (lavapipe in CI) | Clippy | 0 | active |
 
 ## Adding a guardrail
 

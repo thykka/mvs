@@ -62,7 +62,7 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-09 (`render/compositor`, reported by the user), 2026-11-10 (`export/offline-render`, caught before running)
 - What happened: each compositing test created its own wgpu device, and the test harness runs tests on parallel threads. On the GitHub runner, the test binary died with SIGSEGV after 3 of 5 tests. 90 local runs on the same Mesa version (lavapipe and GL) never crashed, so the exact cause is unconfirmed. The fix removed concurrent device creation and teardown: each test process shares one device behind a mutex (`crates/mvs-render/tests/common`), and headless devices skip the GL backend (EGL). The agent had assumed parallel per-test devices were safe because they were locally.
 - Second time: writing `crates/mvs-export/tests/determinism.rs`, the agent gave its second test its own `Gpu::headless()` with a comment claiming the tests "run on one thread here". They don't: the test harness runs them in parallel. It was caught on rereading, before any run, and replaced with the shared-device-behind-a-lock helper, now copied in two test crates.
-- Status: proposed (2026-11-10): one shared test device helper in `mvs_render::gpu` (e.g. `Gpu::shared_for_tests()`), and a `disallowed-methods` entry for `Gpu::headless` with `#[allow]` only on that helper and the headless export paths, so a test can't create its own device.
+- Status: resolved → guardrail #18 (`Gpu::shared_for_tests`, `Gpu::headless` disallowed by clippy), approved 2026-11-10.
 
 ### workflow: treated a background sleep as elapsed time
 - Count: 1
