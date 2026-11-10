@@ -31,7 +31,7 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `ui`: time fields (`bar:beat.ff` positions and durations, the Timing section) ([spec](features/layer-list-inspector.md#3-time-fields))
 - [x] `ui`: text inspector (searchable installed-family dropdown; the other text fields came with the inspector core) ([spec](features/layer-list-inspector.md#4-text-inspector))
 - [x] `timeline`: waveform strip with zoom, draggable in/out bars, beat/bar grid and the looping scrub snippet ([spec](features/timeline-strip.md))
-- [ ] `modulation`: sources (audio features, tempo LFOs, seeded random) and the processing chain ([spec](features/modulation.md))
+- [x] `modulation`: sources (audio features, tempo LFOs, seeded random) and the processing chain ([spec](features/modulation.md))
 - [ ] `script`: Lua runtime (sandbox, lifecycle, params → inspector, hot reload, error overlay, watchdog, seek modes) ([spec](features/script-runtime.md))
 - [ ] `script`: vector mode API ([spec](features/script-drawing.md))
 - [ ] `script`: pixel mode API (palette, previous frame) ([spec](features/script-drawing.md))
@@ -74,6 +74,7 @@ Unscheduled ideas, roughly from least to most effort:
 - Multi-select in the layer list, with batch editing of the selected layers' parameters; picking layers on the canvas
 - Effect layers: apply one or more effects to everything composited below, like an adjustment layer in Photoshop
 - Animated text (typewriter, per-letter motion)
+- Envelopes drawn over time: a curve on the timeline for a modulator's amount, and for the other modulatable parameters. The user wants to refine a spec before it's built; it overlaps Phase 3's keyframed parameters
 - A built-in code editor
 - State snapshots for instant, accurate seeks in stateful scripts
 - Timeline grid colors and opacities as app settings (not project settings)

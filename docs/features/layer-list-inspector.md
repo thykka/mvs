@@ -50,7 +50,7 @@ Build a project in the app instead of by hand: add, arrange, hide and remove lay
   - Enums (blend, fit, align, anchor) are dropdowns. Booleans are checkboxes.
   - Colors: a swatch that opens egui's picker (with alpha) plus a hex field, both editing the same `#rrggbb[aa]`. A drag in the picker is one undo step.
   - **clear** beside a nullable value sets it to null. **reset** beside every other value restores the model's default for that field, disabled when the value already is the default. Text labels, not icons. Name and media paths have neither.
-  - Each numeric field of a modulatable parameter is built through one helper, so modulation can add its button there later. Timing values are not modulatable.
+  - Each numeric field of a modulatable parameter is built through one helper, which adds modulation's **mod** button and editor (`modulation.md`). Timing values are not modulatable.
 - **Image content:** fit, blur, dim, and the path shown read-only with **Replace…** (file dialog, one undo step; works for a missing file or a present one). A missing file shows the same `error` as the list row.
 - **Script content** (only from a hand-edited file for now): the common sections and the script path with Replace…. Params come with the script runtime.
 

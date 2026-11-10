@@ -104,10 +104,11 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Status: open
 
 ### workflow: shell edit skipped rustfmt, commit refused
-- Count: 2
-- Seen: 2026-11-10 (`ui/app-shell`), 2026-11-10 (`timeline/timeline-strip`)
+- Count: 3
+- Seen: 2026-11-10 (`ui/app-shell`), 2026-11-10 (`timeline/timeline-strip`), 2026-11-10 (`modulation/sources-chain`)
 - What happened: the agent changed a Rust line with `sed` after its last `cargo fmt`. The PostToolUse rustfmt hook only runs on Edit/Write, so the line stayed unformatted and the pre-commit hook's fmt check refused the commit. Fix: run `cargo fmt` after any shell edit to Rust files, before committing.
 - Second time: the agent edited `engine.rs` with a Python script and committed without `cargo fmt`; the pre-commit fmt check refused it.
+- Third time, in a parallel session before the fix reached it: the modulation wiring was written with Python string replacements and committed without `cargo fmt`; the fmt check refused it and `cargo fmt --all` fixed it.
 - Status: resolved → the rustfmt PostToolUse hook also runs after Bash calls when git sees a changed `.rs` file (GUARDRAILS.md → Enforcement layers), approved by the user 2026-11-10.
 
 ### workflow: force-pushed a rebased feature branch during a merge

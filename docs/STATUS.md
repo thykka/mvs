@@ -9,11 +9,12 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 ## Not yet checked
 
 - The rewritten hook-bypass guard end to end in a Windows Claude Code session: an allowed command runs, `--no-verify` is refused, a normal commit goes through. Its 46 cases pass under Git for Windows' bash and WSL (2026-11-10), so only the hook's launch is unchecked.
-- Export: a YouTube upload, and the NVENC quality levels on busy content (needs modulation or scripts to animate anything beyond fades).
+- Export: a YouTube upload, and the NVENC quality levels on busy content (modulation can animate it now).
 - Time fields (the inspector's Timing section) on Windows: typing, playhead, clear and undo (Shift and Ctrl drags confirmed by the user). Ctrl-drag in steps of 10 on distance fields. Note that typed beats land on the beat's first frame, not the nearest (spec Implementation notes).
 - Text: a WOFF2 file, and how long the first text frame takes on Windows. A first try on Windows once showed no text and wasn't reproduced; the cause is unknown (likely the playhead before the fade-in, or an older build), so look again if it recurs.
 - Text inspector's font dropdown on Windows: how fast it opens and filters with the system's fonts, and a missing family's red name.
 - Timeline strip on Windows, after the user's first pass: dragging out to the end now sets `null`, the grid over the waveform (#808080 at 50 %/30 %), and loop scrub on at 2 frames by default.
+- Modulation on Windows: a first try by the user looked good (2026-11-10). Not yet gone through one by one: the acceptance criteria (opacity on the bass with a snappy attack and slow release, a pulse LFO on the beat grid, a bipolar sine on rotation, random steps and glide, a seek mid-track) and an export with audio modulators.
 
 ## In progress
 
@@ -21,10 +22,9 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-1. MVP implementation in ROADMAP order. Next is modulation (`docs/features/modulation.md`).
+1. MVP implementation in ROADMAP order. Next is the script runtime (`docs/features/script-runtime.md`).
 2. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, the layer panel's width and split, and the loop scrub toggle and length) and the unsaved-changes prompt on close (also before Open replaces a dirty project). The `*` in the title is done.
-3. Modulation replaces the `Modulator` placeholder (plain JSON) with its typed struct, and must keep `project_v1.mvs.json` loading.
-4. When modulation and the script runtime land, wire their tests into the #16 harness, and fill the `TODO(script)`/`TODO(modulation)` spots in `mvs_render::pipeline::FramePipeline` (`reset`, `step`, `draw`). Preview and export both drive it, so nothing else needs stepping code. Then extend `crates/mvs-render/tests/pipeline.rs` with the preview/export state-equivalence test from `preview-playback.md` (the planning half is `tick::tests::stepping_one_frame_at_a_time_matches_a_straight_run`).
+3. When the script runtime lands, wire its tests into the #16 harness, fill the `TODO(script)` spots in `mvs_render::pipeline::FramePipeline` (`reset`, `step`, `draw`; modulation is already there, so scripts get effective params from `ModulationState`), make script params modulatable (`TODO(script)` in `modulation::params`), and extend `crates/mvs-render/tests/pipeline.rs` with the script half of the state-equivalence test from `preview-playback.md`.
 
 ## Known issues
 

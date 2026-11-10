@@ -76,5 +76,5 @@ Built in `crates/mvs-app` (a library plus a thin `main.rs`, so its unit tests ru
 - **Unit tests:**
   - a pure function `plan_tick(last_simulated, target, cap)` that returns the frames to step, the frame to draw, and any drift (cap = 8)
   - bar:beat formatting, including before the first beat
-- **Equivalence:** stepping frames 0…N one at a time gives the same state hash as export's loop (shares #5's harness). Two halves are in place: `tick::tests::stepping_one_frame_at_a_time_matches_a_straight_run` for the planning, and `crates/mvs-render/tests/pipeline.rs` for the pipeline: drawing only some frames gives the same frames as drawing every frame.
+- **Equivalence:** stepping frames 0…N one at a time gives the same state hash as export's loop (shares #5's harness). Two halves are in place: `tick::tests::stepping_one_frame_at_a_time_matches_a_straight_run` for the planning, and `crates/mvs-render/tests/pipeline.rs` for the pipeline: drawing only some frames gives the same frames as drawing every frame, and a modulated project seeked with a reset and one step draws what a straight run draws.
 - No UI tests.
