@@ -58,10 +58,11 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Status: open
 
 ### guardrails: GPU tests crashed on CI's software driver
-- Count: 1
-- Seen: 2026-11-09 (`render/compositor`, reported by the user)
+- Count: 2
+- Seen: 2026-11-09 (`render/compositor`, reported by the user), 2026-11-10 (`export/offline-render`, caught before running)
 - What happened: each compositing test created its own wgpu device, and the test harness runs tests on parallel threads. On the GitHub runner, the test binary died with SIGSEGV after 3 of 5 tests. 90 local runs on the same Mesa version (lavapipe and GL) never crashed, so the exact cause is unconfirmed. The fix removed concurrent device creation and teardown: each test process shares one device behind a mutex (`crates/mvs-render/tests/common`), and headless devices skip the GL backend (EGL). The agent had assumed parallel per-test devices were safe because they were locally.
-- Status: open
+- Second time: writing `crates/mvs-export/tests/determinism.rs`, the agent gave its second test its own `Gpu::headless()` with a comment claiming the tests "run on one thread here". They don't: the test harness runs them in parallel. It was caught on rereading, before any run, and replaced with the shared-device-behind-a-lock helper, now copied in two test crates.
+- Status: proposed (2026-11-10): one shared test device helper in `mvs_render::gpu` (e.g. `Gpu::shared_for_tests()`), and a `disallowed-methods` entry for `Gpu::headless` with `#[allow]` only on that helper and the headless export paths, so a test can't create its own device.
 
 ### workflow: treated a background sleep as elapsed time
 - Count: 1
@@ -104,4 +105,10 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Count: 1
 - Seen: 2026-11-10 (rewriting commit authors on `main`)
 - What happened: the pre-push hook's Tier 1 build failed in `alsa-sys` (no ALSA headers). The "mvs" setup script already installs `libasound2-dev`, but this session's container was built before that line was added, and setup scripts don't rerun in a running container. Installing the script's packages by hand (`libasound2-dev libxkbcommon-x11-0`) fixed it. Before blaming the code for a build failure in a long-running session, compare the container with the current setup script (`get_environment`).
+- Status: open
+
+### tooling: added an ffmpeg option without checking its side effects
+- Count: 1
+- Seen: 2026-11-10 (`export/offline-render`)
+- What happened: the agent added `-frames:v N` to the export command to pin the video length, which the spec's command didn't have. In a real export the copied MP3 lost its last packet, so it wasn't bit-identical. The agent first blamed `-t` without checking; removing it changed nothing. A plain remux and an A/B run with a generated video source then showed that `-frames:v` ends the whole output once the video count is reached. Fix: no `-frames:v` (stdin already carries exactly N frames), and no `-t` for a copied stream. Lesson: check each ffmpeg option you add with ffprobe on a real file, and test one variable at a time before naming a cause.
 - Status: open

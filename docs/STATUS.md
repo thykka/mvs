@@ -21,16 +21,19 @@ _Last updated: 2026-11-10_
 - `image-layers` (`mvs-render`, `mvs-app`): PNG and JPEG image layers in all five fit modes. `fit_rect` and `blur_plan` (`fit`) are pure and unit-tested; `image` decodes and builds the mip chain on the CPU in linear light; `image_layer::Image` is the `LayerContent` (mipmapped sRGB texture, a mirror sampler for `mirror_extend`, and for `blur_extend` a downscaled, separably blurred and dimmed `cover` backdrop). `blur` is the Gaussian's sigma in units and `dim` darkens by `1 − dim` (spec implementation notes). The app's `ImageCache` (`crates/mvs-app/src/images.rs`) decodes each image on a background thread, uploads it once, drops it when no layer uses it, and redraws when one finishes. GPU tests per fit mode, a determinism check and contact-sheet rows (`cargo run -p mvs-render --example contact_sheet`). Checked in the app under Xvfb with a hand-written project; there's no UI to add layers until the layer list.
 
 
+- `export` (`mvs-export`, `docs/features/export.md`): Export… (Ctrl+E) opens a modal dialog with the output path (`<project>.mp4` next to the project, or Browse…), the encoder (NVENC, or x264 when NVENC can't encode here, with the reason), size, fps, duration and the planned audio handling. The export runs on a background thread with a fresh compositor and its own image loading, through the same `render_project` as the preview, double-buffered readback into ffmpeg's stdin; the progress shows frames, ×realtime and an ETA, and Cancel (or a failure) deletes the partial file. ffmpeg's last 20 stderr lines show on failure. `ffmpeg_args` is pure and unit-tested; the #5 export-level test covers two runs, frame N from a fresh start, and cancel. Checked in the cloud box with x264 (frame counts, BT.709 tags, bit-identical MP3 copy, head delay, Cancel). ffmpeg comes from PATH until app settings exist. Not yet checked: NVENC on Windows, a YouTube upload, and the 4-minute speed target.
+
+
 ## In progress
 
 - Nothing.
 
 ## Next up
 
-1. MVP implementation in ROADMAP order. Next is `export` (`docs/features/export.md`). Export must wait for every image layer to load (the preview leaves unloaded images out), so it loads images itself or waits on `ImageCache::is_loading`.
-2. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` and the unsaved-changes prompt on close (also before Open replaces a dirty project). The `*` in the title is done.
+1. MVP implementation in ROADMAP order. Next is `text-layers`.
+2. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then) and the unsaved-changes prompt on close (also before Open replaces a dirty project). The `*` in the title is done.
 3. Text layers add a `Content::Text` variant to the v1 schema (additive, so no version bump). Modulation replaces the `Modulator` placeholder (plain JSON) with its typed struct, and must keep `project_v1.mvs.json` loading.
-4. When modulation and the script runtime land, wire their tests into the #16 harness, and fill the `TODO(script)`/`TODO(modulation)` stepping in `App::tick`. When export lands, add the #5 export-level test and the preview/export equivalence test from `preview-playback.md` (the planning half is `tick::tests::stepping_one_frame_at_a_time_matches_a_straight_run`).
+4. When modulation and the script runtime land, wire their tests into the #16 harness, and fill the `TODO(script)`/`TODO(modulation)` stepping in `App::tick`. Then add the preview/export state-equivalence test from `preview-playback.md` (the planning half is `tick::tests::stepping_one_frame_at_a_time_matches_a_straight_run`; the frame half holds by construction, since both draw through `render_project`), and step them in the `TODO(script)`/`TODO(modulation)` spots of `mvs_export::render::render_frames`.
 
 ## Known issues
 

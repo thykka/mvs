@@ -49,6 +49,19 @@ Built by a pure function, `ffmpeg_args(settings) -> Vec<String>`:
   - Tail padding needs nothing extra: the video is longer than the audio, and players play silence.
 - The output is exactly `N` frames long, and the audio stream is never longer than the video.
 
+## Implementation notes
+
+Decided while building it (`crates/mvs-export`, the dialog in `crates/mvs-app/src/export_ui.rs`):
+- **Preview and export draw frames through one function,** `mvs_render::scene::render_project`, with images from an `ImageSource`: the preview's `ImageCache`, or export's `LoadedImages`, which decodes every image before the first frame. A missing or broken image fails the export instead of leaving the layer out.
+- **No `-frames:v`:** the render loop writes exactly `N` frames, which sets the video's length. `-frames:v` would also end the file as soon as the video is done, which drops the last packet of a copied MP3.
+- **A copied MP3 isn't cut with `-t`,** so it stays bit-identical. Its last packet (the end of the song plus encoder padding) can outlast the video by up to one MP3 frame (26 ms at 44.1 kHz). Encoded audio is cut with `-t N/fps`.
+- **NVENC detection also test-encodes:** ffmpeg builds list `h264_nvenc` without an NVIDIA GPU or driver, so `ffmpeg -encoders` alone isn't enough. A 0.1 s encode of a generated image decides.
+- **A failed export also deletes its partial file,** like Cancel.
+- **The encoder choice is saved in the project** (`export.encoder`, undoable) when the user had a choice; x264 forced by missing NVENC isn't saved.
+- **ffmpeg comes from PATH** until app settings exist (`project-model.md`).
+- The export runs on the app's wgpu device, with its own compositor; the preview stops rendering meanwhile.
+- `cargo run --release -p mvs-export --example export -- project.mvs.json out.mp4 [x264|nvenc]` exports without the app.
+
 ## Acceptance criteria
 
 - A 4-minute 1080p30 project exports with NVENC faster than real time on the target PC, for light content.
@@ -67,3 +80,5 @@ Implement these before the feature code:
   - bitrate scaling with fps
   - encoder flags
 - Not tested: ffmpeg's encoding.
+
+Built: `crates/mvs-export/tests/determinism.rs` (two runs of 30 frames at 160×90 with image layers, a fade, a transform and screen blending; frame 17 from a fresh start; and cancel), and the `ffmpeg_args` unit tests. Checked by hand in the cloud box with ffmpeg 6.1 and x264: exact frame counts, BT.709 tags, the copied MP3's packets hash the same as the source's, a 1.5 s head delay is silent, and Cancel deletes the file.
