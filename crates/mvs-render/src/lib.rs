@@ -1,5 +1,7 @@
 //! GPU rendering for mvs: the compositor (`features/compositor.md`).
 //!
+//! Preview and export render a project through [`pipeline::FramePipeline`].
+//!
 //! The pure math (units, color, transforms, which layers a frame draws) lives
 //! in modules with no GPU types, so it's unit-tested without a device. The
 //! GPU side is [`compositor::Compositor`], with headless devices from
@@ -16,11 +18,12 @@ pub mod geometry;
 pub mod gpu;
 pub mod image;
 pub mod image_layer;
+pub mod pipeline;
 pub mod readback;
-pub mod scene;
 pub mod text;
 pub mod text_layer;
 pub mod units;
 
 pub use compositor::{Compositor, FrameSettings, LayerInput};
+pub use pipeline::{FramePipeline, MediaSource, Scene};
 pub use units::{PreviewScale, RenderSize};

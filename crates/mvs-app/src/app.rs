@@ -13,7 +13,7 @@ use mvs_audio::output::AudioOutput;
 use mvs_core::media_path;
 use mvs_core::project::{AudioRef, Command, Document, Project, file};
 use mvs_core::time::{frame_at, frame_count, frame_time};
-use mvs_render::{PreviewScale, RenderSize};
+use mvs_render::{PreviewScale, RenderSize, Scene};
 
 use crate::export_ui::{Action, ExportContext, ExportUi};
 use crate::images::ImageCache;
@@ -64,8 +64,6 @@ pub struct App {
     fonts: FontFiles,
     export: ExportUi,
     scale: PreviewScale,
-    /// The last simulated frame; `None` after a seek.
-    last_simulated: Option<u64>,
     /// A seek made while playing. The audio clock reports it only from the
     /// next audio callback, so until then the preview shows this frame
     /// instead of the stale clock.
@@ -102,7 +100,6 @@ impl App {
             fonts: FontFiles::default(),
             export: ExportUi::new(),
             scale: PreviewScale::default(),
-            last_simulated: None,
             pending_seek: None,
             shown: None,
             stats: Stats::default(),
@@ -408,7 +405,9 @@ impl App {
     }
 
     fn seek_reset(&mut self) {
-        self.last_simulated = None;
+        if let Some(preview) = &mut self.preview {
+            preview.pipeline.reset();
+        }
     }
 
     fn seek_frame(&mut self, n: u64) {
@@ -722,18 +721,31 @@ impl App {
             self.pending_seek = None;
         }
         let target = self.current_frame();
-        let plan = plan_tick(self.last_simulated, target, CATCH_UP_CAP);
+        let last = self.preview.as_ref().and_then(|p| p.pipeline.simulated());
+        let plan = plan_tick(last, target, CATCH_UP_CAP);
         self.stats.record_skip(plan.skipped);
-        // TODO(script): on `plan.reset`, reset stateful layers per their seek
-        // mode; step `update` for `plan.steps` without drawing.
-        // TODO(modulation): step modulation filters for `plan.steps`.
-        self.last_simulated = Some(plan.draw);
 
         let (Some(rs), Some(preview)) = (rs, self.preview.as_mut()) else {
             return;
         };
         let project = self.doc.project();
         let end = project.duration(self.loaded.as_ref().map_or(0.0, |l| l.audio.duration()));
+        let media = Media {
+            images: &self.images,
+            fonts: &self.fonts,
+        };
+        let scene = Scene {
+            project,
+            end,
+            media: &media,
+        };
+        if plan.reset {
+            preview.pipeline.reset();
+        }
+        for n in plan.steps {
+            preview.pipeline.step(&scene, n);
+        }
+
         let media_version = (self.images.version(), self.fonts.version());
         let fresh = self.shown.as_ref().is_some_and(|s| {
             s.frame == plan.draw
@@ -746,12 +758,7 @@ impl App {
             return;
         }
         let timer = self.stats.start_frame();
-        let t = frame_time(plan.draw, project.output.fps.max(1));
-        let media = Media {
-            images: &self.images,
-            fonts: &self.fonts,
-        };
-        let (texture, size) = preview.render(rs, project, t, end, self.scale, &media);
+        let (texture, size) = preview.render(rs, &scene, plan.draw, self.scale);
         self.stats.end_frame(timer);
         self.shown = Some(Shown {
             frame: plan.draw,

@@ -4,15 +4,12 @@
 
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
-use mvs_core::project::Project;
-use mvs_render::scene::{MediaSource, Resources, render_project};
-use mvs_render::text_layer::TextRenderer;
-use mvs_render::{Compositor, FrameSettings, PreviewScale, RenderSize};
+use mvs_render::{FramePipeline, PreviewScale, RenderSize, Scene};
 
 pub struct Preview {
-    compositor: Compositor,
-    text: TextRenderer,
-    /// The egui texture showing the compositor's output.
+    /// Steps and draws frames; `App::tick` drives it with a tick plan.
+    pub pipeline: FramePipeline,
+    /// The egui texture showing the pipeline's output.
     texture: Option<egui::TextureId>,
     /// The output size `texture` was registered at. The compositor recreates
     /// its output texture when the size changes, so egui must be pointed at
@@ -23,59 +20,37 @@ pub struct Preview {
 impl Preview {
     pub fn new(rs: &RenderState) -> Self {
         Self {
-            compositor: Compositor::new(&rs.device),
-            text: TextRenderer::default(),
+            pipeline: FramePipeline::new(rs.device.clone(), rs.queue.clone()),
             texture: None,
             registered: None,
         }
     }
 
-    /// Renders the frame at project time `t` and returns the texture to show
-    /// with its pixel size.
+    /// Draws `frame` and returns the texture to show with its pixel size.
     pub fn render(
         &mut self,
         rs: &RenderState,
-        project: &Project,
-        t: f64,
-        project_end: f64,
+        scene: &Scene,
+        frame: u64,
         scale: PreviewScale,
-        media: &dyn MediaSource,
     ) -> (egui::TextureId, RenderSize) {
-        let out = &project.output;
-        let settings = FrameSettings {
-            size: RenderSize::scaled(out.width, out.height, scale),
-            linear_blending: out.linear_blending,
-        };
         let mut encoder = rs
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("preview frame"),
             });
-        render_project(
-            &mut self.compositor,
-            &rs.device,
-            &rs.queue,
-            &mut encoder,
-            &settings,
-            project,
-            t,
-            project_end,
-            &mut Resources {
-                media,
-                text: &mut self.text,
-            },
-        );
+        let output = self.pipeline.draw(&mut encoder, scene, frame, scale);
+        let size = RenderSize {
+            width: output.width(),
+            height: output.height(),
+        };
+        let view = output.create_view(&Default::default());
         rs.queue.submit([encoder.finish()]);
 
-        let view = self
-            .compositor
-            .output()
-            .expect("the compositor has an output after rendering")
-            .create_view(&Default::default());
         let filter = wgpu::FilterMode::Linear;
         let mut renderer = rs.renderer.write();
         let id = match self.texture {
-            Some(id) if self.registered == Some(settings.size) => id,
+            Some(id) if self.registered == Some(size) => id,
             Some(id) => {
                 renderer.update_egui_texture_from_wgpu_texture(&rs.device, &view, filter, id);
                 id
@@ -83,8 +58,8 @@ impl Preview {
             None => renderer.register_native_texture(&rs.device, &view, filter),
         };
         self.texture = Some(id);
-        self.registered = Some(settings.size);
-        (id, settings.size)
+        self.registered = Some(size);
+        (id, size)
     }
 }
 

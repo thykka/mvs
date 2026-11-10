@@ -10,14 +10,14 @@
 
 use std::collections::BTreeMap;
 
-use mvs_core::project::{BlendMode, Compositing};
+use mvs_core::project::{BlendMode, Compositing, Project};
 use wgpu::util::DeviceExt;
 
 use crate::content::{DrawContext, Effect, FillPipeline, LAYER_FORMAT, LayerContent, LayerTarget};
 use crate::geometry::{self, LayerSpace};
 use crate::image_layer::ImagePipeline;
 use crate::text_layer::TextPipeline;
-use crate::units::RenderSize;
+use crate::units::{PreviewScale, RenderSize};
 
 /// The accumulator's format: RGBA16F, premultiplied alpha.
 pub const ACCUMULATOR_FORMAT: wgpu::TextureFormat = LAYER_FORMAT;
@@ -32,6 +32,17 @@ pub struct FrameSettings {
     pub size: RenderSize,
     /// The project's "Linear blending" toggle.
     pub linear_blending: bool,
+}
+
+impl FrameSettings {
+    /// The project's output size at `scale`, with its blending setting.
+    pub fn for_project(project: &Project, scale: PreviewScale) -> Self {
+        let out = &project.output;
+        Self {
+            size: RenderSize::scaled(out.width, out.height, scale),
+            linear_blending: out.linear_blending,
+        }
+    }
 }
 
 /// One layer to draw, with its effective (modulated) parameters.

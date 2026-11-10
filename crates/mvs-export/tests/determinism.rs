@@ -11,7 +11,8 @@ use mvs_core::project::{
     BlendMode, Content, Fit, ImageContent, Layer, LayerId, Project, Shadow, TextContent,
 };
 use mvs_core::time::Timing;
-use mvs_export::render::{ExportScene, FrameSink, LoadedMedia, render_frames};
+use mvs_export::render::{FrameSink, LoadedMedia, render_frames};
+use mvs_render::Scene;
 use mvs_render::gpu::Gpu;
 use mvs_render::image::ImageData;
 use mvs_render::readback::Frame;
@@ -104,7 +105,7 @@ fn project() -> Project {
 
 fn run(gpu: &Gpu, images: &LoadedMedia, frames: std::ops::Range<u64>) -> Vec<(u64, u64)> {
     let project = project();
-    let scene = ExportScene {
+    let scene = Scene {
         project: &project,
         end: project.duration(0.0),
         media: images,
@@ -154,7 +155,7 @@ fn cancel_stops_the_loop() {
     let gpu = gpu();
     let project = project();
     let images = LoadedMedia::default();
-    let scene = ExportScene {
+    let scene = Scene {
         project: &project,
         end: project.duration(0.0),
         media: &images,

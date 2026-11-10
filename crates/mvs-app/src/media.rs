@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use mvs_core::media_path;
 use mvs_core::project::{Content, FontRef, Project, TextContent};
+use mvs_render::MediaSource;
 use mvs_render::image_layer::ImageTexture;
-use mvs_render::scene::MediaSource;
 use mvs_render::text::load_font_file;
 
 use crate::images::ImageCache;

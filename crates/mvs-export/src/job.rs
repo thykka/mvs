@@ -11,8 +11,10 @@ use mvs_core::media_path;
 use mvs_core::project::{Encoder, Project, Quality};
 use mvs_core::time::frame_count;
 
+use mvs_render::{FrameSettings, PreviewScale, Scene};
+
 use crate::ffmpeg::{AudioInput, FfmpegProcess, FfmpegSettings, ffmpeg_args};
-use crate::render::{ExportScene, LoadedMedia, export_settings, render_frames};
+use crate::render::{LoadedMedia, render_frames};
 
 /// What to export.
 #[derive(Clone, Debug)]
@@ -37,7 +39,7 @@ impl ExportRequest {
 
     /// The ffmpeg command line for this export.
     pub fn ffmpeg_settings(&self) -> FfmpegSettings {
-        let size = export_settings(&self.project).size;
+        let size = FrameSettings::for_project(&self.project, PreviewScale::Full).size;
         let base = self.base_dir.to_string_lossy();
         FfmpegSettings {
             width: size.width,
@@ -138,7 +140,7 @@ fn run(
     }
     let args = ffmpeg_args(&request.ffmpeg_settings());
     let mut ffmpeg = FfmpegProcess::spawn(&request.ffmpeg, &args)?;
-    let scene = ExportScene {
+    let scene = Scene {
         project: &request.project,
         end: request.project.duration(request.audio_len),
         media: &media,

@@ -1,4 +1,4 @@
-//! The text layer on the GPU, through `render_project`: anchoring, colors,
+//! The text layer on the GPU, through the frame pipeline: anchoring, colors,
 //! outline and shadow land where they should, at both linear blending
 //! settings, and the same project renders the same frame twice.
 
@@ -11,12 +11,10 @@ use mvs_core::determinism::hash_bytes;
 use mvs_core::project::{
     Content, Layer, LayerId, Outline, Project, Shadow, TextAnchor, TextContent,
 };
-use mvs_render::Compositor;
 use mvs_render::gpu::Gpu;
 use mvs_render::image_layer::ImageTexture;
 use mvs_render::readback::{self, Frame};
-use mvs_render::scene::{MediaSource, Resources, render_project};
-use mvs_render::text_layer::TextRenderer;
+use mvs_render::{FramePipeline, MediaSource, PreviewScale, Scene};
 
 /// 320×180: one unit is 1/6 pixel.
 const SIZE: [u32; 2] = [320, 180];
@@ -53,29 +51,20 @@ fn stem() -> TextContent {
     }
 }
 
-fn render(gpu: &Gpu, text: &mut TextRenderer, p: &Project) -> Frame {
-    let mut compositor = Compositor::new(&gpu.device);
-    let settings = mvs_render::FrameSettings {
-        size: mvs_render::RenderSize::scaled(SIZE[0], SIZE[1], mvs_render::PreviewScale::Full),
-        linear_blending: p.output.linear_blending,
+fn pipeline(gpu: &Gpu) -> FramePipeline {
+    FramePipeline::new(gpu.device.clone(), gpu.queue.clone())
+}
+
+/// Frame 0 of `p`.
+fn render(gpu: &Gpu, pipeline: &mut FramePipeline, p: &Project) -> Frame {
+    let scene = Scene {
+        project: p,
+        end: 10.0,
+        media: &NoMedia,
     };
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    render_project(
-        &mut compositor,
-        &gpu.device,
-        &gpu.queue,
-        &mut encoder,
-        &settings,
-        p,
-        0.0,
-        10.0,
-        &mut Resources {
-            media: &NoMedia,
-            text,
-        },
-    );
+    let output = pipeline.draw(&mut encoder, &scene, 0, PreviewScale::Full);
     gpu.queue.submit([encoder.finish()]);
-    let output = compositor.output().expect("rendered");
     readback::read_texture(&gpu.device, &gpu.queue, output).expect("readback")
 }
 
@@ -101,7 +90,7 @@ fn white(p: [u8; 4]) -> bool {
 fn centered_white_text_is_white_in_the_middle() {
     let gpu = gpu();
     for linear in [true, false] {
-        let f = render(&gpu, &mut TextRenderer::default(), &project(stem(), linear));
+        let f = render(&gpu, &mut pipeline(&gpu), &project(stem(), linear));
         let [x0, y0, x1, y1] = bounds(&f, white).expect("ink");
         // Centered on the canvas, within a pixel or two.
         let (cx, cy) = (f64::from(x0 + x1) / 2.0, f64::from(y0 + y1) / 2.0);
@@ -119,21 +108,21 @@ fn centered_white_text_is_white_in_the_middle() {
 #[test]
 fn anchors_and_offsets_move_the_block() {
     let gpu = gpu();
-    let mut text = TextRenderer::default();
-    let at = |anchor, offset: [f64; 2], text: &mut TextRenderer| {
+    let mut shared = pipeline(&gpu);
+    let at = |anchor, offset: [f64; 2], pl: &mut FramePipeline| {
         let c = TextContent {
             anchor,
             offset_x: offset[0] / UNIT,
             offset_y: offset[1] / UNIT,
             ..stem()
         };
-        bounds(&render(&gpu, text, &project(c, true)), white).expect("ink")
+        bounds(&render(&gpu, pl, &project(c, true)), white).expect("ink")
     };
-    let tl = at(TextAnchor::TopLeft, [0.0, 0.0], &mut text);
+    let tl = at(TextAnchor::TopLeft, [0.0, 0.0], &mut shared);
     assert!(tl[0] < 20 && tl[1] < 20, "{tl:?}");
-    let br = at(TextAnchor::BottomRight, [0.0, 0.0], &mut text);
+    let br = at(TextAnchor::BottomRight, [0.0, 0.0], &mut shared);
     assert!(br[2] > 300 && br[3] > 160, "{br:?}");
-    let moved = at(TextAnchor::TopLeft, [30.0, 20.0], &mut text);
+    let moved = at(TextAnchor::TopLeft, [30.0, 20.0], &mut shared);
     assert_eq!(
         [moved[0] - tl[0], moved[1] - tl[1]],
         [30, 20],
@@ -160,7 +149,7 @@ fn outline_and_shadow_colors() {
         },
         ..stem()
     };
-    let f = render(&gpu, &mut TextRenderer::default(), &project(c, true));
+    let f = render(&gpu, &mut pipeline(&gpu), &project(c, true));
     let red = |p: [u8; 4]| p[0] > 200 && p[1] < 60 && p[2] < 60;
     let blue = |p: [u8; 4]| p[2] > 200 && p[0] < 60 && p[1] < 60;
     let [wx0, _, wx1, _] = bounds(&f, white).expect("fill");
@@ -192,8 +181,8 @@ fn same_project_same_frame() {
         ..TextContent::default()
     };
     let p = project(c, true);
-    let a = render(&gpu, &mut TextRenderer::default(), &p);
-    let mut reused = TextRenderer::default();
+    let a = render(&gpu, &mut pipeline(&gpu), &p);
+    let mut reused = pipeline(&gpu);
     render(&gpu, &mut reused, &p);
     let b = render(&gpu, &mut reused, &p);
     assert_eq!(hash_bytes(&a.pixels), hash_bytes(&b.pixels));
