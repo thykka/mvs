@@ -19,6 +19,7 @@ use mvs_core::rng::SeededRng;
 use mvs_core::time::{Timing, frame_count};
 use serde_json::Value;
 
+use crate::families::{Families, matching};
 use crate::time_field::{self, Field, Grid, Step};
 
 /// Something the user did in the inspector.
@@ -198,6 +199,10 @@ pub struct Inspector {
     /// The last value typed into a time field that couldn't be read, with
     /// why.
     time_error: Option<(egui::Id, String)>,
+    /// What's typed in the font dropdown's filter.
+    font_filter: String,
+    /// The font dropdown was open last frame.
+    font_open: bool,
 }
 
 impl Inspector {
@@ -215,6 +220,7 @@ impl Inspector {
         layer: Option<&Layer>,
         media_error: Option<String>,
         time: &TimeContext,
+        families: &Families,
     ) -> Vec<Edit> {
         let mut edits = Vec::new();
         // Before the fields too, so a button clicked after leaving a text
@@ -231,6 +237,7 @@ impl Inspector {
                 edits: &mut edits,
                 field_width: 0.0,
                 time,
+                families,
             };
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
@@ -263,6 +270,9 @@ const LABEL_WIDTH: f32 = 76.0;
 /// The width of the reset column.
 const RESET_WIDTH: f32 = 40.0;
 const COLUMN_GAP: f32 = 8.0;
+/// The font dropdown's smallest width and its list's largest height.
+const FONT_POPUP_WIDTH: f32 = 220.0;
+const FONT_LIST_HEIGHT: f32 = 300.0;
 
 /// One frame's fields of one layer.
 struct Fields<'a> {
@@ -277,6 +287,7 @@ struct Fields<'a> {
     /// reset buttons line up on the right.
     field_width: f32,
     time: &'a TimeContext,
+    families: &'a Families,
 }
 
 impl Fields<'_> {
@@ -329,12 +340,8 @@ impl Fields<'_> {
 
     fn text_content(&mut self, ui: &mut egui::Ui, text: &TextContent) {
         self.row(ui, "Text", None, |f, ui| f.text(ui, "content.text", true));
-        // TODO(ui): the searchable font family dropdown (text inspector).
-        self.row(ui, "Font", None, |_, ui| {
-            match &text.font {
-                FontRef::Family(name) => ui.label(name),
-                FontRef::File(path) => ui.label(path).on_hover_text("A font file"),
-            };
+        self.row(ui, "Font", Some("content.font"), |f, ui| {
+            f.font(ui, &text.font)
         });
         self.integer(ui, "Weight", "content.weight", 1..=1000);
         self.checkbox(ui, "Italic", "content.italic");
@@ -808,6 +815,98 @@ impl Fields<'_> {
         }
         if resp.drag_stopped() {
             self.edits.push(Edit::End);
+        }
+    }
+
+    /// The font: a dropdown of the installed families, with a filter that
+    /// has focus while it's open. A family that isn't installed stays
+    /// selected and says so in red; a font file shows its path, and picking
+    /// a family switches to it.
+    fn font(&mut self, ui: &mut egui::Ui, font: &FontRef) {
+        let families = self.families;
+        let missing = |name: &str| families.contains(name) == Some(false);
+        let not_installed = |ui: &egui::Ui, name: &str| {
+            egui::RichText::new(format!("{name} (not installed)"))
+                .color(ui.visuals().error_fg_color)
+        };
+        let (shown, tip) = match font {
+            FontRef::Family(name) if missing(name) => (
+                egui::RichText::new(name).color(ui.visuals().error_fg_color),
+                format!("{name} isn't installed; another font is used"),
+            ),
+            FontRef::Family(name) => (name.into(), "The font family".to_owned()),
+            FontRef::File(path) => (
+                path.into(),
+                format!("A font file: {path}. Picking a family switches to it"),
+            ),
+        };
+        let current = match font {
+            FontRef::Family(name) => Some(name.as_str()),
+            FontRef::File(_) => None,
+        };
+        let id = self.id("content.font");
+        let state = &mut *self.state;
+        let combo = egui::ComboBox::from_id_salt(id)
+            .selected_text(shown)
+            .width(ui.available_width())
+            .truncate()
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            // Room for the filter above the list, which scrolls on its own.
+            .height(FONT_LIST_HEIGHT + 200.0)
+            .show_ui(ui, |ui| {
+                ui.set_min_width(FONT_POPUP_WIDTH);
+                let first = !state.font_open;
+                let filter = ui.add(
+                    egui::TextEdit::singleline(&mut state.font_filter)
+                        .hint_text("Type to filter")
+                        .desired_width(f32::INFINITY),
+                );
+                let enter = filter.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                if first || enter {
+                    filter.request_focus();
+                }
+                let names = families.names();
+                let entries = matching(names.unwrap_or_default(), &state.font_filter);
+                let mut picked = enter.then(|| entries.first().copied()).flatten();
+                if let Some(name) = current.filter(|n| missing(n)) {
+                    ui.label(not_installed(ui, name))
+                        .on_hover_text("Another font is used");
+                }
+                if names.is_none() {
+                    ui.weak("Looking for installed fonts…");
+                } else if entries.is_empty() {
+                    ui.weak("No family matches");
+                }
+                let row = ui.spacing().interact_size.y;
+                let mut scroll = egui::ScrollArea::vertical()
+                    .max_height(FONT_LIST_HEIGHT)
+                    .auto_shrink([false, true]);
+                let at = current.and_then(|c| entries.iter().position(|n| *n == c));
+                if let Some(at) = at.filter(|_| first) {
+                    // Opens with the selected family in view.
+                    let step = row + ui.spacing().item_spacing.y;
+                    scroll = scroll.vertical_scroll_offset((at as f32 - 3.0).max(0.0) * step);
+                }
+                scroll.show_rows(ui, row, entries.len(), |ui, rows| {
+                    for &name in &entries[rows] {
+                        if ui.selectable_label(Some(name) == current, name).clicked() {
+                            picked = Some(name);
+                        }
+                    }
+                });
+                if picked.is_some() {
+                    ui.close();
+                }
+                picked.map(str::to_owned)
+            });
+        combo.response.on_hover_text(tip);
+        let opened = combo.inner;
+        self.state.font_open = opened.is_some();
+        if !self.state.font_open {
+            self.state.font_filter.clear();
+        }
+        if let Some(name) = opened.flatten() {
+            self.set("content.font", serde_json::json!({ "family": name }));
         }
     }
 

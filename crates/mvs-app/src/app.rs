@@ -680,7 +680,7 @@ impl App {
             show_list(self, ui);
             // Ends a text field's gesture if its layer just went away.
             let time = self.time_context();
-            let edits = self.inspector.show(ui, None, None, &time);
+            let edits = self.inspector.show(ui, None, None, &time, &self.families);
             self.inspector_edits(edits);
             return;
         }
@@ -696,7 +696,7 @@ impl App {
             let project = self.doc.project();
             let layer = self.selected.and_then(|id| project.layer(id));
             let error = layer.and_then(|l| layer_error(l, &self.images, &self.families));
-            let edits = self.inspector.show(ui, layer, error, &time);
+            let edits = self.inspector.show(ui, layer, error, &time, &self.families);
             self.inspector_edits(edits);
         });
     }
