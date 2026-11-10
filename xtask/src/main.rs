@@ -23,7 +23,9 @@ type Result<T = ()> = std::result::Result<T, String>;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
+        Some("check") if docs_only_skip(&args, Changes::Staged) => Ok(()),
         Some("check") => check(),
+        Some("ci") if docs_only_skip(&args, Changes::Branch) => Ok(()),
         Some("ci") => ci(),
         Some("dist") => dist(args.get(1).map(String::as_str)),
         Some("install-hooks") => install_hooks(),
@@ -33,7 +35,8 @@ fn main() -> ExitCode {
                  check          Tier 0: fmt, clippy, unit tests (pre-commit)\n\
                  ci             Tier 1: integration and determinism tests (pre-push, CI)\n\
                  dist [TARGET]  release build of the app into dist/\n\
-                 install-hooks  point git at .githooks/"
+                 install-hooks  point git at .githooks/\n\n\
+                 check and ci take --skip-if-docs-only (the hooks pass it)"
             );
             return ExitCode::from(2);
         }
@@ -310,27 +313,65 @@ fn report_todos() {
     }
 }
 
+/// Runs git in the workspace root and returns its trimmed stdout, or `None`
+/// if git couldn't run or failed.
+fn git(args: &[&str]) -> Option<String> {
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(root())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Which set of changed files `docs_only_skip` looks at.
+#[derive(Clone, Copy)]
+enum Changes {
+    /// Files staged for the commit being made (pre-commit).
+    Staged,
+    /// Files changed on this branch since it left `main` (pre-push).
+    Branch,
+}
+
+/// Files changed on this branch since its merge-base with `main`, or `None`
+/// if there's no merge-base or HEAD is at it.
+fn branch_changes() -> Option<String> {
+    let base = git(&["merge-base", "HEAD", "origin/main"])
+        .or_else(|| git(&["merge-base", "HEAD", "main"]))?;
+    let head = git(&["rev-parse", "HEAD"])?;
+    if base == head {
+        return None;
+    }
+    git(&["diff", "--name-only", &base, "HEAD"])
+}
+
+/// With `--skip-if-docs-only`, returns true (and says so) when every changed
+/// file is markdown, since no check reads markdown. Without the flag, or when
+/// the changes are unknown or empty, returns false so the tier runs.
+fn docs_only_skip(args: &[String], changes: Changes) -> bool {
+    if !args.iter().any(|a| a == "--skip-if-docs-only") {
+        return false;
+    }
+    let changed = match changes {
+        Changes::Staged => git(&["diff", "--cached", "--name-only"]),
+        Changes::Branch => branch_changes(),
+    };
+    let Some(changed) = changed else {
+        return false;
+    };
+    let mut files = changed.lines().filter(|f| !f.is_empty()).peekable();
+    if files.peek().is_none() || !files.all(|f| f.ends_with(".md")) {
+        return false;
+    }
+    println!("xtask: only markdown changed, skipping");
+    true
+}
+
 /// Guardrail #12: warns when code changed on this branch but STATUS.md didn't.
 fn warn_if_status_stale() {
-    let git = |args: &[&str]| -> Option<String> {
-        let out = Command::new("git")
-            .args(args)
-            .current_dir(root())
-            .output()
-            .ok()?;
-        out.status
-            .success()
-            .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
-    };
-    let base = git(&["merge-base", "HEAD", "origin/main"])
-        .or_else(|| git(&["merge-base", "HEAD", "main"]));
-    let (Some(base), Some(head)) = (base, git(&["rev-parse", "HEAD"])) else {
-        return;
-    };
-    if base == head {
-        return;
-    }
-    let Some(changed) = git(&["diff", "--name-only", &base, "HEAD"]) else {
+    let Some(changed) = branch_changes() else {
         return;
     };
     let code_changed = changed

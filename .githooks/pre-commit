@@ -1,3 +1,3 @@
 #!/bin/sh
 # Tier 0 (guardrails 1-3, 11, 17). Installed with: cargo xtask install-hooks
-exec cargo xtask check
+exec cargo xtask check --skip-if-docs-only

@@ -6,6 +6,8 @@ on:
     # main only receives fast-forwards of branches already checked here,
     # and pushing main runs Tier 1 in the pre-push hook.
     branches-ignore: [main]
+    # No check reads markdown. Keep in step with the hooks' --skip-if-docs-only.
+    paths-ignore: ['**.md']
   workflow_dispatch:
 
 jobs:
