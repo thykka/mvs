@@ -10,6 +10,7 @@ use wgpu::util::DeviceExt;
 use crate::color;
 use crate::geometry::LayerSpace;
 use crate::image_layer::ImagePipeline;
+use crate::text_layer::TextPipeline;
 
 /// Layer textures: RGBA16F, premultiplied alpha.
 pub const LAYER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -22,6 +23,7 @@ pub struct DrawContext<'a> {
     pub linear_blending: bool,
     pub fill: &'a FillPipeline,
     pub image: &'a ImagePipeline,
+    pub text: &'a TextPipeline,
 }
 
 /// A layer texture to draw into, already cleared to transparent.

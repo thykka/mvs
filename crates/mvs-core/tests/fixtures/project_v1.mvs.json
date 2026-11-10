@@ -120,6 +120,61 @@
           "speed": 1.5
         }
       }
+    },
+    {
+      "id": 2,
+      "name": "Title",
+      "enabled": true,
+      "seed": 4410923,
+      "timing": {
+        "in": 3.0,
+        "out": 12.0,
+        "fade_in": 1.0,
+        "fade_out": 1.5
+      },
+      "compositing": {
+        "opacity": 1.0,
+        "blend": "normal",
+        "clip": true,
+        "transform": {
+          "x": 0.0,
+          "y": 0.0,
+          "scale": 1.0,
+          "rotation": 0.0,
+          "anchor_x": 0.5,
+          "anchor_y": 0.5
+        }
+      },
+      "effects": [],
+      "modulation": {},
+      "content": {
+        "type": "text",
+        "text": "Artist\nTrack title",
+        "font": {
+          "file": "fonts/Display.woff2"
+        },
+        "weight": 700,
+        "italic": false,
+        "size": 72.0,
+        "line_height": 1.15,
+        "color": "#fff4e0",
+        "align": "left",
+        "anchor": "bottom_left",
+        "offset_x": 80.0,
+        "offset_y": -80.0,
+        "outline": {
+          "enabled": true,
+          "width": 3.0,
+          "color": "#101010"
+        },
+        "shadow": {
+          "enabled": true,
+          "x": 6.0,
+          "y": 6.0,
+          "blur": 10.0,
+          "color": "#000000b3"
+        }
+      }
     }
   ]
 }

@@ -16,6 +16,7 @@ use wgpu::util::DeviceExt;
 use crate::content::{DrawContext, Effect, FillPipeline, LAYER_FORMAT, LayerContent, LayerTarget};
 use crate::geometry::{self, LayerSpace};
 use crate::image_layer::ImagePipeline;
+use crate::text_layer::TextPipeline;
 use crate::units::RenderSize;
 
 /// The accumulator's format: RGBA16F, premultiplied alpha.
@@ -258,6 +259,7 @@ pub struct Compositor {
     sampler: wgpu::Sampler,
     fill: FillPipeline,
     image: ImagePipeline,
+    text: TextPipeline,
     pool: TexturePool,
     canvas: Option<CanvasTargets>,
 }
@@ -312,6 +314,7 @@ impl Compositor {
             }),
             fill: FillPipeline::new(device),
             image: ImagePipeline::new(device),
+            text: TextPipeline::new(device),
             pool: TexturePool::default(),
             canvas: None,
         }
@@ -355,6 +358,7 @@ impl Compositor {
             linear_blending: settings.linear_blending,
             fill: &self.fill,
             image: &self.image,
+            text: &self.text,
         };
 
         let mut current = 0;

@@ -7,6 +7,7 @@
 pub mod app;
 pub mod export_ui;
 pub mod images;
+pub mod media;
 pub mod position;
 pub mod preview;
 pub mod stats;

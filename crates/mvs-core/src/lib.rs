@@ -1,5 +1,6 @@
 //! Core logic for mvs: project model, time, commands. Has no GPU or UI dependencies.
 
+pub mod color;
 pub mod determinism;
 pub mod media_path;
 pub mod project;

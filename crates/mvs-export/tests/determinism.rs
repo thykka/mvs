@@ -7,9 +7,11 @@ use std::collections::BTreeMap;
 use std::sync::MutexGuard;
 
 use mvs_core::determinism::hash_bytes;
-use mvs_core::project::{BlendMode, Content, Fit, ImageContent, Layer, LayerId, Project};
+use mvs_core::project::{
+    BlendMode, Content, Fit, ImageContent, Layer, LayerId, Project, Shadow, TextContent,
+};
 use mvs_core::time::Timing;
-use mvs_export::render::{ExportScene, FrameSink, LoadedImages, render_frames};
+use mvs_export::render::{ExportScene, FrameSink, LoadedMedia, render_frames};
 use mvs_render::gpu::Gpu;
 use mvs_render::image::ImageData;
 use mvs_render::readback::Frame;
@@ -48,7 +50,8 @@ fn gradient(w: u32, h: u32, tint: [u8; 3]) -> ImageData {
 }
 
 /// Two image layers: a blur-extended background, and a screen-blended layer
-/// that fades in over the 30 frames and moves.
+/// that fades in over the 30 frames and moves; and a text layer with a
+/// shadow that fades out.
 fn project() -> Project {
     let mut p = Project::default();
     p.output.width = 160;
@@ -78,15 +81,33 @@ fn project() -> Project {
     top.compositing.transform.scale = 0.6;
     top.compositing.transform.rotation = 15.0;
     p.layers.push(top);
+    let text = TextContent {
+        text: "Title\nline two".into(),
+        size: 220.0,
+        shadow: Shadow {
+            enabled: true,
+            ..Shadow::default()
+        },
+        ..TextContent::default()
+    };
+    let mut title = Layer::new(LayerId(3), "title", 3, Content::Text(text));
+    title.timing = Timing {
+        out: Some(1.0),
+        fade_out: 0.5,
+        ..Timing::default()
+    };
+    title.compositing.transform.rotation = -5.0;
+    p.layers.push(title);
+    p.next_layer_id = 4;
     p
 }
 
-fn run(gpu: &Gpu, images: &LoadedImages, frames: std::ops::Range<u64>) -> Vec<(u64, u64)> {
+fn run(gpu: &Gpu, images: &LoadedMedia, frames: std::ops::Range<u64>) -> Vec<(u64, u64)> {
     let project = project();
     let scene = ExportScene {
         project: &project,
         end: project.duration(0.0),
-        images,
+        media: images,
     };
     let mut sink = Hashes::default();
     let finished = render_frames(
@@ -109,7 +130,7 @@ fn export_frames_are_deterministic() {
         ("bg.png".to_string(), gradient(40, 30, [0, 0, 120])),
         ("top.png".to_string(), gradient(16, 16, [200, 40, 0])),
     ]);
-    let images = LoadedImages::from_data(&gpu.device, &gpu.queue, data);
+    let images = LoadedMedia::from_data(&gpu.device, &gpu.queue, data);
 
     let a = run(&gpu, &images, 0..FRAMES);
     let b = run(&gpu, &images, 0..FRAMES);
@@ -132,11 +153,11 @@ fn export_frames_are_deterministic() {
 fn cancel_stops_the_loop() {
     let gpu = gpu();
     let project = project();
-    let images = LoadedImages::default();
+    let images = LoadedMedia::default();
     let scene = ExportScene {
         project: &project,
         end: project.duration(0.0),
-        images: &images,
+        media: &images,
     };
     let mut sink = Hashes::default();
     let finished = render_frames(

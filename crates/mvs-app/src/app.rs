@@ -17,6 +17,7 @@ use mvs_render::{PreviewScale, RenderSize};
 
 use crate::export_ui::{Action, ExportContext, ExportUi};
 use crate::images::ImageCache;
+use crate::media::{FontFiles, Media};
 use crate::position::{bar_beat, beat_step, drag_time, timecode};
 use crate::preview::{Preview, letterbox};
 use crate::stats::Stats;
@@ -30,8 +31,9 @@ struct Shown {
     project: Project,
     /// The project end, which depends on the decoded audio's length.
     end: f64,
-    /// [`ImageCache::version`]: which images were loaded.
-    images: u64,
+    /// [`ImageCache::version`] and [`FontFiles::version`]: which media
+    /// were loaded.
+    media: (u64, u64),
     texture: egui::TextureId,
     size: RenderSize,
 }
@@ -59,6 +61,7 @@ pub struct App {
     local_t: f64,
     preview: Option<Preview>,
     images: ImageCache,
+    fonts: FontFiles,
     export: ExportUi,
     scale: PreviewScale,
     /// The last simulated frame; `None` after a seek.
@@ -96,6 +99,7 @@ impl App {
             local_t: 0.0,
             preview: cc.wgpu_render_state.as_ref().map(Preview::new),
             images: ImageCache::default(),
+            fonts: FontFiles::default(),
             export: ExportUi::new(),
             scale: PreviewScale::default(),
             last_simulated: None,
@@ -147,6 +151,7 @@ impl App {
         self.project_path = is_project.then_some(path);
         self.base_dir = dir;
         self.images = ImageCache::default();
+        self.fonts = FontFiles::default();
         self.loaded = None;
         self.decode = None;
         self.analysis_job = None;
@@ -294,8 +299,11 @@ impl App {
         }
     }
 
-    /// Loads the images the project's layers use and uploads finished ones.
-    fn sync_images(&mut self, rs: Option<&RenderState>) {
+    /// Loads the images and fonts the project's layers use and uploads
+    /// finished images.
+    fn sync_media(&mut self, rs: Option<&RenderState>) {
+        let errors = self.fonts.sync(self.doc.project(), &self.base_dir);
+        self.messages.extend(errors);
         self.images.sync(self.doc.project(), &self.base_dir);
         if let Some(rs) = rs {
             let errors = self.images.poll(&rs.device, &rs.queue);
@@ -726,11 +734,12 @@ impl App {
         };
         let project = self.doc.project();
         let end = project.duration(self.loaded.as_ref().map_or(0.0, |l| l.audio.duration()));
+        let media_version = (self.images.version(), self.fonts.version());
         let fresh = self.shown.as_ref().is_some_and(|s| {
             s.frame == plan.draw
                 && s.scale == self.scale
                 && s.end == end
-                && s.images == self.images.version()
+                && s.media == media_version
                 && s.project == *project
         });
         if fresh {
@@ -738,14 +747,18 @@ impl App {
         }
         let timer = self.stats.start_frame();
         let t = frame_time(plan.draw, project.output.fps.max(1));
-        let (texture, size) = preview.render(rs, project, t, end, self.scale, &self.images);
+        let media = Media {
+            images: &self.images,
+            fonts: &self.fonts,
+        };
+        let (texture, size) = preview.render(rs, project, t, end, self.scale, &media);
         self.stats.end_frame(timer);
         self.shown = Some(Shown {
             frame: plan.draw,
             scale: self.scale,
             project: project.clone(),
             end,
-            images: self.images.version(),
+            media: media_version,
             texture,
             size,
         });
@@ -779,7 +792,7 @@ impl eframe::App for App {
         let ctx = ui.ctx().clone();
         self.poll_jobs();
         self.sync_audio();
-        self.sync_images(frame.wgpu_render_state());
+        self.sync_media(frame.wgpu_render_state());
         self.shortcuts(&ctx);
         self.update_title(&ctx);
 

@@ -12,7 +12,7 @@ use mvs_core::project::{Encoder, Project, Quality};
 use mvs_core::time::frame_count;
 
 use crate::ffmpeg::{AudioInput, FfmpegProcess, FfmpegSettings, ffmpeg_args};
-use crate::render::{ExportScene, LoadedImages, export_settings, render_frames};
+use crate::render::{ExportScene, LoadedMedia, export_settings, render_frames};
 
 /// What to export.
 #[derive(Clone, Debug)]
@@ -132,7 +132,7 @@ fn run(
     written: &AtomicU64,
     cancel: &AtomicBool,
 ) -> Result<Outcome, String> {
-    let images = LoadedImages::load(device, queue, &request.project, &request.base_dir)?;
+    let media = LoadedMedia::load(device, queue, &request.project, &request.base_dir)?;
     if cancel.load(Ordering::Relaxed) {
         return Ok(Outcome::Cancelled);
     }
@@ -141,7 +141,7 @@ fn run(
     let scene = ExportScene {
         project: &request.project,
         end: request.project.duration(request.audio_len),
-        images: &images,
+        media: &media,
     };
     let mut keep_going = |n: u64| {
         written.store(n, Ordering::Relaxed);

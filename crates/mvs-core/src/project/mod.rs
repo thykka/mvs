@@ -7,6 +7,7 @@
 pub mod command;
 pub mod file;
 pub mod history;
+mod text;
 
 use std::collections::BTreeMap;
 
@@ -19,6 +20,7 @@ use crate::time::Timing;
 pub use command::{Command, CommandError};
 pub use file::{LoadError, Loaded, Warning};
 pub use history::Document;
+pub use text::{DEFAULT_FAMILY, FontRef, Outline, Shadow, TextAlign, TextAnchor, TextContent};
 
 /// A modulator, stored as plain JSON until the modulation feature gives it a
 /// type (`features/modulation.md` → Data model).
@@ -223,10 +225,12 @@ impl Layer {
                 "layer {id}: compositing values must be finite numbers"
             ));
         }
-        if let Content::Image(img) = &self.content
-            && !(img.blur.is_finite() && img.dim.is_finite())
-        {
-            return Err(format!("layer {id}: content values must be finite numbers"));
+        match &self.content {
+            Content::Image(img) if !(img.blur.is_finite() && img.dim.is_finite()) => {
+                return Err(format!("layer {id}: content values must be finite numbers"));
+            }
+            Content::Text(text) => text.validate().map_err(|e| format!("layer {id}: {e}"))?,
+            _ => {}
         }
         Ok(())
     }
@@ -235,6 +239,10 @@ impl Layer {
     pub fn media_paths(&self) -> Vec<&str> {
         match &self.content {
             Content::Image(img) => vec![img.path.as_str()],
+            Content::Text(text) => match &text.font {
+                FontRef::File(path) => vec![path.as_str()],
+                FontRef::Family(_) => Vec::new(),
+            },
             Content::Script(s) => vec![s.path.as_str()],
         }
     }
@@ -242,6 +250,10 @@ impl Layer {
     fn media_paths_mut(&mut self) -> Vec<&mut String> {
         match &mut self.content {
             Content::Image(img) => vec![&mut img.path],
+            Content::Text(text) => match &mut text.font {
+                FontRef::File(path) => vec![path],
+                FontRef::Family(_) => Vec::new(),
+            },
             Content::Script(s) => vec![&mut s.path],
         }
     }
@@ -305,11 +317,12 @@ impl Default for Transform {
     }
 }
 
-/// What a layer draws. More types (text, video) are added as new variants.
+/// What a layer draws. More types (video) are added as new variants.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Content {
     Image(ImageContent),
+    Text(TextContent),
     Script(ScriptContent),
 }
 

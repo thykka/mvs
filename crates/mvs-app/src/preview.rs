@@ -5,13 +5,13 @@
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use mvs_core::project::Project;
-use mvs_render::scene::render_project;
+use mvs_render::scene::{MediaSource, Resources, render_project};
+use mvs_render::text_layer::TextRenderer;
 use mvs_render::{Compositor, FrameSettings, PreviewScale, RenderSize};
-
-use crate::images::ImageCache;
 
 pub struct Preview {
     compositor: Compositor,
+    text: TextRenderer,
     /// The egui texture showing the compositor's output.
     texture: Option<egui::TextureId>,
     /// The output size `texture` was registered at. The compositor recreates
@@ -24,6 +24,7 @@ impl Preview {
     pub fn new(rs: &RenderState) -> Self {
         Self {
             compositor: Compositor::new(&rs.device),
+            text: TextRenderer::default(),
             texture: None,
             registered: None,
         }
@@ -38,7 +39,7 @@ impl Preview {
         t: f64,
         project_end: f64,
         scale: PreviewScale,
-        images: &ImageCache,
+        media: &dyn MediaSource,
     ) -> (egui::TextureId, RenderSize) {
         let out = &project.output;
         let settings = FrameSettings {
@@ -59,7 +60,10 @@ impl Preview {
             project,
             t,
             project_end,
-            images,
+            &mut Resources {
+                media,
+                text: &mut self.text,
+            },
         );
         rs.queue.submit([encoder.finish()]);
 

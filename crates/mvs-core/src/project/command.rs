@@ -28,7 +28,8 @@ pub enum Command {
     /// [`Project::alloc_layer_id`] and not be in use.
     AddLayer {
         index: usize,
-        layer: Layer,
+        /// Boxed: a layer is much larger than the other commands.
+        layer: Box<Layer>,
     },
     RemoveLayer {
         id: LayerId,
@@ -113,13 +114,16 @@ impl Project {
                 }
                 layer.validate().map_err(CommandError)?;
                 let id = layer.id;
-                self.layers.insert(index, layer);
+                self.layers.insert(index, *layer);
                 Ok(Command::RemoveLayer { id })
             }
             Command::RemoveLayer { id } => {
                 let index = self.index_of(id)?;
                 let layer = self.layers.remove(index);
-                Ok(Command::AddLayer { index, layer })
+                Ok(Command::AddLayer {
+                    index,
+                    layer: Box::new(layer),
+                })
             }
             Command::MoveLayer { id, to_index } => {
                 let from = self.index_of(id)?;
@@ -333,7 +337,7 @@ mod tests {
         assert!(
             p.apply(Command::AddLayer {
                 index: 0,
-                layer: reused
+                layer: Box::new(reused)
             })
             .is_err()
         );
@@ -341,7 +345,7 @@ mod tests {
         assert!(
             p.apply(Command::AddLayer {
                 index: 0,
-                layer: unallocated
+                layer: Box::new(unallocated)
             })
             .is_err()
         );

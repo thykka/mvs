@@ -11,7 +11,6 @@ use mvs_core::media_path;
 use mvs_core::project::{Content, Project};
 use mvs_render::image::{self, ImageData};
 use mvs_render::image_layer::ImageTexture;
-use mvs_render::scene::ImageSource;
 
 enum Entry {
     Loading(Receiver<Result<ImageData, String>>),
@@ -96,9 +95,9 @@ impl ImageCache {
     }
 }
 
-impl ImageSource for ImageCache {
+impl ImageCache {
     /// The texture for an image layer's stored path, once it's loaded.
-    fn image(&self, stored: &str) -> Option<Arc<ImageTexture>> {
+    pub fn image(&self, stored: &str) -> Option<Arc<ImageTexture>> {
         if stored.is_empty() {
             return None;
         }

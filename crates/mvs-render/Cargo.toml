@@ -10,6 +10,9 @@ wgpu.workspace = true
 bytemuck = { version = "1.25", features = ["derive"] }
 pollster = "1.0"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
+wuff = "0.2"
+serde_json.workspace = true
 
 [lints]
 workspace = true

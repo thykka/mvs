@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use mvs_core::project::file::{self, CURRENT_VERSION, LoadError, Warning};
 use mvs_core::project::{
     AudioRef, Command, Content, Document, ImageContent, Layer, LayerId, Project, ScriptContent,
+    TextContent,
 };
 use mvs_core::rng::SeededRng;
 use mvs_core::testkit::{fixtures, roundtrip, undo};
@@ -74,6 +75,19 @@ fn param(layer: &Layer, rng: &mut SeededRng) -> (String, Value) {
             ("content.blur", json!(unit(rng)))
         }
         (_, Content::Image(_)) => ("content.fit", json!(fits[pick(rng, 5)])),
+        (_, Content::Text(_)) => match pick(rng, 5) {
+            0 => ("content.text", json!(format!("line {}", pick(rng, 100)))),
+            1 => ("content.size", json!(1.0 + unit(rng) * 200.0)),
+            2 => (
+                "content.anchor",
+                json!(["top_left", "center", "bottom"][pick(rng, 3)]),
+            ),
+            3 => ("content.outline.width", json!(unit(rng) * 10.0)),
+            _ => (
+                "content.shadow.color",
+                json!(["#00000080", "#ff0080"][pick(rng, 2)]),
+            ),
+        },
         (_, Content::Script(_)) => {
             let key = ["count", "speed", "color"][pick(rng, 3)];
             let value = match pick(rng, 3) {
@@ -95,16 +109,16 @@ fn new_layer(p: &Project, rng: &mut SeededRng) -> Layer {
             break id;
         }
     };
-    let content = if rng.next_u64().is_multiple_of(2) {
-        Content::Image(ImageContent {
+    let content = match pick(rng, 3) {
+        0 => Content::Image(ImageContent {
             path: "img/new.png".into(),
             ..ImageContent::default()
-        })
-    } else {
-        Content::Script(ScriptContent {
+        }),
+        1 => Content::Text(TextContent::default()),
+        _ => Content::Script(ScriptContent {
             path: "scripts/new.lua".into(),
             ..ScriptContent::default()
-        })
+        }),
     };
     Layer::new(id, "new", rng.next_u64(), content)
 }
@@ -125,7 +139,7 @@ fn generate(p: &Project, rng: &mut SeededRng) -> Command {
     match (kind, layer) {
         (1, _) => Command::AddLayer {
             index: pick(rng, n + 1),
-            layer: new_layer(p, rng),
+            layer: Box::new(new_layer(p, rng)),
         },
         (2, Some(l)) => Command::RemoveLayer { id: l.id },
         (3, Some(l)) => Command::MoveLayer {

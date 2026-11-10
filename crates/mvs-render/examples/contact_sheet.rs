@@ -16,6 +16,9 @@
 //!      of a 4:3 test image at 16:9, then at 9:16. The image has a white
 //!      border, a grid, a red circle in the middle and a corner marker
 //!      (yellow, top left), so crops and reflections are easy to see.
+//! 10.  Text over the cover-fitted image: centered, two lines, with outline
+//!      and shadow; a bold italic caption anchored bottom left with a margin;
+//!      the same at ½ preview scale (shown 2× enlarged); and at 9:16.
 
 // Guardrail #18: a tool that owns its process opens its own device.
 #![allow(clippy::disallowed_methods)]
@@ -24,12 +27,13 @@ use std::path::{Path, PathBuf};
 
 use std::sync::Arc;
 
-use mvs_core::project::{BlendMode, Compositing, Fit};
+use mvs_core::project::{BlendMode, Compositing, Fit, Outline, Shadow, TextAnchor, TextContent};
 use mvs_render::content::{Fill, FillRect, LayerContent};
 use mvs_render::gpu::Gpu;
 use mvs_render::image::ImageData;
 use mvs_render::image_layer::{Image, ImageTexture};
 use mvs_render::readback::{self, Frame};
+use mvs_render::text_layer::{Text, TextRenderer};
 use mvs_render::{Compositor, FrameSettings, LayerInput, PreviewScale, RenderSize};
 
 const GAP: u32 = 10;
@@ -321,6 +325,76 @@ fn main() {
         });
         rows.push(row.into());
     }
+
+    let mut text = TextRenderer::default();
+    let title = TextContent {
+        text: "mvs\nText layer".into(),
+        size: 180.0,
+        line_height: 1.1,
+        outline: Outline {
+            enabled: true,
+            width: 6.0,
+            color: "#202060".into(),
+        },
+        shadow: Shadow {
+            enabled: true,
+            x: 12.0,
+            y: 12.0,
+            blur: 10.0,
+            color: "#000000c0".into(),
+        },
+        ..TextContent::default()
+    };
+    let caption = TextContent {
+        text: "Artist — Track title".into(),
+        size: 96.0,
+        weight: 700,
+        italic: true,
+        color: "#fff4d0".into(),
+        anchor: TextAnchor::BottomLeft,
+        offset_x: 60.0,
+        offset_y: -60.0,
+        shadow: Shadow {
+            enabled: true,
+            ..Shadow::default()
+        },
+        ..TextContent::default()
+    };
+    let mut text_frame = |s: FrameSettings, content: &TextContent| {
+        let mut back = Image {
+            texture: texture.clone(),
+            fit: Fit::Cover,
+            blur: 0.0,
+            dim: 0.0,
+        };
+        let tex = text
+            .texture(&gpu.device, &gpu.queue, content, s.size.unit(), &|_| None)
+            .expect("text draws");
+        let mut front = Text::new(tex, content);
+        let compositing = Compositing::default();
+        let mut inputs = [
+            LayerInput {
+                compositing: &compositing,
+                fade: 1.0,
+                content: &mut back,
+                effects: &mut [],
+            },
+            LayerInput {
+                compositing: &compositing,
+                fade: 1.0,
+                content: &mut front,
+                effects: &mut [],
+            },
+        ];
+        render_inputs(&gpu, &mut c, s, &mut inputs)
+    };
+    let half_caption = text_frame(settings(w, h, PreviewScale::Half, true), &caption);
+    rows.push(vec![
+        text_frame(settings(w, h, full, true), &title),
+        text_frame(settings(w, h, full, true), &caption),
+        enlarge(&half_caption, 2),
+        text_frame(settings(h, w, full, true), &title),
+    ]);
 
     let sheet_w = rows
         .iter()

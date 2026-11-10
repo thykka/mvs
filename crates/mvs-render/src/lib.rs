@@ -4,7 +4,8 @@
 //! in modules with no GPU types, so it's unit-tested without a device. The
 //! GPU side is [`compositor::Compositor`], with headless devices from
 //! [`gpu::Gpu`] and readback in [`readback`]. Image layers: decoding and mips
-//! in [`image`], fitting in [`fit`], drawing in [`image_layer`].
+//! in [`image`], fitting in [`fit`], drawing in [`image_layer`]. Text layers: layout and
+//! rasterization in [`text`], drawing in [`text_layer`].
 
 pub mod color;
 pub mod compositor;
@@ -17,6 +18,8 @@ pub mod image;
 pub mod image_layer;
 pub mod readback;
 pub mod scene;
+pub mod text;
+pub mod text_layer;
 pub mod units;
 
 pub use compositor::{Compositor, FrameSettings, LayerInput};
