@@ -16,6 +16,7 @@ pub mod gpu;
 pub mod image;
 pub mod image_layer;
 pub mod readback;
+pub mod scene;
 pub mod units;
 
 pub use compositor::{Compositor, FrameSettings, LayerInput};

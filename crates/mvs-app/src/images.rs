@@ -11,6 +11,7 @@ use mvs_core::media_path;
 use mvs_core::project::{Content, Project};
 use mvs_render::image::{self, ImageData};
 use mvs_render::image_layer::ImageTexture;
+use mvs_render::scene::ImageSource;
 
 enum Entry {
     Loading(Receiver<Result<ImageData, String>>),
@@ -93,9 +94,11 @@ impl ImageCache {
         }
         errors
     }
+}
 
+impl ImageSource for ImageCache {
     /// The texture for an image layer's stored path, once it's loaded.
-    pub fn get(&self, stored: &str) -> Option<Arc<ImageTexture>> {
+    fn image(&self, stored: &str) -> Option<Arc<ImageTexture>> {
         if stored.is_empty() {
             return None;
         }
@@ -107,7 +110,9 @@ impl ImageCache {
             Entry::Loading(_) | Entry::Failed => None,
         }
     }
+}
 
+impl ImageCache {
     pub fn is_loading(&self) -> bool {
         self.entries
             .values()
@@ -165,7 +170,7 @@ mod tests {
             ["/nonexistent-mvs-test/b.png"]
         );
         assert!(cache.version() > v);
-        assert!(cache.get("b.png").is_none(), "still loading");
-        assert!(cache.get("").is_none());
+        assert!(cache.image("b.png").is_none(), "still loading");
+        assert!(cache.image("").is_none());
     }
 }

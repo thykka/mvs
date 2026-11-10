@@ -4,11 +4,9 @@
 
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
-use mvs_core::project::{Content, Layer, Project};
-use mvs_render::content::LayerContent;
-use mvs_render::frame::frame_layers;
-use mvs_render::image_layer::Image;
-use mvs_render::{Compositor, FrameSettings, LayerInput, PreviewScale, RenderSize};
+use mvs_core::project::Project;
+use mvs_render::scene::render_project;
+use mvs_render::{Compositor, FrameSettings, PreviewScale, RenderSize};
 
 use crate::images::ImageCache;
 
@@ -20,22 +18,6 @@ pub struct Preview {
     /// its output texture when the size changes, so egui must be pointed at
     /// the new one.
     registered: Option<RenderSize>,
-}
-
-/// Where a layer's drawing comes from. `None` for content types that don't
-/// draw yet, and for images that haven't loaded; they are left out of the
-/// frame.
-fn content_for(layer: &Layer, images: &ImageCache) -> Option<Box<dyn LayerContent>> {
-    match &layer.content {
-        Content::Image(img) => Some(Box::new(Image {
-            texture: images.get(&img.path)?,
-            fit: img.fit,
-            blur: img.blur,
-            dim: img.dim,
-        })),
-        // TODO(script): script layers draw through the script runtime.
-        Content::Script(_) => None,
-    }
 }
 
 impl Preview {
@@ -63,31 +45,22 @@ impl Preview {
             size: RenderSize::scaled(out.width, out.height, scale),
             linear_blending: out.linear_blending,
         };
-        let shown = frame_layers(project, t, project_end);
-        let mut contents: Vec<_> = shown
-            .iter()
-            .map(|f| content_for(&project.layers[f.index], images))
-            .collect();
-        let mut layers: Vec<LayerInput> = shown
-            .iter()
-            .zip(contents.iter_mut())
-            .filter_map(|(f, content)| {
-                Some(LayerInput {
-                    compositing: &f.compositing,
-                    fade: f.fade,
-                    content: content.as_deref_mut()?,
-                    effects: &mut [],
-                })
-            })
-            .collect();
-
         let mut encoder = rs
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("preview frame"),
             });
-        self.compositor
-            .render(&rs.device, &rs.queue, &mut encoder, &settings, &mut layers);
+        render_project(
+            &mut self.compositor,
+            &rs.device,
+            &rs.queue,
+            &mut encoder,
+            &settings,
+            project,
+            t,
+            project_end,
+            images,
+        );
         rs.queue.submit([encoder.finish()]);
 
         let view = self
