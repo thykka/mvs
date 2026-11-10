@@ -23,6 +23,24 @@ impl Param {
         if self.integer { v.round() } else { v }
     }
 
+    /// A script's number parameter, with the range it declares. Its path
+    /// isn't static, so it's empty; callers keep the path.
+    pub fn script(min: f64, max: f64, integer: bool) -> Self {
+        let span = max - min;
+        let default_amount = if span.is_finite() && span > 0.0 {
+            span / 4.0
+        } else {
+            1.0
+        };
+        Self {
+            path: "",
+            min,
+            max,
+            integer,
+            default_amount,
+        }
+    }
+
     /// The range, unless it's unbounded on both ends.
     pub fn range(&self) -> Option<std::ops::RangeInclusive<f64>> {
         (self.min.is_finite() || self.max.is_finite()).then_some(self.min..=self.max)
@@ -57,7 +75,6 @@ const IMAGE: &[Param] = &[
     p("content.dim", 0.0, 1.0, 0.3),
 ];
 
-// TODO(script): script params, with the ranges the script declares.
 const TEXT: &[Param] = &[
     p("content.size", 1.0, MAX_TEXT_SIZE, 20.0),
     p("content.line_height", 0.1, 10.0, 0.2),
@@ -79,7 +96,22 @@ pub fn all(content: &Content) -> impl Iterator<Item = &'static Param> {
     COMMON.iter().chain(own)
 }
 
+/// The name of the script parameter at `path` (`content.params.<name>`).
+/// Scripts declare their parameters, so every such path of a script layer
+/// can be modulated: the runtime applies the declared range and ignores a
+/// modulator on a name the script doesn't declare as a number.
+pub fn script_param<'p>(content: &Content, path: &'p str) -> Option<&'p str> {
+    let name = path.strip_prefix("content.params.")?;
+    let mut chars = name.chars();
+    let ident = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    (matches!(content, Content::Script(_)) && ident).then_some(name)
+}
+
 /// The parameter at `path`, if a layer with this content can modulate it.
+/// Script parameters aren't listed here; see [`script_param`].
 pub fn find(content: &Content, path: &str) -> Option<&'static Param> {
     all(content).find(|p| p.path == path)
 }
@@ -163,6 +195,21 @@ mod tests {
         assert!(value(&img, "content.size").is_none());
         assert!(value(&text, "content.blur").is_none());
         assert!(value(&text, "compositing.blend").is_none());
+    }
+
+    #[test]
+    fn script_params_by_path() {
+        let [img, _, script] = layers();
+        assert_eq!(
+            script_param(&script.content, "content.params.count"),
+            Some("count")
+        );
+        assert_eq!(script_param(&script.content, "content.params.a.b"), None);
+        assert_eq!(script_param(&script.content, "content.params."), None);
+        assert_eq!(script_param(&img.content, "content.params.count"), None);
+        let p = Param::script(0.0, 8.0, true);
+        assert_eq!((p.clamp(9.4), p.default_amount), (8.0, 2.0));
+        assert_eq!(Param::script(-INF, INF, false).default_amount, 1.0);
     }
 
     #[test]

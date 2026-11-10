@@ -241,7 +241,10 @@ impl Layer {
     /// `m`'s values make sense.
     pub fn validate_modulator(&self, path: &str, m: &Modulator) -> Result<(), String> {
         let id = self.id;
-        if crate::modulation::params::find(&self.content, path).is_none() {
+        use crate::modulation::params;
+        if params::find(&self.content, path).is_none()
+            && params::script_param(&self.content, path).is_none()
+        {
             return Err(format!("layer {id}: {path} can't be modulated"));
         }
         m.validate()

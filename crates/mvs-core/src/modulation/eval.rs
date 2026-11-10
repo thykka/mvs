@@ -260,6 +260,22 @@ impl ModulationState {
         }
     }
 
+    /// A modulator's output after the curve at frame `n` (see
+    /// [`ModulationState::reading`]), for parameters this module can't
+    /// look up itself: a script's, whose base value and range the script
+    /// declares. Apply it with [`apply`].
+    pub fn shaped(
+        &self,
+        id: LayerId,
+        path: &str,
+        m: &Modulator,
+        project: &Project,
+        audio: &dyn AudioFeatures,
+        n: u64,
+    ) -> f64 {
+        m.curve.apply(self.signal(id, path, m, project, audio, n))
+    }
+
     /// The signal entering the curve at frame `n`: the filter's output when
     /// it was stepped to `n` with these settings, else computed fresh.
     fn signal(
