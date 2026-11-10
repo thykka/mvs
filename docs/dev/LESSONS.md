@@ -38,7 +38,7 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-09 (`project/project-model`), 2026-11-10 (`export/offline-render`)
 - What happened: splitting work into scoped commits, the agent staged only the `timeline` files, but the pre-commit hook's `cargo xtask check` compiled the whole working tree, including an untracked test that needed the not-yet-staged `project` module, so the commit failed. The fix was `git stash push --keep-index --include-untracked`, then commit, then `git stash pop`.
 - Second time: splitting the export-quality change into scoped commits, the agent staged `mvs-export` alone and stashed the app. But the new `ExportRequest.quality` field needed the app change too, so the hook's clippy failed. The commit was refused, yet its files stayed staged, and the next `git add crates/mvs-app && git commit` swept them into the `ui:` commit (7a5fd73), which was pushed. Nothing broke, but the history mislabels the ffmpeg changes.
-- Status: proposed (2026-11-10): a CLAUDE.md rule: "Changes that don't compile apart go in one commit, under the scope of the change that drives them. After a refused commit, check `git diff --cached --stat` before committing again."
+- Status: resolved → CLAUDE.md rule on interdependent changes and refused commits, approved 2026-11-10.
 
 ### guardrails: byte-exact test broke on Windows line endings
 - Count: 1
