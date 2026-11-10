@@ -57,6 +57,12 @@ impl Document {
                 ) || matches!(
                     (inverses.last(), &inverse),
                     (
+                        Some(Command::SetTiming { id: a, .. }),
+                        Command::SetTiming { id: b, .. },
+                    ) if a == b
+                ) || matches!(
+                    (inverses.last(), &inverse),
+                    (
                         Some(Command::SetProjectSetting { path: p, .. }),
                         Command::SetProjectSetting { path: q, .. },
                     ) if p == q
@@ -246,6 +252,23 @@ mod tests {
         assert!(!d.can_undo());
         assert!(d.redo());
         assert_eq!(get_opacity(&d), 0.4);
+    }
+
+    #[test]
+    fn timing_drag_is_one_undo_step() {
+        let (mut d, id) = doc();
+        d.begin_gesture();
+        for i in 1..=10 {
+            let timing = crate::time::Timing {
+                in_: f64::from(i),
+                ..crate::time::Timing::default()
+            };
+            d.apply(Command::SetTiming { id, timing }).unwrap();
+        }
+        d.end_gesture();
+        assert_eq!(d.undo.len(), 1);
+        assert!(d.undo());
+        assert_eq!(d.project().layers[0].timing.in_, 0.0);
     }
 
     #[test]
