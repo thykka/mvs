@@ -24,7 +24,8 @@
     "mid_treble_hz": 4000.0
   },
   "export": {
-    "encoder": "nvenc"
+    "encoder": "nvenc",
+    "quality": "high"
   },
   "next_layer_id": 4,
   "layers": [

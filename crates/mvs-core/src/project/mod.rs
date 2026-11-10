@@ -124,6 +124,19 @@ impl Default for Analysis {
 #[serde(default)]
 pub struct ExportSettings {
     pub encoder: Encoder,
+    pub quality: Quality,
+}
+
+/// Export quality: a constant-quality target, so simple content (a still
+/// image) stays small and busy content gets the bits it needs, up to a cap
+/// (`features/export.md`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Quality {
+    Standard,
+    #[default]
+    High,
+    Maximum,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,7 +145,7 @@ pub enum Encoder {
     /// H.264 on the GPU.
     #[default]
     Nvenc,
-    /// H.264 on the CPU, the "max quality" option.
+    /// H.264 on the CPU: slower, a little better at the same quality setting.
     X264,
 }
 
