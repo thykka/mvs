@@ -390,7 +390,13 @@ impl Fields<'_> {
             let tr = "compositing.transform";
             f.param(ui, "X", &format!("{tr}.x"), UNITS);
             f.param(ui, "Y", &format!("{tr}.y"), UNITS);
-            f.param(ui, "Scale", &format!("{tr}.scale"), PERCENT);
+            if layer.compositing.transform.scale_linked {
+                f.param(ui, "Scale", &format!("{tr}.scale_x"), PERCENT);
+            } else {
+                f.param(ui, "Scale X", &format!("{tr}.scale_x"), PERCENT);
+                f.param(ui, "Scale Y", &format!("{tr}.scale_y"), PERCENT);
+            }
+            f.scale_link(ui, layer.compositing.transform.scale_linked);
             f.param(ui, "Rotation", &format!("{tr}.rotation"), DEGREES);
             f.param(ui, "Anchor x", &format!("{tr}.anchor_x"), PERCENT);
             f.param(ui, "Anchor y", &format!("{tr}.anchor_y"), PERCENT);
@@ -810,6 +816,52 @@ impl Fields<'_> {
                 f.set(path, on.into());
             }
         });
+    }
+
+    /// The toggle that links scale Y to scale X. Either way it also sets
+    /// scale Y to scale X, in the same undo step, so unlinking doesn't make
+    /// the layer jump.
+    fn scale_link(&mut self, ui: &mut egui::Ui, linked: bool) {
+        const LINKED: &str = "compositing.transform.scale_linked";
+        let default = value_at(self.defaults, LINKED).and_then(Value::as_bool);
+        let (mut toggled, mut reset) = (None, None);
+        self.row_with(
+            ui,
+            "Link X and Y",
+            |_, ui| {
+                let mut on = linked;
+                if ui
+                    .checkbox(&mut on, "")
+                    .on_hover_text(
+                        "On: one scale for both axes, which keeps the aspect ratio. \
+                         Off: scale X and Y apart, for example −100 % to flip.",
+                    )
+                    .changed()
+                {
+                    toggled = Some(on);
+                }
+            },
+            |_, ui| {
+                if let Some(default) = default
+                    && ui
+                        .add_enabled(linked != default, egui::Button::new("reset").small())
+                        .on_hover_text(format!(
+                            "Back to the default, {}",
+                            show_default(&default.into())
+                        ))
+                        .clicked()
+                {
+                    reset = Some(default);
+                }
+            },
+        );
+        if let Some(on) = toggled.or(reset) {
+            let x = self.get("compositing.transform.scale_x").clone();
+            self.edits.push(Edit::Begin);
+            self.set(LINKED, on.into());
+            self.set("compositing.transform.scale_y", x);
+            self.edits.push(Edit::End);
+        }
     }
 
     /// A dropdown of serde names.
@@ -1249,7 +1301,7 @@ mod tests {
         let layer = Layer::new(LayerId(3), "a", 9, Content::Text(TextContent::default()));
         let json = serde_json::to_value(&layer).unwrap();
         assert_eq!(
-            value_at(&json, "compositing.transform.scale"),
+            value_at(&json, "compositing.transform.scale_x"),
             Some(&Value::from(1.0))
         );
         assert_eq!(

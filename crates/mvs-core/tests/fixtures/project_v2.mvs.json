@@ -1,0 +1,259 @@
+{
+  "format": "mvs-project",
+  "version": 2,
+  "output": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 30,
+    "linear_blending": true
+  },
+  "audio": {
+    "path": "audio/track.flac"
+  },
+  "padding": {
+    "head": 1.5,
+    "tail": 2.0
+  },
+  "tempo": {
+    "bpm": 128.0,
+    "first_beat": 0.234,
+    "beats_per_bar": 4
+  },
+  "analysis": {
+    "bass_mid_hz": 250.0,
+    "mid_treble_hz": 4000.0
+  },
+  "export": {
+    "encoder": "nvenc",
+    "quality": "high"
+  },
+  "next_layer_id": 4,
+  "layers": [
+    {
+      "id": 1,
+      "name": "Background",
+      "enabled": true,
+      "seed": 2895234,
+      "timing": {
+        "in": 0.0,
+        "out": null,
+        "fade_in": 0.0,
+        "fade_out": 0.0
+      },
+      "compositing": {
+        "opacity": 1.0,
+        "blend": "normal",
+        "clip": true,
+        "transform": {
+          "x": 0.0,
+          "y": 0.0,
+          "scale_x": 1.0,
+          "scale_y": 1.0,
+          "scale_linked": true,
+          "rotation": 0.0,
+          "anchor_x": 0.5,
+          "anchor_y": 0.5
+        }
+      },
+      "effects": [],
+      "modulation": {},
+      "content": {
+        "type": "image",
+        "path": "img/bg.png",
+        "fit": "blur_extend",
+        "blur": 40.0,
+        "dim": 0.6
+      }
+    },
+    {
+      "id": 3,
+      "name": "Spectrum",
+      "enabled": true,
+      "seed": 77120391,
+      "timing": {
+        "in": 1.5,
+        "out": 182.25,
+        "fade_in": 2.0,
+        "fade_out": 4.0
+      },
+      "compositing": {
+        "opacity": 0.85,
+        "blend": "screen",
+        "clip": false,
+        "transform": {
+          "x": 0.0,
+          "y": 240.0,
+          "scale_x": 1.25,
+          "scale_y": 1.25,
+          "scale_linked": true,
+          "rotation": -3.5,
+          "anchor_x": 0.5,
+          "anchor_y": 1.0
+        }
+      },
+      "effects": [],
+      "modulation": {
+        "compositing.opacity": {
+          "source": {
+            "type": "audio",
+            "feature": "bass"
+          },
+          "slew": {
+            "attack": 0.01,
+            "release": 0.25
+          },
+          "average": {
+            "window": 0.0
+          },
+          "curve": {
+            "in_min": 0.0,
+            "in_max": 1.0,
+            "easing": "quad_out",
+            "invert": false
+          },
+          "bipolar": false,
+          "amount": 0.5
+        },
+        "compositing.transform.y": {
+          "source": {
+            "type": "audio",
+            "feature": "band",
+            "lo_hz": 40.0,
+            "hi_hz": 90.0
+          },
+          "slew": {
+            "attack": 0.0,
+            "release": 0.1
+          },
+          "average": {
+            "window": 0.2
+          },
+          "curve": {
+            "in_min": 0.1,
+            "in_max": 0.8,
+            "easing": "linear",
+            "invert": true
+          },
+          "bipolar": false,
+          "amount": -30.0
+        }
+      },
+      "content": {
+        "type": "script",
+        "path": "scripts/spectrum_bars.lua",
+        "params": {
+          "color": "#ff0080",
+          "count": 64,
+          "speed": 1.5
+        },
+        "seek": "script"
+      }
+    },
+    {
+      "id": 2,
+      "name": "Title",
+      "enabled": true,
+      "seed": 4410923,
+      "timing": {
+        "in": 3.0,
+        "out": 12.0,
+        "fade_in": 1.0,
+        "fade_out": 1.5
+      },
+      "compositing": {
+        "opacity": 1.0,
+        "blend": "normal",
+        "clip": true,
+        "transform": {
+          "x": 0.0,
+          "y": 0.0,
+          "scale_x": -1.0,
+          "scale_y": 0.75,
+          "scale_linked": false,
+          "rotation": 0.0,
+          "anchor_x": 0.5,
+          "anchor_y": 0.5
+        }
+      },
+      "effects": [],
+      "modulation": {
+        "compositing.transform.rotation": {
+          "source": {
+            "type": "lfo",
+            "shape": "sine",
+            "rate": 4.0,
+            "phase": 0.25,
+            "width": 0.5,
+            "decay": 5.0
+          },
+          "slew": {
+            "attack": 0.0,
+            "release": 0.0
+          },
+          "average": {
+            "window": 0.0
+          },
+          "curve": {
+            "in_min": 0.0,
+            "in_max": 1.0,
+            "easing": "linear",
+            "invert": false
+          },
+          "bipolar": true,
+          "amount": 3.0
+        },
+        "content.size": {
+          "source": {
+            "type": "random",
+            "rate": 0.5,
+            "seed": 918273,
+            "smooth": true
+          },
+          "slew": {
+            "attack": 0.0,
+            "release": 0.0
+          },
+          "average": {
+            "window": 0.0
+          },
+          "curve": {
+            "in_min": 0.0,
+            "in_max": 1.0,
+            "easing": "sine_in_out",
+            "invert": false
+          },
+          "bipolar": true,
+          "amount": 4.0
+        }
+      },
+      "content": {
+        "type": "text",
+        "text": "Artist\nTrack title",
+        "font": {
+          "file": "fonts/Display.woff2"
+        },
+        "weight": 700,
+        "italic": false,
+        "size": 72.0,
+        "line_height": 1.15,
+        "color": "#fff4e0",
+        "align": "left",
+        "anchor": "bottom_left",
+        "offset_x": 80.0,
+        "offset_y": -80.0,
+        "outline": {
+          "enabled": true,
+          "width": 3.0,
+          "color": "#101010"
+        },
+        "shadow": {
+          "enabled": true,
+          "x": 6.0,
+          "y": 6.0,
+          "blur": 10.0,
+          "color": "#000000b3"
+        }
+      }
+    }
+  ]
+}

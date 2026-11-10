@@ -767,7 +767,7 @@ impl App {
         }
         let id = self.doc.alloc_layer_id();
         let mut layer = Layer::new(id, media_layer_name(&stored), 1, Content::Image(content));
-        layer.compositing.transform.scale = scale;
+        layer.compositing.transform.set_scale(scale);
         self.add_layer(layer);
     }
 

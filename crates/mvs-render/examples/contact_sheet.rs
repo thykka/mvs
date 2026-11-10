@@ -156,7 +156,7 @@ fn clip_scene(clip: bool) -> Vec<Layer> {
         r(-960.0, -20.0, 1920.0, 40.0, [1.0; 4]),
     ]);
     l.compositing.clip = clip;
-    l.compositing.transform.scale = 0.5;
+    l.compositing.transform.set_scale(0.5);
     vec![l]
 }
 

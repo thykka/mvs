@@ -36,7 +36,7 @@ pub fn frame_layers(project: &Project, t: f64, project_end: f64) -> Vec<FrameLay
             compositing: l.compositing.clone(),
             fade: l.timing.fade_factor(t, project_end),
         })
-        .filter(|f| f.alpha() > 0.0 && f.compositing.transform.scale != 0.0)
+        .filter(|f| f.alpha() > 0.0 && !f.compositing.transform.scale().contains(&0.0))
         .collect()
 }
 
@@ -82,7 +82,7 @@ mod tests {
             ..Timing::default()
         };
         p.layers[2].compositing.opacity = 0.0;
-        p.layers[3].compositing.transform.scale = 0.0;
+        p.layers[3].compositing.transform.scale_x = 0.0;
         assert!(frame_layers(&p, 1.0, 10.0).is_empty());
         assert_eq!(ids(&p, &frame_layers(&p, 2.0, 10.0)), [LayerId(2)]);
         // `out` is exclusive.

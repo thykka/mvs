@@ -94,7 +94,7 @@ pub fn duplicate_name<'a>(names: impl IntoIterator<Item = &'a str> + Clone, name
         .unwrap_or_default()
 }
 
-/// The `transform.scale` that shows a `contain`-fitted image at its own pixel
+/// The transform scale (X and Y) that shows a `contain`-fitted image at its own pixel
 /// size in output pixels: 50 % for a 125×125 image on a 250×250 output.
 pub fn native_scale(image: [u32; 2], output: [u32; 2]) -> f64 {
     let [iw, ih] = image.map(f64::from);

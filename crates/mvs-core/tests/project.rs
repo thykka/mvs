@@ -35,7 +35,7 @@ fn load(text: &str) -> Result<Project, LoadError> {
 
 /// The current-version fixture, as a project with every kind of data in it.
 fn sample() -> Project {
-    load(&std::fs::read_to_string(fixtures_dir().join("project_v1.mvs.json")).unwrap()).unwrap()
+    load(&std::fs::read_to_string(fixtures_dir().join("project_v2.mvs.json")).unwrap()).unwrap()
 }
 
 /// [`sample`] with room for the generator to pick new layer IDs.

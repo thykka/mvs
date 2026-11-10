@@ -139,7 +139,7 @@ fn modulated() -> Project {
     };
     layer
         .modulation
-        .insert("compositing.transform.scale".into(), drift);
+        .insert("compositing.transform.scale_x".into(), drift);
     p
 }
 

@@ -39,7 +39,7 @@ fn run() -> Vec<u64> {
     for n in 0..FRAMES {
         let t = &mut layers[1].compositing.transform;
         t.rotation = n as f64 * 13.0;
-        t.scale = 0.7 + n as f64 * 0.1;
+        t.set_scale(0.7 + n as f64 * 0.1);
         t.x = n as f64 * 31.0;
         layers[1].compositing.opacity = 1.0 - n as f64 * 0.15;
 

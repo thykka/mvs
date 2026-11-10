@@ -62,10 +62,10 @@ struct CompositeParams {
     m0: [f32; 4],
     m1: [f32; 4],
     layer_size: [f32; 2],
-    edge_scale: f32,
+    edge_scale: [f32; 2],
     alpha: f32,
     mode: u32,
-    _pad: [u32; 3],
+    _pad: [u32; 2],
 }
 
 #[repr(C)]
@@ -410,10 +410,10 @@ impl Compositor {
                 m0: [map.a as f32, map.b as f32, map.tx as f32, 0.0],
                 m1: [map.c as f32, map.d as f32, map.ty as f32, 0.0],
                 layer_size: space.size.map(|v| v as f32),
-                edge_scale: c.transform.scale.abs() as f32,
+                edge_scale: c.transform.scale().map(|s| s.abs() as f32),
                 alpha: alpha.min(1.0) as f32,
                 mode: blend_index(c.blend),
-                _pad: [0; 3],
+                _pad: [0; 2],
             };
             let uniforms = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("composite params"),

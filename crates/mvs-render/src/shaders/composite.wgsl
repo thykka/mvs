@@ -7,15 +7,15 @@ struct Params {
     m0: vec4<f32>,
     m1: vec4<f32>,
     layer_size: vec2<f32>,
-    // Output pixels per layer texel, for edge antialiasing.
-    edge_scale: f32,
+    // Output pixels per layer texel along the layer's x and y axes, for edge
+    // antialiasing.
+    edge_scale: vec2<f32>,
     // Opacity × fade.
     alpha: f32,
     // 0 normal, 1 add, 2 screen, 3 multiply, 4 difference.
     mode: u32,
     _pad0: u32,
     _pad1: u32,
-    _pad2: u32,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -52,8 +52,9 @@ fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     );
     // Distance to the layer texture's edge, in output pixels: 0.5 at the
     // center of a pixel on the edge gives full coverage.
-    let edge = min(min(t.x, t.y), min(params.layer_size.x - t.x, params.layer_size.y - t.y));
-    let coverage = clamp(edge * params.edge_scale + 0.5, 0.0, 1.0);
+    let edge_x = min(t.x, params.layer_size.x - t.x) * params.edge_scale.x;
+    let edge_y = min(t.y, params.layer_size.y - t.y) * params.edge_scale.y;
+    let coverage = clamp(min(edge_x, edge_y) + 0.5, 0.0, 1.0);
     if coverage <= 0.0 {
         return d;
     }

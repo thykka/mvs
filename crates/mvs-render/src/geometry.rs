@@ -117,14 +117,15 @@ impl Affine2 {
 /// The layer transform in canvas pixels: layer content at canvas pixel `p`
 /// lands at `A + R·S·(p − A) + T`, where
 /// - `A` is the anchor, as a fraction of the canvas (0.5, 0.5 is its center),
-/// - `S` is the uniform scale,
+/// - `S` scales by `scale_x` and `scale_y` along the layer's own axes,
 /// - `R` rotates by `rotation` degrees, clockwise on screen (y points down),
 /// - `T` is the position, in units.
 pub fn layer_to_canvas(t: &Transform, canvas: [u32; 2], unit: f64) -> Affine2 {
     let ax = t.anchor_x * f64::from(canvas[0]);
     let ay = t.anchor_y * f64::from(canvas[1]);
     let (sin, cos) = t.rotation.to_radians().sin_cos();
-    let (a, b, c, d) = (cos * t.scale, -sin * t.scale, sin * t.scale, cos * t.scale);
+    let [sx, sy] = t.scale();
+    let (a, b, c, d) = (cos * sx, -sin * sy, sin * sx, cos * sy);
     // A + M·(p − A) + T = M·p + (A − M·A + T)
     Affine2 {
         a,
@@ -170,7 +171,8 @@ mod tests {
     #[test]
     fn scale_is_around_the_anchor() {
         let t = Transform {
-            scale: 0.5,
+            scale_x: 0.5,
+            scale_y: 0.5,
             ..Transform::default()
         };
         let m = layer_to_canvas(&t, HD, 1.0);
@@ -178,7 +180,8 @@ mod tests {
         assert!(close(m.apply([0.0, 0.0]), [480.0, 270.0]));
 
         let t = Transform {
-            scale: 2.0,
+            scale_x: 2.0,
+            scale_y: 2.0,
             anchor_x: 0.0,
             anchor_y: 0.0,
             ..Transform::default()
@@ -225,7 +228,8 @@ mod tests {
     fn position_applies_after_scale_and_rotation() {
         let t = Transform {
             x: 10.0,
-            scale: 2.0,
+            scale_x: 2.0,
+            scale_y: 2.0,
             rotation: 90.0,
             ..Transform::default()
         };
@@ -239,10 +243,12 @@ mod tests {
         let t = Transform {
             x: 33.0,
             y: -7.5,
-            scale: 1.7,
+            scale_x: 1.7,
+            scale_y: -0.6,
             rotation: 23.0,
             anchor_x: 0.2,
             anchor_y: 0.9,
+            scale_linked: false,
         };
         let m = layer_to_canvas(&t, HD, 1.0);
         let inv = m.inverse().unwrap();
@@ -258,7 +264,8 @@ mod tests {
     #[test]
     fn zero_scale_has_no_inverse() {
         let t = Transform {
-            scale: 0.0,
+            scale_x: 0.0,
+            scale_y: 0.0,
             ..Transform::default()
         };
         assert!(layer_to_canvas(&t, HD, 1.0).inverse().is_none());
@@ -269,11 +276,56 @@ mod tests {
     #[test]
     fn negative_scale_mirrors() {
         let t = Transform {
-            scale: -1.0,
+            scale_x: -1.0,
+            scale_y: -1.0,
             ..Transform::default()
         };
         let m = layer_to_canvas(&t, HD, 1.0);
         assert!(close(m.apply([0.0, 0.0]), [1920.0, 1080.0]));
+    }
+
+    #[test]
+    fn x_and_y_scale_separately_when_unlinked() {
+        let t = Transform {
+            scale_x: -1.0,
+            scale_y: 0.5,
+            scale_linked: false,
+            ..Transform::default()
+        };
+        let m = layer_to_canvas(&t, HD, 1.0);
+        // Flipped horizontally, squashed vertically, around the center.
+        assert!(close(m.apply([0.0, 0.0]), [1920.0, 270.0]));
+        assert!(close(m.apply([1920.0, 1080.0]), [0.0, 810.0]));
+    }
+
+    #[test]
+    fn linked_y_follows_x() {
+        let t = Transform {
+            scale_x: 2.0,
+            scale_y: 0.5,
+            anchor_x: 0.0,
+            anchor_y: 0.0,
+            ..Transform::default()
+        };
+        assert_eq!(t.scale(), [2.0, 2.0]);
+        let m = layer_to_canvas(&t, HD, 1.0);
+        assert!(close(m.apply([100.0, 50.0]), [200.0, 100.0]));
+    }
+
+    #[test]
+    fn unlinked_scale_applies_along_the_layer_axes_before_rotation() {
+        let t = Transform {
+            scale_x: 2.0,
+            scale_y: 3.0,
+            scale_linked: false,
+            rotation: 90.0,
+            ..Transform::default()
+        };
+        let m = layer_to_canvas(&t, HD, 1.0);
+        // 1 px right of the anchor stretches to 2 px, then turns to point down;
+        // 1 px below stretches to 3 px, then turns to point left.
+        assert!(close(m.apply([961.0, 540.0]), [960.0, 542.0]));
+        assert!(close(m.apply([960.0, 541.0]), [957.0, 540.0]));
     }
 
     #[test]
@@ -321,7 +373,8 @@ mod tests {
 
         // At 50% scale, the canvas corner shows content from outside the canvas.
         let t = Transform {
-            scale: 0.5,
+            scale_x: 0.5,
+            scale_y: 0.5,
             ..Transform::default()
         };
         let m = texel_from_canvas(&t, &space, HD, 1.0).unwrap();

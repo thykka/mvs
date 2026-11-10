@@ -238,9 +238,18 @@ fn transforms_move_rotate_and_scale_content() {
     // Scale is around the anchor: the top-left corner.
     let mut layer = white(&s, 8.0, 8.0, 16.0, 16.0);
     let t = &mut layer.compositing.transform;
-    (t.scale, t.anchor_x, t.anchor_y) = (2.0, 0.0, 0.0);
+    (t.anchor_x, t.anchor_y) = (0.0, 0.0);
+    t.set_scale(2.0);
     let f = render(&gpu, &mut compositor, &s, &mut [layer]);
     assert!(lit(&f, 17, 17) && lit(&f, 30, 30) && dark(&f, 12, 12) && dark(&f, 33, 33));
+
+    // Unlinked, X and Y scale apart: flipped horizontally around the
+    // center, at full height.
+    let mut layer = white(&s, 8.0, 8.0, 16.0, 56.0);
+    let t = &mut layer.compositing.transform;
+    (t.scale_x, t.scale_y, t.scale_linked) = (-1.0, 1.0, false);
+    let f = render(&gpu, &mut compositor, &s, &mut [layer]);
+    assert!(lit(&f, 52, 12) && lit(&f, 52, 52) && dark(&f, 12, 12));
 }
 
 #[test]
@@ -253,7 +262,7 @@ fn unclipped_layers_keep_content_from_outside_the_canvas() {
         // lands at x 51..61, y 28..36.
         let mut layer = white(&s, 70.0, 24.0, 90.0, 40.0);
         layer.compositing.clip = clip;
-        layer.compositing.transform.scale = 0.5;
+        layer.compositing.transform.set_scale(0.5);
         pixel(&render(&gpu, compositor, &s, &mut [layer]), 56, 32)[0]
     };
     assert!(probe(false, &mut compositor) > 200);

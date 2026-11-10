@@ -14,12 +14,41 @@ pub const FORMAT: &str = "mvs-project";
 
 /// The schema version this build writes. Bumping it means adding a migration
 /// to [`MIGRATIONS`] and a fixture (guardrail #15).
-pub const CURRENT_VERSION: u32 = 1;
+pub const CURRENT_VERSION: u32 = 2;
 
 type Migration = fn(&mut Map<String, Value>) -> Result<(), String>;
 
 /// `MIGRATIONS[i]` turns version `i + 1` into version `i + 2`.
-const MIGRATIONS: [Migration; CURRENT_VERSION as usize - 1] = [];
+const MIGRATIONS: [Migration; CURRENT_VERSION as usize - 1] = [v1_to_v2];
+
+/// v2 splits the transform's uniform `scale` into `scale_x` and `scale_y`,
+/// linked, and a modulator on `scale` moves to `scale_x`, which Y follows.
+fn v1_to_v2(map: &mut Map<String, Value>) -> Result<(), String> {
+    const OLD: &str = "compositing.transform.scale";
+    let Some(Value::Array(layers)) = map.get_mut("layers") else {
+        return Ok(());
+    };
+    for layer in layers.iter_mut().filter_map(Value::as_object_mut) {
+        let transform = layer
+            .get_mut("compositing")
+            .and_then(Value::as_object_mut)
+            .and_then(|c| c.get_mut("transform"))
+            .and_then(Value::as_object_mut);
+        if let Some(t) = transform
+            && let Some(scale) = t.remove("scale")
+        {
+            t.insert("scale_x".into(), scale.clone());
+            t.insert("scale_y".into(), scale);
+        }
+        let modulation = layer.get_mut("modulation").and_then(Value::as_object_mut);
+        if let Some(m) = modulation
+            && let Some(modulator) = m.remove(OLD)
+        {
+            m.insert(format!("{OLD}_x"), modulator);
+        }
+    }
+    Ok(())
+}
 
 /// A loaded project, with anything the user should be told about.
 #[derive(Debug)]
@@ -260,7 +289,7 @@ mod tests {
     fn format_and_version_come_first() {
         let text = to_json(&sample());
         assert!(
-            text.starts_with("{\n  \"format\": \"mvs-project\",\n  \"version\": 1,\n"),
+            text.starts_with("{\n  \"format\": \"mvs-project\",\n  \"version\": 2,\n"),
             "{text}"
         );
         assert!(text.contains("\"out\": null"), "{text}");
@@ -277,9 +306,9 @@ mod tests {
 
     #[test]
     fn newer_version_is_refused() {
-        let text = to_json(&sample()).replace("\"version\": 1", "\"version\": 2");
+        let text = to_json(&sample()).replace("\"version\": 2", "\"version\": 3");
         let err = from_json(&text).unwrap_err();
-        assert!(matches!(err, LoadError::TooNew { version: 2 }));
+        assert!(matches!(err, LoadError::TooNew { version: 3 }));
         assert!(err.to_string().contains("newer version"));
     }
 
@@ -336,6 +365,23 @@ mod tests {
         assert_eq!(p.next_layer_id, 5, "counter starts above existing IDs");
         assert!(p.layers[0].enabled);
         assert_eq!(p.layers[0].compositing.opacity, 1.0);
+    }
+
+    #[test]
+    fn v1_scale_becomes_linked_x_and_y() {
+        let loaded = from_json(
+            r#"{"format": "mvs-project", "version": 1, "layers": [
+                {"id": 1, "content": {"type": "image", "path": "a.png"},
+                 "compositing": {"transform": {"scale": -0.5}},
+                 "modulation": {"compositing.transform.scale": {}}}]}"#,
+        )
+        .unwrap();
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        let layer = &loaded.project.layers[0];
+        let t = &layer.compositing.transform;
+        assert_eq!((t.scale_x, t.scale_y, t.scale_linked), (-0.5, -0.5, true));
+        let paths: Vec<_> = layer.modulation.keys().collect();
+        assert_eq!(paths, ["compositing.transform.scale_x"]);
     }
 
     #[test]

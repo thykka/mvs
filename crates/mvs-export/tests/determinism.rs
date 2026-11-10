@@ -111,7 +111,7 @@ fn project() -> Project {
         ..Timing::default()
     };
     top.compositing.blend = BlendMode::Screen;
-    top.compositing.transform.scale = 0.6;
+    top.compositing.transform.set_scale(0.6);
     top.compositing.transform.rotation = 15.0;
     let swing = Lfo {
         shape: Shape::Triangle,

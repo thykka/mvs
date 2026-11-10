@@ -214,7 +214,8 @@ impl Layer {
             c.opacity,
             tr.x,
             tr.y,
-            tr.scale,
+            tr.scale_x,
+            tr.scale_y,
             tr.rotation,
             tr.anchor_x,
             tr.anchor_y,
@@ -313,7 +314,13 @@ pub enum BlendMode {
 pub struct Transform {
     pub x: f64,
     pub y: f64,
-    pub scale: f64,
+    pub scale_x: f64,
+    /// Ignored while `scale_linked` is on: Y then follows X.
+    pub scale_y: f64,
+    /// Scale Y follows scale X, so the layer keeps its aspect ratio. Commands
+    /// that change the link also set `scale_y` to `scale_x`, so turning it
+    /// off doesn't make the layer jump.
+    pub scale_linked: bool,
     /// Degrees.
     pub rotation: f64,
     pub anchor_x: f64,
@@ -325,11 +332,31 @@ impl Default for Transform {
         Self {
             x: 0.0,
             y: 0.0,
-            scale: 1.0,
+            scale_x: 1.0,
+            scale_y: 1.0,
+            scale_linked: true,
             rotation: 0.0,
             anchor_x: 0.5,
             anchor_y: 0.5,
         }
+    }
+}
+
+impl Transform {
+    /// The scale that applies on each axis: `[x, y]`.
+    pub fn scale(&self) -> [f64; 2] {
+        let y = if self.scale_linked {
+            self.scale_x
+        } else {
+            self.scale_y
+        };
+        [self.scale_x, y]
+    }
+
+    /// Sets a uniform scale on both axes.
+    pub fn set_scale(&mut self, scale: f64) {
+        self.scale_x = scale;
+        self.scale_y = scale;
     }
 }
 
