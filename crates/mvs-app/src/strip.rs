@@ -26,9 +26,11 @@ use crate::timeline::{
 };
 
 const WAVE_HEIGHT: f32 = 64.0;
-/// Gridline and bar number grays, drawn opaque over the waveform.
-const BAR_LINE_GRAY: u8 = 160;
-const BEAT_LINE_GRAY: u8 = 95;
+/// Gridlines: mid-gray (#808080) at these opacities, over the waveform.
+// TODO(ui): make the grid colors app settings.
+const BAR_LINE_ALPHA: f32 = 0.5;
+const BEAT_LINE_ALPHA: f32 = 0.3;
+/// Bar numbers, opaque on a small dark backing.
 const LABEL_GRAY: u8 = 210;
 const ROW_HEIGHT: f32 = 16.0;
 /// How close to an in/out edge, in pixels, a press grabs it.
@@ -196,18 +198,18 @@ impl Strip {
             }
         }
 
-        // Gridlines and bar numbers go over the waveform, in solid grays
-        // (not translucent), so they stay visible against it.
+        // Gridlines and bar numbers go over the waveform, so they stay
+        // visible against a busy one.
         for line in grid_lines(&view, width, &grid) {
             let x = x_of(line.t);
-            let gray = match line.kind {
-                LineKind::Bar => BAR_LINE_GRAY,
-                LineKind::Beat => BEAT_LINE_GRAY,
+            let alpha = match line.kind {
+                LineKind::Bar => BAR_LINE_ALPHA,
+                LineKind::Beat => BEAT_LINE_ALPHA,
             };
             painter.vline(
                 x,
                 rect.y_range(),
-                egui::Stroke::new(1.0, egui::Color32::from_gray(gray)),
+                egui::Stroke::new(1.0, egui::Color32::from_gray(128).gamma_multiply(alpha)),
             );
             if let Some(n) = line.label {
                 let galley = painter.layout_no_wrap(
