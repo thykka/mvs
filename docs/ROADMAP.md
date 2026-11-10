@@ -59,20 +59,20 @@ Each phase begins with a short design interview, and its results are written int
 
 ## Future ideas
 
-Unscheduled ideas:
-- State snapshots for instant, accurate seeks in stateful scripts
-- A built-in code editor
-- Animated text (typewriter, per-letter motion)
-- AI outpainting for background images
-- Opening an audio file (rather than a project) creates a text layer from the song's artist and title metadata, when both are present
-- Publish the project under a copyleft license (GPL-3.0 or similar): check what that needs, such as dependency license compatibility (e.g. via `cargo deny`), a LICENSE file, headers and attribution for bundled assets
-- Optional nearest-neighbour filtering per layer (for pixel art)
+Unscheduled ideas, roughly from least to most effort:
 - Document the implemented features in README.md, with sections on keyboard shortcuts and command-line arguments
+- Optional nearest-neighbour filtering per layer (for pixel art)
+- Publish the project under a copyleft license (GPL-3.0 or similar): check what that needs, such as dependency license compatibility (e.g. via `cargo deny`), a LICENSE file, headers and attribution for bundled assets
+- Report export progress to the OS, so Windows shows it on the taskbar button
+- A global option for the format of timing values (bars, timecode, seconds)
+- Picking font files for text layers in the UI (the model and renderer already support them)
+- Option to show the preview at a fixed size independent of the window, with pixels 1:1 to the output size
+- Opening an audio file (rather than a project) creates a text layer from the song's artist and title metadata, when both are present
+- Adding several images at once, and dropping files onto the window to add layers
+- Text layer letter spacing that can be changed and animated
 - UI for project-wide settings (decided so far: [spec](features/layer-list-inspector.md#later-project-settings))
 - Multi-select in the layer list, with batch editing of the selected layers' parameters; picking layers on the canvas
-- Picking font files for text layers in the UI (the model and renderer already support them)
-- Adding several images at once, and dropping files onto the window to add layers
-- A global option for the format of timing values (bars, timecode, seconds)
-- Option to show the preview at a fixed size independent of the window, with pixels 1:1 to the output size
 - Effect layers: apply one or more effects to everything composited below, like an adjustment layer in Photoshop
-- Text layer letter spacing that can be changed and animated
+- Animated text (typewriter, per-letter motion)
+- A built-in code editor
+- State snapshots for instant, accurate seeks in stateful scripts
