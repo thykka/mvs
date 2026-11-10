@@ -109,6 +109,20 @@ struct Unit {
     suffix: &'static str,
     decimals: usize,
     speed: f64,
+    /// Ctrl-drag moves in steps of this size (in display units), faster.
+    coarse: Option<f64>,
+}
+
+/// A Ctrl-drag moves this many coarse steps per pixel.
+const COARSE_STEPS_PER_PX: f64 = 0.25;
+
+/// A Ctrl-dragged value: the nearest multiple of `step`, kept in `range`.
+pub fn coarse_value(v: f64, step: f64, range: Option<&RangeInclusive<f64>>) -> f64 {
+    let snapped = (v / step).round() * step;
+    match range {
+        Some(r) => snapped.clamp(*r.start(), *r.end()),
+        None => snapped,
+    }
 }
 
 const PERCENT: Unit = Unit {
@@ -116,24 +130,28 @@ const PERCENT: Unit = Unit {
     suffix: " %",
     decimals: 1,
     speed: 0.5,
+    coarse: None,
 };
 const DEGREES: Unit = Unit {
     factor: 1.0,
     suffix: "°",
     decimals: 1,
     speed: 0.5,
+    coarse: None,
 };
 const UNITS: Unit = Unit {
     factor: 1.0,
     suffix: " u",
     decimals: 1,
     speed: 0.5,
+    coarse: Some(10.0),
 };
 const TIMES: Unit = Unit {
     factor: 1.0,
     suffix: "×",
     decimals: 2,
     speed: 0.01,
+    coarse: None,
 };
 
 /// Option lists for the dropdowns: the serde names of each enum's variants.
@@ -460,15 +478,27 @@ impl Fields<'_> {
         self.row(ui, label, Some(path), |f, ui| {
             let stored = f.get(path).as_f64().unwrap_or_default();
             let mut shown = stored * unit.factor;
+            let coarse = unit.coarse.filter(|_| ui.input(|i| i.modifiers.command));
+            let speed = coarse.map_or(unit.speed, |step| step * COARSE_STEPS_PER_PX);
             let mut drag = egui::DragValue::new(&mut shown)
-                .speed(unit.speed)
+                .speed(speed)
                 .max_decimals(unit.decimals)
                 .suffix(unit.suffix)
                 .clamp_existing_to_range(false);
-            if let Some(r) = &range {
-                drag = drag.range(r.start() * unit.factor..=r.end() * unit.factor);
+            let shown_range = range
+                .as_ref()
+                .map(|r| r.start() * unit.factor..=r.end() * unit.factor);
+            if let Some(r) = &shown_range {
+                drag = drag.range(r.clone());
             }
-            let resp = ui.add(drag).on_hover_text("Drag, or double-click to type");
+            let hint = match unit.coarse {
+                Some(step) => format!("Drag (Ctrl: steps of {step}), or double-click to type"),
+                None => "Drag, or double-click to type".to_owned(),
+            };
+            let resp = ui.add(drag).on_hover_text(hint);
+            if let Some(step) = coarse.filter(|_| resp.dragged() && resp.changed()) {
+                shown = coarse_value(shown, step, shown_range.as_ref());
+            }
             let value = shown / unit.factor;
             f.drag_edits(&resp, path, value.is_finite().then(|| value.into()));
         });
@@ -892,6 +922,16 @@ mod tests {
             panic!("not an image");
         };
         assert_eq!(img.fit, Fit::Contain);
+    }
+
+    #[test]
+    fn coarse_drags_snap_to_steps_in_range() {
+        assert_eq!(coarse_value(13.7, 10.0, None), 10.0);
+        assert_eq!(coarse_value(15.0, 10.0, None), 20.0);
+        assert_eq!(coarse_value(-26.0, 10.0, None), -30.0);
+        // A text size can't reach 0: the range's end wins.
+        assert_eq!(coarse_value(3.0, 10.0, Some(&(1.0..=2000.0))), 1.0);
+        assert_eq!(coarse_value(2004.0, 10.0, Some(&(1.0..=2000.0))), 2000.0);
     }
 
     #[test]
