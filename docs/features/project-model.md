@@ -40,7 +40,7 @@ One plain-data project model that all other features read, saved as human-readab
   "padding": { "head": 0.0, "tail": 0.0 },
   "tempo": { "bpm": 120.0, "first_beat": 0.0, "beats_per_bar": 4 },
   "analysis": { "bass_mid_hz": 250.0, "mid_treble_hz": 4000.0 },
-  "export": { "encoder": "nvenc" },
+  "export": { "encoder": "nvenc", "quality": "high" },
   "next_layer_id": 2,
   "layers": [
     {

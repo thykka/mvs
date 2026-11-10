@@ -125,7 +125,7 @@ The model leaves room for later layer types (video clips) and keyframed paramete
 
 ## Export
 
-- **Video:** H.264 on the GPU (NVENC) by default, at about 40 Mbps for 1080p30 and 60 Mbps for 60 fps. x264 on the CPU is available as a "max quality" option.
+- **Video:** H.264 on the GPU (NVENC) by default, or x264 on the CPU. A quality setting (Standard, High, Maximum) picks a constant-quality target, capped at 60 Mbps (90 Mbps above 30 fps), so simple content stays small. It replaced a fixed ~40 Mbps target, which made huge files for still images (decided 2026-11-10).
 - **Audio:** MP3 sources are copied into the MP4 unchanged. FLAC sources are encoded as AAC-LC at 384 kbps.
 
 ## MVP UI

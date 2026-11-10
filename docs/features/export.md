@@ -13,7 +13,8 @@ Render the whole project, frame by frame, into an MP4 ready for YouTube. The res
 - **Output path:** defaults to `<project name>.mp4` next to the project file.
 - **Encoder:**
   - NVENC (default when available)
-  - x264 "max quality"
+  - x264 (CPU, slower)
+- **Quality:** Standard, High (default) or Maximum, a constant-quality target for either encoder. Still or simple content stays small, and busy content gets more bits, up to a cap.
 - **Info:** resolution and fps (from the project), duration, and the planned audio handling.
 - **ffmpeg is detected at startup** from settings or PATH, with `ffmpeg -encoders` checked for `h264_nvenc`. If NVENC isn't available, x264 is preselected and the dialog says why.
 
@@ -40,9 +41,18 @@ Built by a pure function, `ffmpeg_args(settings) -> Vec<String>`:
 -g {fps/2} -bf 2 -movflags +faststart
 ```
 
-- **Encoders:**
-  - NVENC: `-c:v h264_nvenc -preset p7 -tune hq -rc vbr -b:v 40M -maxrate 60M -bufsize 80M -profile:v high`, using 60M/90M/120M at fps > 30.
-  - x264: `-c:v libx264 -preset slow -crf 16 -profile:v high`.
+- **Encoders**, where `{q}` comes from the quality setting:
+  - NVENC: `-c:v h264_nvenc -preset p7 -tune hq -rc vbr -cq {q} -b:v 0 -maxrate 60M -bufsize 80M -profile:v high`, capped at 90M/120M at fps > 30. `-b:v 0` removes the default average-bitrate target, so only the quality target and the cap apply.
+  - x264: `-c:v libx264 -preset slow -crf {q} -profile:v high`.
+- **Quality levels:**
+
+  | Quality | NVENC `-cq` | x264 `-crf` |
+  |---|---|---|
+  | Standard | 23 | 20 |
+  | High (default) | 19 | 18 |
+  | Maximum | 15 | 16 |
+
+  Measured with x264 at 1080p30: a still image takes about 0.3–0.4 Mbit/s at any level (21 MB for 8 minutes at High), and busy generated content (`testsrc2`) takes 8.4 / 9.9 / 11.3 Mbit/s. This replaced a fixed 40 Mbit/s average target, which spent about 0.5 GB on an 8-minute still image.
 - **Audio**, using `-map` so ffmpeg never guesses:
   - **MP3 source with no head padding:** `-i track.mp3 -c:a copy`. The original stream is copied unchanged.
   - **FLAC source, or any source with head padding:** `-c:a aac -b:a 384k`, plus an `adelay={head_ms}:all=1` filter for padding. Padding forces a re-encode because a copied stream can't be shifted reliably.
@@ -57,7 +67,7 @@ Decided while building it (`crates/mvs-export`, the dialog in `crates/mvs-app/sr
 - **A copied MP3 isn't cut with `-t`,** so it stays bit-identical. Its last packet (the end of the song plus encoder padding) can outlast the video by up to one MP3 frame (26 ms at 44.1 kHz). Encoded audio is cut with `-t N/fps`.
 - **NVENC detection also test-encodes:** ffmpeg builds list `h264_nvenc` without an NVIDIA GPU or driver, so `ffmpeg -encoders` alone isn't enough. A 0.1 s encode of a generated image decides.
 - **A failed export also deletes its partial file,** like Cancel.
-- **The encoder choice is saved in the project** (`export.encoder`, undoable) when the user had a choice; x264 forced by missing NVENC isn't saved.
+- **The encoder and quality are saved in the project** (`export.encoder`, `export.quality`, one undo step) when export starts; x264 forced by missing NVENC isn't saved.
 - **ffmpeg comes from PATH** until app settings exist (`project-model.md`).
 - The export runs on the app's wgpu device, with its own compositor; the preview stops rendering meanwhile.
 - `cargo run --release -p mvs-export --example export -- project.mvs.json out.mp4 [x264|nvenc]` exports without the app.
