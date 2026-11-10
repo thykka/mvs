@@ -28,6 +28,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::thread;
 
+use mvs_core::modulation::{AudioFeature, AudioFeatures};
 use mvs_core::project::{Analysis as Crossovers, Project};
 use mvs_core::time::{frame_count, frame_time};
 use realfft::num_complex::Complex;
@@ -394,6 +395,28 @@ impl AnalysisTrack {
     }
 }
 
+impl AudioFeatures for AnalysisTrack {
+    fn feature(&self, n: u64, feature: &AudioFeature) -> f64 {
+        let f = self.get(n);
+        f64::from(match *feature {
+            AudioFeature::Rms => f.rms,
+            AudioFeature::Bass => f.bass,
+            AudioFeature::Mid => f.mid,
+            AudioFeature::Treble => f.treble,
+            AudioFeature::Band { lo_hz, hi_hz } => spectrum_mean(&f.spectrum, lo_hz, hi_hz),
+        })
+    }
+}
+
+/// The mean of the log-spectrum bands that overlap `lo_hz…hi_hz`; 0 when
+/// none does.
+pub fn spectrum_mean(spectrum: &[f32; SPECTRUM_BANDS], lo_hz: f64, hi_hz: f64) -> f32 {
+    let (sum, count) = (0..SPECTRUM_BANDS)
+        .filter(|&i| spectrum_band_edge(i) < hi_hz && spectrum_band_edge(i + 1) > lo_hz)
+        .fold((0.0, 0), |(s, c), i| (s + spectrum[i], c + 1));
+    if count == 0 { 0.0 } else { sum / count as f32 }
+}
+
 /// An analysis running on background threads. Poll it from the UI. Dropping
 /// the job cancels it. Start a new job whenever the audio or the
 /// [`AnalysisParams`] change.
@@ -614,5 +637,39 @@ mod tests {
         project.padding.tail = 0.5;
         let p = AnalysisParams::for_project(&project, 2.0);
         assert_eq!((p.fps, p.head, p.frames), (30, 1.0, 105));
+    }
+
+    #[test]
+    fn band_feature_is_the_mean_of_overlapping_log_bands() {
+        let mut spectrum = [0.0; SPECTRUM_BANDS];
+        spectrum[10] = 0.6;
+        spectrum[11] = 0.2;
+        // Exactly bands 10 and 11.
+        let (lo, hi) = (spectrum_band_edge(10), spectrum_band_edge(12));
+        assert!((spectrum_mean(&spectrum, lo, hi) - 0.4).abs() < 1e-6);
+        // A range inside band 10 overlaps only it.
+        let mid = (spectrum_band_edge(10) + spectrum_band_edge(11)) / 2.0;
+        assert_eq!(spectrum_mean(&spectrum, mid, mid + 0.01), 0.6);
+        assert_eq!(spectrum_mean(&spectrum, 30_000.0, 40_000.0), 0.0);
+
+        let track = AnalysisTrack {
+            params: params(1),
+            frames: vec![FrameFeatures {
+                spectrum,
+                bass: 0.25,
+                ..FrameFeatures::default()
+            }],
+        };
+        assert_eq!(track.feature(0, &AudioFeature::Bass), 0.25);
+        let band = AudioFeature::Band {
+            lo_hz: lo,
+            hi_hz: hi,
+        };
+        assert!((track.feature(0, &band) - 0.4).abs() < 1e-6);
+        assert_eq!(
+            track.feature(5, &AudioFeature::Bass),
+            0.0,
+            "silence past the end"
+        );
     }
 }
