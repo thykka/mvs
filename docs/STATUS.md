@@ -8,7 +8,6 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
-- Layer list on Windows: Add image's file dialog and the native-size scale of a second image, and the font family `error` against real installed fonts. Under Xvfb, select, Ctrl+↑, Ctrl+D, drag reorder, rename and undo were checked by eye.
 
 - Export: a YouTube upload, and the NVENC quality levels on busy content (needs modulation or scripts to animate anything beyond fades).
 - Text: a WOFF2 file, and how long the first text frame takes on Windows. A first try on Windows once showed no text and wasn't reproduced; the cause is unknown (likely the playhead before the fade-in, or an older build), so look again if it recurs.

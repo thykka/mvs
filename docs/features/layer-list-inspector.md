@@ -107,6 +107,7 @@ The #7 undo property test already covers the commands the UI issues. The impleme
   - The `error` label: an image's reason comes from `ImageCache::error` (no file, or the decode error); a text family is checked against `families::Families`, the background scan of `mvs_render::text::installed_families()`, which the text inspector's dropdown will reuse. No error shows until the scan is done.
   - The image size for the native-size scale comes from `mvs_render::image::dimensions` (header only). If the header can't be read, the layer is added at 100 % with a message.
   - The panel is 360 px wide by default (200–600) and holds only the list until the inspector lands.
+  - Checked by eye under Xvfb, then by the user on Windows (2026-11-10): Add image's dialog, a second image at its pixel size, the font family `error`, and the other list actions.
 
 ## Later: project settings
 
