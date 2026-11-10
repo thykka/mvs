@@ -7,7 +7,8 @@
 //! GPU side is [`compositor::Compositor`], with headless devices from
 //! [`gpu::Gpu`] and readback in [`readback`]. Image layers: decoding and mips
 //! in [`image`], fitting in [`fit`], drawing in [`image_layer`]. Text layers: layout and
-//! rasterization in [`text`], drawing in [`text_layer`].
+//! rasterization in [`text`], drawing in [`text_layer`]. Script layers: their
+//! workers in [`scripts`], vector-mode drawing in [`vector`].
 
 pub mod color;
 pub mod compositor;
@@ -24,6 +25,7 @@ pub mod scripts;
 pub mod text;
 pub mod text_layer;
 pub mod units;
+pub mod vector;
 
 pub use compositor::{Compositor, FrameSettings, LayerInput};
 pub use pipeline::{FramePipeline, MediaSource, Scene};

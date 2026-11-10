@@ -25,6 +25,7 @@ use mvs_script::worker::{Job, Outcome, PREVIEW_WATCHDOG, Reply, Worker};
 
 use crate::pipeline::Scene;
 use crate::units::{PreviewScale, RenderSize};
+use crate::vector::DrawId;
 
 /// Resimulation steps at most this many frames per [`ScriptLayers::step`],
 /// so the preview stays responsive and can show progress.
@@ -81,6 +82,14 @@ struct Resim {
     modulation: ModulationState,
 }
 
+/// A layer's latest good draw.
+#[derive(Clone, Debug)]
+pub struct Drawn {
+    pub list: Arc<DrawList>,
+    /// Its frame, and which fresh start of the script it belongs to.
+    pub id: DrawId,
+}
+
 struct ScriptLayer {
     worker: Option<Worker>,
     seed: u64,
@@ -96,7 +105,9 @@ struct ScriptLayer {
     resim: Option<Resim>,
     /// The last good draw, with its frame. Kept when the layer freezes, so
     /// its last good frame stays on screen.
-    drawn: Option<(u64, DrawList)>,
+    drawn: Option<Drawn>,
+    /// Changes on every fresh start (see [`DrawId::epoch`]).
+    epoch: u64,
     /// State changed since `drawn`.
     dirty: bool,
 }
@@ -113,6 +124,7 @@ impl ScriptLayer {
             start_as: None,
             resim: None,
             drawn: None,
+            epoch: 0,
             dirty: true,
         }
     }
@@ -156,6 +168,8 @@ pub struct ScriptLayers {
     options: Options,
     /// Bumped whenever anything a frame shows of a script may have changed.
     version: u64,
+    /// The source of epochs and draw serials.
+    serial: u64,
 }
 
 impl Default for ScriptLayers {
@@ -176,6 +190,7 @@ impl ScriptLayers {
             watchdog,
             options,
             version: 0,
+            serial: 0,
         }
     }
 
@@ -189,8 +204,8 @@ impl ScriptLayers {
     }
 
     /// The draw list a layer shows, for tests and the vector renderer.
-    pub fn drawn(&self, id: LayerId) -> Option<&DrawList> {
-        self.layers.get(&id)?.drawn.as_ref().map(|(_, d)| d)
+    pub fn drawn(&self, id: LayerId) -> Option<&Drawn> {
+        self.layers.get(&id)?.drawn.as_ref()
     }
 
     /// Every layer's problem, as `layer name: problem`, in layer order.
@@ -316,6 +331,8 @@ impl ScriptLayers {
                 s.last = None;
                 s.resim = None;
                 s.drawn = None;
+                self.serial += 1;
+                s.epoch = self.serial;
             }
             s.sent = Some(source.clone());
             let job = Job::Load {
@@ -401,6 +418,10 @@ impl ScriptLayers {
                     }
                 },
             };
+            if let Some(Job::Run { restart: true, .. }) = &job {
+                self.serial += 1;
+                s.epoch = self.serial;
+            }
             if let (Some(job), Some(w)) = (job, &mut s.worker) {
                 w.submit(job);
                 running.push(layer.id);
@@ -454,7 +475,7 @@ impl ScriptLayers {
             };
             let visible = layer.enabled && layer.timing.is_visible(t, scene.end);
             let current = s.last == Some(n) && s.resim.is_none();
-            let stale = s.dirty || s.drawn.as_ref().is_none_or(|(f, _)| *f != n);
+            let stale = s.dirty || s.drawn.as_ref().is_none_or(|d| d.id.frame != n);
             if !(s.runnable() && visible && current && stale) {
                 continue;
             }
@@ -471,7 +492,18 @@ impl ScriptLayers {
                 Some(Ok(Reply { result, log })) => {
                     s.push_log(log);
                     match result {
-                        Ok(Outcome::Drew(list)) => s.drawn = Some((n, list)),
+                        Ok(Outcome::Drew(list)) => {
+                            self.serial += 1;
+                            let id = DrawId {
+                                epoch: s.epoch,
+                                frame: n,
+                                serial: self.serial,
+                            };
+                            s.drawn = Some(Drawn {
+                                list: Arc::new(list),
+                                id,
+                            });
+                        }
                         Ok(_) => {}
                         Err(e) => s.view.error = Some(e),
                     }

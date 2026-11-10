@@ -11,6 +11,7 @@ use crate::color;
 use crate::geometry::LayerSpace;
 use crate::image_layer::ImagePipeline;
 use crate::text_layer::TextPipeline;
+use crate::vector::VectorPipeline;
 
 /// Layer textures: RGBA16F, premultiplied alpha.
 pub const LAYER_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -24,6 +25,7 @@ pub struct DrawContext<'a> {
     pub fill: &'a FillPipeline,
     pub image: &'a ImagePipeline,
     pub text: &'a TextPipeline,
+    pub vector: &'a VectorPipeline,
 }
 
 /// A layer texture to draw into, already cleared to transparent.
@@ -108,7 +110,7 @@ impl LayerContent for Fill {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct FillVertex {
     /// Normalized device coordinates.
     pub pos: [f32; 2],

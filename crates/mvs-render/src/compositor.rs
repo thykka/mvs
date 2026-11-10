@@ -18,6 +18,7 @@ use crate::geometry::{self, LayerSpace};
 use crate::image_layer::ImagePipeline;
 use crate::text_layer::TextPipeline;
 use crate::units::{PreviewScale, RenderSize};
+use crate::vector::VectorPipeline;
 
 /// The accumulator's format: RGBA16F, premultiplied alpha.
 pub const ACCUMULATOR_FORMAT: wgpu::TextureFormat = LAYER_FORMAT;
@@ -141,7 +142,8 @@ pub(crate) fn create_texture(
         format,
         usage: wgpu::TextureUsages::RENDER_ATTACHMENT
             | wgpu::TextureUsages::TEXTURE_BINDING
-            | wgpu::TextureUsages::COPY_SRC,
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     })
 }
@@ -271,6 +273,7 @@ pub struct Compositor {
     fill: FillPipeline,
     image: ImagePipeline,
     text: TextPipeline,
+    vector: VectorPipeline,
     pool: TexturePool,
     canvas: Option<CanvasTargets>,
 }
@@ -326,6 +329,7 @@ impl Compositor {
             fill: FillPipeline::new(device),
             image: ImagePipeline::new(device),
             text: TextPipeline::new(device),
+            vector: VectorPipeline::new(device),
             pool: TexturePool::default(),
             canvas: None,
         }
@@ -370,6 +374,7 @@ impl Compositor {
             fill: &self.fill,
             image: &self.image,
             text: &self.text,
+            vector: &self.vector,
         };
 
         let mut current = 0;

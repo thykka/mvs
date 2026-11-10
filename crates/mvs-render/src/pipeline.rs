@@ -9,7 +9,8 @@
 //! and draws every frame in order; the preview steps the frames its tick
 //! plan asks for and draws the last.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mvs_audio::data::AudioData;
@@ -26,6 +27,7 @@ use crate::image_layer::{Image, ImageTexture};
 use crate::scripts::{ScriptLayers, ScriptView};
 use crate::text_layer::{Text, TextRenderer};
 use crate::units::PreviewScale;
+use crate::vector::{Persist, PersistCanvas, Vector};
 
 /// Loaded media files, by the path a layer stores. `None` while a file isn't
 /// loaded (or couldn't be); the layer is left out of the frame.
@@ -64,6 +66,8 @@ pub struct FramePipeline {
     /// Slew and average state, by layer and parameter.
     modulation: ModulationState,
     scripts: ScriptLayers,
+    /// `meta.persist` layers' canvases.
+    persisted: BTreeMap<LayerId, Arc<Mutex<PersistCanvas>>>,
 }
 
 impl FramePipeline {
@@ -77,6 +81,7 @@ impl FramePipeline {
             simulated: None,
             modulation: ModulationState::default(),
             scripts: ScriptLayers::default(),
+            persisted: BTreeMap::new(),
         }
     }
 
@@ -119,7 +124,7 @@ impl FramePipeline {
 
     /// The draw list a script layer shows.
     pub fn script_draw_list(&self, id: LayerId) -> Option<&DrawList> {
-        self.scripts.drawn(id)
+        self.scripts.drawn(id).map(|d| d.list.as_ref())
     }
 
     /// Reset: starts a script layer fresh at the current frame (on the next
@@ -185,6 +190,11 @@ impl FramePipeline {
             .map(|f| self.content_for(&project.layers[f.index], unit, scene.media))
             .collect();
         self.text.end_frame(project);
+        self.persisted.retain(|id, _| {
+            project
+                .layer(*id)
+                .is_some_and(|l| matches!(l.content, Content::Script(_)))
+        });
         let mut layers: Vec<LayerInput> = shown
             .iter()
             .zip(contents.iter_mut())
@@ -227,8 +237,23 @@ impl FramePipeline {
                         })?;
                 Some(Box::new(Text::new(texture, text)))
             }
-            // TODO(script): vector and pixel drawing of the draw list.
-            Content::Script(_) => None,
+            // TODO(script): pixel mode draws its buffer instead.
+            Content::Script(_) => {
+                let drawn = self.scripts.drawn(layer.id)?;
+                let persist = self
+                    .scripts
+                    .view(layer.id)
+                    .and_then(|v| v.info.as_ref())
+                    .is_some_and(|i| i.meta.persist)
+                    .then(|| Persist {
+                        canvas: self.persisted.entry(layer.id).or_default().clone(),
+                        id: drawn.id,
+                    });
+                Some(Box::new(Vector {
+                    list: drawn.list.clone(),
+                    persist,
+                }))
+            }
         }
     }
 }
