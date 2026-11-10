@@ -22,10 +22,11 @@ A log of mistakes made during development, so that recurring ones can be prevent
 ## Entries
 
 ### guardrails: pattern-matching guard was too broad
-- Count: 1
-- Seen: 2026-11-09 (`guardrails/skeleton`)
+- Count: 2
+- Seen: 2026-11-09 (`guardrails/skeleton`), 2026-11-10 (`ui/inspector-core`, twice)
 - What happened: the first version of the hook-bypass guard grepped the whole Bash command text, so it blocked a docs edit that only mentioned `--no-verify`. It was narrowed to inspect only git invocations.
-- Status: open
+- Second time: a read-only query of git's hooks-path setting (to see where the hooks live) was blocked as a bypass, though only setting it bypasses the hooks. `git rev-parse --git-path hooks` answered the same question. Then a Bash command that wrote this very entry through a heredoc and also ran `git commit` was blocked, because the entry's text named that setting: the guard still matches the whole command once any git invocation is in it.
+- Status: proposed (2026-11-10): match only the arguments of the git invocation itself, and block the hooks-path setting only when a value or `--unset` is given.
 
 ### workflow: retried an action the environment forbids
 - Count: 2
@@ -94,6 +95,12 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Count: 1
 - Seen: 2026-11-10 (`ui/inspector-core`)
 - What happened: checking undo by eye, the agent clicked the canvas and sent `xdotool key ctrl+z`, and nothing happened, though mouse clicks and drags worked. Xvfb runs without a window manager, so a click doesn't give the window keyboard focus. `xdotool windowfocus $(xdotool search --name mvs | head -1)` before the keys fixed it. `xdotool` isn't in the image (`apt-get install -y xdotool`).
+- Status: open
+
+### workflow: read one command's output as another's
+- Count: 1
+- Seen: 2026-11-10 (`ui/inspector-core`)
+- What happened: `git commit … && git push … | tail -6` printed "xtask: only markdown changed, skipping", and the agent took it for the pre-push hook skipping Tier 1 on a branch with code changes. It came from the docs commit's pre-commit hook (only `.md` staged); `tail` had cut off the pre-push's own output. Reading `branch_changes` in `xtask` and the hook scripts showed it. Run commits and pushes as separate commands, and don't `tail` a hook's output. (The container's `origin/main` was also stale until `git fetch origin main`. That was harmless here: a stale base only adds files to the diff.)
 - Status: open
 
 ### workflow: shell edit skipped rustfmt, commit refused
