@@ -99,3 +99,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - What happened: after rebasing the branch onto `main`, the agent added `git push --force-with-lease` of the feature branch to the merge command, to keep the remote branch in step. The auto-mode classifier denied the whole command as destructive, so nothing in it ran. The WORKFLOW merge flow never asks for that push: rebase, fast-forward `main`, push `main`, then delete the local branch (`git branch -D` once `git merge-base --is-ancestor` confirms it's in `main`). The stale remote branch is left for the user's cleanup.
 - Status: open
 
+
+### environment: long-running session's container predates the setup script
+- Count: 1
+- Seen: 2026-11-10 (rewriting commit authors on `main`)
+- What happened: the pre-push hook's Tier 1 build failed in `alsa-sys` (no ALSA headers). The "mvs" setup script already installs `libasound2-dev`, but this session's container was built before that line was added, and setup scripts don't rerun in a running container. Installing the script's packages by hand (`libasound2-dev libxkbcommon-x11-0`) fixed it. Before blaming the code for a build failure in a long-running session, compare the container with the current setup script (`get_environment`).
+- Status: open
