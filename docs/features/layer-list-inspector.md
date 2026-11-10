@@ -23,7 +23,7 @@ Build a project in the app instead of by hand: add, arrange, hide and remove lay
 
 - **Order:** the top row is the topmost layer (the last array element).
 - **Rows:** a `hide`/`show` text toggle · the name · a small grey type label (`image`, `text`, `script`) · `error` when the layer's media can't be used, with the reason as a tooltip (a missing image file, or a text layer's font family that isn't installed and falls back). No icons. The selected row is highlighted; hidden layers are dimmed. The toggle sets `enabled` with `SetParam`.
-- **Add image** and **Add text** are two buttons above the list. (They become a dropdown only when a later layer type runs out of space, by hand.) There's no Add script until the script runtime.
+- **Add image**, **Add text** and **Add script** are buttons above the list. (They become a dropdown only when a later layer type runs out of space, by hand.) Add script picks a `.lua` file (`script-runtime.md`).
   - **Where:** a new layer goes directly above the selected layer, or at the top when there's none, and becomes the selection.
   - **Add image** opens the file dialog (PNG, JPEG), one file at a time; cancelling adds nothing. The layer is named after the file stem (`bg` for `img/bg.png`) and covers the whole track.
     - If the project has no other image layer (disabled ones count; deleted ones don't), the fit is `cover`.
@@ -52,7 +52,7 @@ Build a project in the app instead of by hand: add, arrange, hide and remove lay
   - **clear** beside a nullable value sets it to null. **reset** beside every other value restores the model's default for that field, disabled when the value already is the default. Text labels, not icons. Name and media paths have neither.
   - Each numeric field of a modulatable parameter is built through one helper, which adds modulation's **mod** button and editor (`modulation.md`). Timing values are not modulatable.
 - **Image content:** fit, blur, dim, and the path shown read-only with **Replace…** (file dialog, one undo step; works for a missing file or a present one). A missing file shows the same `error` as the list row.
-- **Script content** (only from a hand-edited file for now): the common sections and the script path with Replace…. Params come with the script runtime.
+- **Script content**: the script path with Replace…, the seek mode, Reset, the runtime state, and the params the script declares (`script-runtime.md` → Implementation notes).
 
 ## 3. Time fields
 

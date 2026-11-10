@@ -154,3 +154,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-10 (merging `audio/device-recovery`)
 - What happened: the merge flow's `git checkout main && git pull --ff-only origin main` refused with "diverging branches". The session's local `main` had been created from `origin/main` when the container was cloned (`git reflog main`: 01:32), and `origin/main` had moved on 62 commits since. The clone is shallow (`--depth 50`), so git found no common ancestor and the two looked unrelated. `git fetch --unshallow origin main` then `git merge-base --is-ancestor <old main> origin/main` showed local `main` was only behind, so a fast-forward to `origin/main` lost nothing. In a cloud session, before fast-forwarding `main`, fetch `origin/main`, fast-forward local `main` to it first, and if git calls them diverged, deepen the history and check ancestry before touching either branch.
 - Status: open
+
+### tooling: a scripted text replacement silently matched nothing
+- Count: 2
+- Seen: 2026-11-10 (`script/runtime`), twice
+- What happened: the agent edited Rust files with Python `str.replace`, copying the old text from what it had written earlier. The PostToolUse hook had run rustfmt after the earlier Bash call and reflowed that text, so `replace` matched nothing and changed nothing, without an error. First a reflowed function signature in `draw.rs` (a compile error showed it), then the body of `Script::take_log`, which only a failing unit test revealed (the log of replaced Lua states was lost). Fix in the session: a small helper that refuses unless each old text occurs exactly once, used for every scripted edit after that.
+- Status: open → proposed to the user: a CLAUDE.md rule "Scripted edits must fail when the old text doesn't match exactly once (or use the Edit tool), since the rustfmt hook reflows Rust files after every Bash call."

@@ -32,7 +32,7 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `ui`: text inspector (searchable installed-family dropdown; the other text fields came with the inspector core) ([spec](features/layer-list-inspector.md#4-text-inspector))
 - [x] `timeline`: waveform strip with zoom, draggable in/out bars, beat/bar grid and the looping scrub snippet ([spec](features/timeline-strip.md))
 - [x] `modulation`: sources (audio features, tempo LFOs, seeded random) and the processing chain ([spec](features/modulation.md))
-- [ ] `script`: Lua runtime (sandbox, lifecycle, params → inspector, hot reload, error overlay, watchdog, seek modes) ([spec](features/script-runtime.md))
+- [x] `script`: Lua runtime (sandbox, lifecycle, params → inspector, hot reload, error overlay, watchdog, seek modes) ([spec](features/script-runtime.md))
 - [ ] `script`: vector mode API ([spec](features/script-drawing.md))
 - [ ] `script`: pixel mode API (palette, previous frame) ([spec](features/script-drawing.md))
 - [ ] `script`: library folder, per-project copies, "update from library" ([spec](features/script-runtime.md))
