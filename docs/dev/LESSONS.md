@@ -148,3 +148,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-10 (`audio/device-recovery`)
 - What happened: the audio device's retry timer used `Instant::now()` in `mvs-audio`, and the pre-commit clippy refused it (guardrail #3, `clippy.toml`). Wall-clock time is fine outside render and export, but it needs an explicit, commented `#[allow(clippy::disallowed_methods)]` on the smallest item. Check `clippy.toml`'s bans before reaching for time or hashing.
 - Status: open
+
+### workflow: merged onto a stale local `main` in a shallow clone
+- Count: 1
+- Seen: 2026-11-10 (merging `audio/device-recovery`)
+- What happened: the merge flow's `git checkout main && git pull --ff-only origin main` refused with "diverging branches". The session's local `main` had been created from `origin/main` when the container was cloned (`git reflog main`: 01:32), and `origin/main` had moved on 62 commits since. The clone is shallow (`--depth 50`), so git found no common ancestor and the two looked unrelated. `git fetch --unshallow origin main` then `git merge-base --is-ancestor <old main> origin/main` showed local `main` was only behind, so a fast-forward to `origin/main` lost nothing. In a cloud session, before fast-forwarding `main`, fetch `origin/main`, fast-forward local `main` to it first, and if git calls them diverged, deepen the history and check ancestry before touching either branch.
+- Status: open
