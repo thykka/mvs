@@ -1,0 +1,16 @@
+[package]
+name = "mvs-export"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+mvs-core.workspace = true
+mvs-render.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+mvs-audio.workspace = true
+
+[lints]
+workspace = true

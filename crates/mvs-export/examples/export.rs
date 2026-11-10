@@ -1,0 +1,78 @@
+//! Exports a project without the app, on a headless GPU:
+//! `cargo run --release -p mvs-export --example export -- project.mvs.json out.mp4 [x264|nvenc]`.
+//! Uses `ffmpeg` from PATH; without an encoder argument, NVENC if ffmpeg
+//! lists it, x264 otherwise.
+
+// Wall-clock time only reports how long the export took.
+#![allow(clippy::disallowed_methods)]
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
+
+use mvs_audio::decode::decode_file;
+use mvs_core::media_path;
+use mvs_core::project::{Encoder, file};
+use mvs_export::ffmpeg::detect;
+use mvs_export::job::{ExportJob, ExportRequest, Outcome};
+use mvs_render::gpu::Gpu;
+
+fn main() -> Result<(), String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [project_path, output, rest @ ..] = args.as_slice() else {
+        return Err("usage: export project.mvs.json out.mp4 [x264|nvenc]".into());
+    };
+    let project_path = std::path::absolute(project_path).map_err(|e| e.to_string())?;
+    let base_dir = project_path
+        .parent()
+        .unwrap_or(Path::new("."))
+        .to_path_buf();
+    let loaded = file::load_file(&project_path).map_err(|e| e.to_string())?;
+    for w in &loaded.warnings {
+        eprintln!("warning: {w}");
+    }
+    let project = loaded.project;
+
+    let audio_len = match &project.audio {
+        Some(a) => {
+            let path = media_path::resolve(&base_dir.to_string_lossy(), &a.path);
+            decode_file(Path::new(&path), &AtomicBool::new(false), |_| {})
+                .map_err(|e| e.to_string())?
+                .duration()
+        }
+        None => 0.0,
+    };
+    let ffmpeg = detect(Path::new("ffmpeg"))?;
+    let encoder = match rest.first().map(String::as_str) {
+        Some("x264") => Encoder::X264,
+        Some("nvenc") => Encoder::Nvenc,
+        Some(other) => return Err(format!("unknown encoder {other}")),
+        None if ffmpeg.nvenc => Encoder::Nvenc,
+        None => Encoder::X264,
+    };
+    let request = ExportRequest {
+        project,
+        base_dir,
+        audio_len,
+        output: PathBuf::from(output),
+        ffmpeg: ffmpeg.path,
+        encoder,
+    };
+    let gpu = Gpu::headless()?;
+    let start = Instant::now();
+    let job = ExportJob::spawn(gpu.device.clone(), gpu.queue.clone(), request);
+    let result = loop {
+        if let Some(result) = job.poll() {
+            break result;
+        }
+        eprint!("\r{} / {} frames", job.written(), job.frames());
+        std::thread::sleep(Duration::from_millis(200));
+    };
+    eprintln!();
+    let secs = start.elapsed().as_secs_f64();
+    match result? {
+        Outcome::Done => eprintln!("wrote {output} ({encoder:?}) in {secs:.1} s"),
+        Outcome::Cancelled => eprintln!("cancelled"),
+    }
+    Ok(())
+}

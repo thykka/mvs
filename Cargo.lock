@@ -1414,9 +1414,11 @@ dependencies = [
  "eframe",
  "mvs-audio",
  "mvs-core",
+ "mvs-export",
  "mvs-render",
  "mvs-script",
  "rfd",
+ "serde_json",
  "wgpu",
 ]
 
@@ -1437,6 +1439,16 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "mvs-export"
+version = "0.1.0"
+dependencies = [
+ "mvs-audio",
+ "mvs-core",
+ "mvs-render",
+ "wgpu",
 ]
 
 [[package]]

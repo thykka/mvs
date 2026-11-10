@@ -12,6 +12,7 @@ mvs-core = { path = "crates/mvs-core" }
 mvs-script = { path = "crates/mvs-script" }
 mvs-audio = { path = "crates/mvs-audio" }
 mvs-render = { path = "crates/mvs-render" }
+mvs-export = { path = "crates/mvs-export" }
 mlua = { version = "0.12", features = ["luajit", "vendored"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
