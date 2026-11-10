@@ -1,0 +1,602 @@
+//! The app shell (`features/preview-playback.md`): the preview canvas, the
+//! transport bar with the scrub waveform, the stats readout and the keyboard
+//! shortcuts. The layer list, inspector and timeline strip dock around it
+//! later.
+
+use std::path::{Path, PathBuf};
+
+use eframe::egui;
+use eframe::egui_wgpu::RenderState;
+use mvs_audio::analysis::{AnalysisJob, AnalysisParams, AnalysisTrack};
+use mvs_audio::decode::{DecodeJob, LoadedAudio};
+use mvs_audio::output::AudioOutput;
+use mvs_core::media_path;
+use mvs_core::project::{AudioRef, Document, Project, file};
+use mvs_core::time::{frame_at, frame_count, frame_time};
+use mvs_render::{PreviewScale, RenderSize};
+
+use crate::position::{bar_beat, beat_step, timecode};
+use crate::preview::{Preview, letterbox};
+use crate::stats::Stats;
+use crate::tick::{CATCH_UP_CAP, plan_tick};
+
+/// What the canvas texture currently shows. A new frame is rendered only when
+/// one of these changes.
+struct Shown {
+    frame: u64,
+    scale: PreviewScale,
+    project: Project,
+    /// The project end, which depends on the decoded audio's length.
+    end: f64,
+    texture: egui::TextureId,
+    size: RenderSize,
+}
+
+pub struct App {
+    doc: Document,
+    /// The `.mvs.json` file, once the project has one.
+    project_path: Option<PathBuf>,
+    /// The folder relative media paths resolve against: the project file's
+    /// folder, or the audio file's for a project not saved yet.
+    base_dir: PathBuf,
+    /// The text in the "Open" field.
+    open_field: String,
+
+    decode: Option<DecodeJob>,
+    loaded: Option<LoadedAudio>,
+    output: Option<AudioOutput>,
+    /// The padding last sent to the audio engine.
+    padding_sent: Option<(f64, f64)>,
+    analysis_job: Option<AnalysisJob>,
+    /// Parameters of the running job, or of `analysis` once it's done.
+    analysis_params: Option<AnalysisParams>,
+    // TODO(modulation): read audio features from the track.
+    analysis: Option<AnalysisTrack>,
+
+    /// The playhead when there's no audio output to keep it.
+    local_t: f64,
+    preview: Option<Preview>,
+    scale: PreviewScale,
+    /// The last simulated frame; `None` after a seek.
+    last_simulated: Option<u64>,
+    /// A seek made while playing. The audio clock reports it only from the
+    /// next audio callback, so until then the preview shows this frame
+    /// instead of the stale clock.
+    pending_seek: Option<u64>,
+    shown: Option<Shown>,
+    stats: Stats,
+    /// The last frame a scrub snippet was requested for.
+    scrub_frame: Option<u64>,
+
+    messages: Vec<String>,
+    title: String,
+}
+
+impl App {
+    /// Opens `path` (a `.mvs.json` project or an audio file), or starts an
+    /// empty project.
+    pub fn new(cc: &eframe::CreationContext, path: Option<PathBuf>) -> Self {
+        let mut app = Self {
+            doc: Document::new(Project::default()),
+            project_path: None,
+            base_dir: std::env::current_dir().unwrap_or_default(),
+            open_field: String::new(),
+            decode: None,
+            loaded: None,
+            output: None,
+            padding_sent: None,
+            analysis_job: None,
+            analysis_params: None,
+            analysis: None,
+            local_t: 0.0,
+            preview: cc.wgpu_render_state.as_ref().map(Preview::new),
+            scale: PreviewScale::default(),
+            last_simulated: None,
+            pending_seek: None,
+            shown: None,
+            stats: Stats::default(),
+            scrub_frame: None,
+            messages: Vec::new(),
+            title: String::new(),
+        };
+        if app.preview.is_none() {
+            app.messages
+                .push("No wgpu device: the preview canvas is off.".into());
+        }
+        if let Some(path) = path {
+            app.open(&path);
+        }
+        app
+    }
+
+    fn open(&mut self, path: &Path) {
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let is_project = path.to_string_lossy().ends_with(".mvs.json");
+        let project = if is_project {
+            match file::load_file(&path) {
+                Ok(loaded) => {
+                    self.messages = loaded.warnings.iter().map(|w| w.to_string()).collect();
+                    loaded.project
+                }
+                Err(e) => {
+                    self.messages = vec![format!("Couldn't open {}: {e}", path.display())];
+                    return;
+                }
+            }
+        } else {
+            // A new project around this audio file, saved next to it.
+            self.messages.clear();
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+            Project {
+                audio: name.map(|path| AudioRef { path }),
+                ..Project::default()
+            }
+        };
+        self.doc = Document::new(project);
+        self.project_path = is_project.then_some(path);
+        self.base_dir = dir;
+        self.loaded = None;
+        self.decode = None;
+        self.analysis_job = None;
+        self.analysis_params = None;
+        self.analysis = None;
+        self.padding_sent = None;
+        self.local_t = 0.0;
+        self.pending_seek = None;
+        self.seek_reset();
+        if let Some(audio) = &self.doc.project().audio {
+            let base = self.base_dir.to_string_lossy();
+            let resolved = media_path::resolve(&base, &audio.path);
+            self.decode = Some(DecodeJob::spawn(PathBuf::from(resolved)));
+        }
+    }
+
+    /// Ctrl+S: saves to the project file, or for a new project to
+    /// `<audio name>.mvs.json` next to the audio, never over an existing file.
+    fn save(&mut self) {
+        let path = match &self.project_path {
+            Some(p) => p.clone(),
+            None => {
+                let stem = self
+                    .doc
+                    .project()
+                    .audio
+                    .as_ref()
+                    .and_then(|a| Path::new(&a.path).file_stem())
+                    .map_or("untitled".into(), |s| s.to_string_lossy().into_owned());
+                let path = self.base_dir.join(format!("{stem}.mvs.json"));
+                if path.exists() {
+                    self.messages = vec![format!(
+                        "Not saved: {} already exists. Open it instead.",
+                        path.display()
+                    )];
+                    return;
+                }
+                path
+            }
+        };
+        match file::save_file(self.doc.project(), &path, Some(&self.base_dir)) {
+            Ok(written) => {
+                self.doc.mark_saved(written);
+                self.base_dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+                self.messages = vec![format!("Saved {}", path.display())];
+                self.project_path = Some(path);
+            }
+            Err(e) => self.messages = vec![format!("Couldn't save {}: {e}", path.display())],
+        }
+    }
+
+    fn poll_jobs(&mut self) {
+        if let Some(result) = self.decode.as_ref().and_then(DecodeJob::poll) {
+            self.decode = None;
+            match result {
+                Ok(loaded) => {
+                    if self.output.is_none() {
+                        match AudioOutput::open_default() {
+                            Ok(out) => self.output = Some(out),
+                            Err(e) => self.messages.push(format!("No audio output: {e}")),
+                        }
+                    }
+                    if let Some(out) = &self.output {
+                        out.load(loaded.audio.clone());
+                        self.padding_sent = None;
+                    }
+                    self.loaded = Some(loaded);
+                    self.seek_reset();
+                }
+                Err(e) => self.messages.push(format!("Couldn't load the audio: {e}")),
+            }
+        }
+        if let Some(result) = self.analysis_job.as_ref().and_then(AnalysisJob::poll) {
+            self.analysis_job = None;
+            match result {
+                Ok(track) => self.analysis = Some(track),
+                Err(e) => self.messages.push(format!("Audio analysis failed: {e}")),
+            }
+        }
+    }
+
+    /// Keeps the audio engine's padding and the analysis track in step with
+    /// the project.
+    fn sync_audio(&mut self) {
+        let Some(loaded) = &self.loaded else {
+            return;
+        };
+        let project = self.doc.project();
+        let padding = (project.padding.head, project.padding.tail);
+        if let Some(out) = &self.output
+            && self.padding_sent != Some(padding)
+        {
+            out.set_padding(padding.0, padding.1);
+            self.padding_sent = Some(padding);
+        }
+        let params = AnalysisParams::for_project(project, loaded.audio.duration());
+        if self.analysis_params.as_ref() != Some(&params) {
+            self.analysis = None;
+            self.analysis_job = Some(AnalysisJob::spawn(loaded.audio.clone(), params.clone()));
+            self.analysis_params = Some(params);
+        }
+    }
+
+    fn audio_len(&self) -> f64 {
+        self.loaded.as_ref().map_or(0.0, |l| l.audio.duration())
+    }
+
+    /// Project end in seconds.
+    fn project_end(&self) -> f64 {
+        self.doc.project().duration(self.audio_len())
+    }
+
+    fn last_frame(&self) -> u64 {
+        frame_count(self.project_end(), self.fps()).saturating_sub(1)
+    }
+
+    fn fps(&self) -> u32 {
+        self.doc.project().output.fps.max(1)
+    }
+
+    fn clock(&self) -> f64 {
+        self.output
+            .as_ref()
+            .filter(|_| self.loaded.is_some())
+            .map_or(self.local_t, AudioOutput::clock)
+    }
+
+    fn is_playing(&self) -> bool {
+        self.output.as_ref().is_some_and(AudioOutput::is_playing)
+    }
+
+    fn clock_frame(&self) -> u64 {
+        frame_at(self.clock(), self.fps()).min(self.last_frame())
+    }
+
+    /// Whether the audio clock has caught up with a seek made while playing.
+    fn seek_arrived(&self, pending: u64) -> bool {
+        !self.is_playing() || (pending..=pending + CATCH_UP_CAP).contains(&self.clock_frame())
+    }
+
+    fn current_frame(&self) -> u64 {
+        match self.pending_seek {
+            Some(p) if !self.seek_arrived(p) => p,
+            _ => self.clock_frame(),
+        }
+    }
+
+    fn toggle_play(&mut self) {
+        let Some(out) = self.output.as_ref().filter(|_| self.loaded.is_some()) else {
+            return;
+        };
+        if out.is_playing() {
+            out.pause();
+        } else {
+            out.play();
+        }
+    }
+
+    fn move_playhead(&mut self, t: f64, scrub: bool) {
+        let t = t.clamp(0.0, self.project_end());
+        match self.output.as_ref().filter(|_| self.loaded.is_some()) {
+            Some(out) if scrub => out.scrub(t),
+            Some(out) => out.seek(t),
+            None => self.local_t = t,
+        }
+    }
+
+    /// A seek: stateful layers follow their seek mode.
+    fn seek(&mut self, t: f64, scrub: bool) {
+        self.move_playhead(t, scrub);
+        if self.is_playing() {
+            let t = t.clamp(0.0, self.project_end());
+            self.pending_seek = Some(frame_at(t, self.fps()).min(self.last_frame()));
+        }
+        self.seek_reset();
+    }
+
+    fn seek_reset(&mut self) {
+        self.last_simulated = None;
+    }
+
+    fn seek_frame(&mut self, n: u64) {
+        self.seek(frame_time(n, self.fps()), false);
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        use egui::{Key, Modifiers};
+        let pressed = |m: Modifiers, k: Key| ctx.input_mut(|i| i.consume_key(m, k));
+        let shift = Modifiers::SHIFT;
+        let cmd_shift = Modifiers::COMMAND | Modifiers::SHIFT;
+        if pressed(Modifiers::NONE, Key::Space) {
+            self.toggle_play();
+        }
+        if pressed(Modifiers::NONE, Key::Home) {
+            self.seek_frame(0);
+        }
+        if pressed(Modifiers::NONE, Key::End) {
+            self.seek_frame(self.last_frame());
+        }
+        // Most specific first: `consume_key` ignores extra Shift.
+        if pressed(shift, Key::ArrowRight) {
+            let n = beat_step(
+                self.doc.project(),
+                self.current_frame(),
+                true,
+                self.last_frame(),
+            );
+            self.seek_frame(n);
+        }
+        if pressed(shift, Key::ArrowLeft) {
+            let n = beat_step(
+                self.doc.project(),
+                self.current_frame(),
+                false,
+                self.last_frame(),
+            );
+            self.seek_frame(n);
+        }
+        if pressed(Modifiers::NONE, Key::ArrowRight) {
+            // A forward step simulates one frame, like export; not a seek.
+            let n = (self.current_frame() + 1).min(self.last_frame());
+            self.move_playhead(frame_time(n, self.fps()), false);
+        }
+        if pressed(Modifiers::NONE, Key::ArrowLeft) {
+            let n = self.current_frame().saturating_sub(1);
+            self.seek_frame(n);
+        }
+        if pressed(cmd_shift, Key::Z) {
+            self.doc.redo();
+        }
+        if pressed(Modifiers::COMMAND, Key::Z) {
+            self.doc.undo();
+        }
+        if pressed(Modifiers::COMMAND, Key::S) {
+            self.save();
+        }
+    }
+
+    fn update_title(&mut self, ctx: &egui::Context) {
+        let name = match (&self.project_path, &self.doc.project().audio) {
+            (Some(p), _) => p.file_name().map(|n| n.to_string_lossy().into_owned()),
+            (None, Some(a)) => Some(format!("{} (unsaved)", a.path)),
+            (None, None) => None,
+        };
+        let dirty = if self.doc.is_dirty() { "*" } else { "" };
+        let title = match name {
+            Some(n) => format!("{n}{dirty} — mvs"),
+            None => "mvs".into(),
+        };
+        if title != self.title {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
+            self.title = title;
+        }
+    }
+
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.label("Open:");
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut self.open_field)
+                    .hint_text("project.mvs.json or song.mp3")
+                    .desired_width(400.0),
+            );
+            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (ui.button("Open").clicked() || enter) && !self.open_field.trim().is_empty() {
+                let path = PathBuf::from(self.open_field.trim());
+                self.open(&path);
+            }
+        });
+        if let Some(job) = &self.decode {
+            ui.add(egui::ProgressBar::new(job.progress()).text("Decoding…"));
+        }
+        for m in &self.messages {
+            ui.label(m);
+        }
+    }
+
+    fn transport(&mut self, ui: &mut egui::Ui) {
+        let project = self.doc.project();
+        let fps = self.fps();
+        let frame = self.current_frame();
+        let t = frame_time(frame, fps);
+        let playing = self.is_playing();
+        let mut toggle = false;
+        let mut scale = self.scale;
+        ui.horizontal(|ui| {
+            let can_play = self.loaded.is_some() && self.output.is_some();
+            toggle = ui
+                .add_enabled(
+                    can_play,
+                    egui::Button::new(if playing { "Pause" } else { "Play" }),
+                )
+                .on_hover_text("Play/pause (Space)")
+                .clicked();
+            ui.separator();
+            ui.heading(bar_beat(project.beat_at(t), project.tempo.beats_per_bar));
+            ui.monospace(format!("{}  frame {frame}", timecode(frame, fps),));
+            ui.separator();
+            ui.label("Preview scale:");
+            ui.selectable_value(&mut scale, PreviewScale::Full, "1");
+            ui.selectable_value(&mut scale, PreviewScale::Half, "½");
+            ui.selectable_value(&mut scale, PreviewScale::Quarter, "¼");
+            ui.separator();
+            let fps_now = self.stats.fps();
+            ui.monospace(format!(
+                "{fps_now} fps  {:.1} ms  skipped {} ({} drift)",
+                self.stats.frame_ms(),
+                self.stats.skipped,
+                self.stats.drift_events,
+            ));
+            if let Some(job) = &self.analysis_job {
+                ui.separator();
+                ui.label(format!("Analyzing… {:.0}%", job.progress() * 100.0));
+            }
+        });
+        self.scale = scale;
+        if toggle {
+            self.toggle_play();
+        }
+        self.waveform(ui);
+    }
+
+    /// The scrub bar: the audio's waveform across the project, with the
+    /// playhead. Click to seek; drag to scrub.
+    fn waveform(&mut self, ui: &mut egui::Ui) {
+        let size = egui::vec2(ui.available_width(), 64.0);
+        let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click_and_drag());
+        let painter = ui.painter_at(rect);
+        painter.rect_filled(rect, 2.0, ui.visuals().extreme_bg_color);
+        let end = self.project_end();
+        if end <= 0.0 {
+            return;
+        }
+        let head = self.doc.project().padding.head;
+        let width = rect.width().max(1.0);
+        if let Some(loaded) = &self.loaded {
+            let color = ui.visuals().widgets.inactive.fg_stroke.color;
+            let (mid, half) = (rect.center().y, rect.height() / 2.0);
+            for px in 0..width as usize {
+                let t0 = end * px as f64 / f64::from(width) - head;
+                let t1 = end * (px + 1) as f64 / f64::from(width) - head;
+                if let Some((lo, hi)) = loaded.peaks.range(t0, t1) {
+                    let x = rect.left() + px as f32 + 0.5;
+                    painter.line_segment(
+                        [
+                            egui::pos2(x, mid - hi * half),
+                            egui::pos2(x, mid - lo * half),
+                        ],
+                        egui::Stroke::new(1.0, color),
+                    );
+                }
+            }
+        }
+        let fps = self.fps();
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let t = (f64::from((pos.x - rect.left()) / width) * end).clamp(0.0, end);
+            if resp.dragged() {
+                let frame = frame_at(t, fps);
+                if self.scrub_frame != Some(frame) {
+                    self.scrub_frame = Some(frame);
+                    self.seek(frame_time(frame, fps), true);
+                }
+            } else if resp.clicked() {
+                self.seek(frame_time(frame_at(t, fps), fps), false);
+            }
+        }
+        if resp.drag_stopped() {
+            self.scrub_frame = None;
+        }
+        let x = rect.left() + (self.clock() / end) as f32 * width;
+        painter.line_segment(
+            [egui::pos2(x, rect.top()), egui::pos2(x, rect.bottom())],
+            egui::Stroke::new(2.0, ui.visuals().selection.bg_fill),
+        );
+    }
+
+    /// One tick of the fixed-step simulation, then draws the frame if it
+    /// changed.
+    fn tick(&mut self, rs: Option<&RenderState>) {
+        if self.pending_seek.is_some_and(|p| self.seek_arrived(p)) {
+            self.pending_seek = None;
+        }
+        let target = self.current_frame();
+        let plan = plan_tick(self.last_simulated, target, CATCH_UP_CAP);
+        self.stats.record_skip(plan.skipped);
+        // TODO(script): on `plan.reset`, reset stateful layers per their seek
+        // mode; step `update` for `plan.steps` without drawing.
+        // TODO(modulation): step modulation filters for `plan.steps`.
+        self.last_simulated = Some(plan.draw);
+
+        let (Some(rs), Some(preview)) = (rs, self.preview.as_mut()) else {
+            return;
+        };
+        let project = self.doc.project();
+        let end = project.duration(self.loaded.as_ref().map_or(0.0, |l| l.audio.duration()));
+        let fresh = self.shown.as_ref().is_some_and(|s| {
+            s.frame == plan.draw && s.scale == self.scale && s.end == end && s.project == *project
+        });
+        if fresh {
+            return;
+        }
+        let timer = self.stats.start_frame();
+        let t = frame_time(plan.draw, project.output.fps.max(1));
+        let (texture, size) = preview.render(rs, project, t, end, self.scale);
+        self.stats.end_frame(timer);
+        self.shown = Some(Shown {
+            frame: plan.draw,
+            scale: self.scale,
+            project: project.clone(),
+            end,
+            texture,
+            size,
+        });
+    }
+
+    fn canvas(&mut self, ui: &mut egui::Ui) {
+        let avail = ui.available_rect_before_wrap();
+        let out = &self.doc.project().output;
+        let rect = letterbox(avail, out.width as f32 / out.height.max(1) as f32);
+        ui.painter()
+            .rect_filled(avail, 0.0, egui::Color32::from_gray(16));
+        ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
+        if let Some(shown) = &self.shown {
+            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            ui.painter()
+                .image(shown.texture, rect, uv, egui::Color32::WHITE);
+            ui.painter().text(
+                rect.right_bottom() + egui::vec2(-4.0, -4.0),
+                egui::Align2::RIGHT_BOTTOM,
+                format!("{}×{}", shown.size.width, shown.size.height),
+                egui::FontId::monospace(10.0),
+                egui::Color32::from_gray(96),
+            );
+        }
+        ui.allocate_rect(avail, egui::Sense::hover());
+    }
+}
+
+impl eframe::App for App {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.poll_jobs();
+        self.sync_audio();
+        self.shortcuts(&ctx);
+        self.update_title(&ctx);
+
+        egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
+        egui::Panel::bottom("transport").show(ui, |ui| self.transport(ui));
+        // Transport input (seeks, scale) is in; render the frame it shows.
+        self.tick(frame.wgpu_render_state());
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| self.canvas(ui));
+
+        // Repaint continuously while playing; on input only while paused.
+        let busy = self.decode.is_some() || self.analysis_job.is_some();
+        if self.is_playing() || self.scrub_frame.is_some() || busy {
+            ctx.request_repaint();
+        }
+    }
+}

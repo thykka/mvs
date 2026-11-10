@@ -1410,7 +1410,9 @@ dependencies = [
  "eframe",
  "mvs-audio",
  "mvs-core",
+ "mvs-render",
  "mvs-script",
+ "wgpu",
 ]
 
 [[package]]

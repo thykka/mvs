@@ -1,0 +1,11 @@
+//! The mvs app: the app shell around the preview canvas
+//! (`features/preview-playback.md`).
+//!
+//! The pure parts (tick planning, position readouts, letterboxing) are unit
+//! tested; the window itself has no UI tests.
+
+pub mod app;
+pub mod position;
+pub mod preview;
+pub mod stats;
+pub mod tick;

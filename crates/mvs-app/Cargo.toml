@@ -4,6 +4,10 @@ edition.workspace = true
 version.workspace = true
 publish.workspace = true
 
+[lib]
+name = "mvs_app"
+path = "src/lib.rs"
+
 [[bin]]
 name = "mvs"
 path = "src/main.rs"
@@ -12,7 +16,9 @@ path = "src/main.rs"
 mvs-core.workspace = true
 mvs-script.workspace = true
 mvs-audio.workspace = true
+mvs-render.workspace = true
 eframe.workspace = true
+wgpu.workspace = true
 
 [lints]
 workspace = true
