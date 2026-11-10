@@ -33,6 +33,7 @@ On a lesson, before doing anything else:
 - Don't run a full test tier twice without a code change in between. The hooks already run them.
 - In cloud sessions, once the task is clear, rename the assigned `claude/…` branch to `<scope>/<topic>` (see `docs/dev/WORKFLOW.md`) before the first push, and push there. This is standing permission to push to that branch.
 - Commit messages are `scope: summary`, using a scope from the list in `docs/dev/WORKFLOW.md`.
+- Edit files with the Edit tool. If a script does the edit instead, make it fail when an old text isn't found: the rustfmt hook reflows Rust files after every Bash call, so text copied from earlier output may no longer match.
 - Changes that don't compile apart go in one commit, under the scope of the change that drives them. After a refused commit, check `git diff --cached --stat` before committing again.
 - A background command returns immediately; wait for its completion notification before acting as if it ran. State how long something took only from `date` or a timestamp.
 - When a tool's output contradicts what you believe, verify the belief before attributing the difference to the tool.
