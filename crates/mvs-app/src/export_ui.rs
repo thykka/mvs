@@ -12,7 +12,7 @@ use std::time::Instant;
 
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
-use mvs_core::project::{Encoder, Project};
+use mvs_core::project::{Encoder, Project, Quality};
 use mvs_export::ffmpeg::{AudioInput, Detected, detect};
 use mvs_export::job::{ExportJob, ExportRequest, Outcome};
 
@@ -62,6 +62,7 @@ enum Detection {
 struct Dialog {
     output: String,
     encoder: Encoder,
+    quality: Quality,
 }
 
 struct Running {
@@ -74,10 +75,13 @@ struct Running {
 /// What the app should do after showing the export UI.
 pub enum Action {
     None,
-    /// An export started with an encoder the user chose; the app stores it
-    /// in the project. x264 forced by missing NVENC isn't a choice, so it
-    /// starts with `None` and the project keeps its setting.
-    Started(Option<Encoder>),
+    /// An export started; the app stores the settings in the project. The
+    /// encoder is `None` when x264 was forced by missing NVENC, which isn't a
+    /// choice, so the project keeps its setting.
+    Started {
+        encoder: Option<Encoder>,
+        quality: Quality,
+    },
 }
 
 pub struct ExportUi {
@@ -145,6 +149,7 @@ impl ExportUi {
         self.dialog = Some(Dialog {
             output: output.display().to_string(),
             encoder,
+            quality: ctx.project.export.quality,
         });
     }
 
@@ -239,8 +244,21 @@ impl ExportUi {
                 ui.add_enabled_ui(nvenc, |ui| {
                     ui.radio_value(&mut dialog.encoder, Encoder::Nvenc, "NVENC (GPU)");
                 });
-                ui.radio_value(&mut dialog.encoder, Encoder::X264, "x264 max quality (CPU)");
+                ui.radio_value(&mut dialog.encoder, Encoder::X264, "x264 (CPU, slower)");
             });
+            ui.horizontal(|ui| {
+                ui.label("Quality:");
+                for (q, name, tip) in [
+                    (Quality::Standard, "Standard", "Smaller files; fine for most uploads"),
+                    (Quality::High, "High", "The default: a good balance for YouTube uploads"),
+                    (Quality::Maximum, "Maximum", "Biggest files; for archiving or further editing"),
+                ] {
+                    ui.radio_value(&mut dialog.quality, q, name).on_hover_text(tip);
+                }
+            });
+            ui.label(
+                "Quality sets a constant-quality target: still or simple content stays small, busy content gets more bits (up to a cap).",
+            );
             match &ffmpeg {
                 None => {
                     ui.label("Looking for ffmpeg…");
@@ -293,6 +311,7 @@ impl ExportUi {
         };
         let encoder = dialog.encoder;
         let chosen = ffmpeg.nvenc.then_some(encoder);
+        let quality = dialog.quality;
         let output = PathBuf::from(dialog.output.trim());
         let request = ExportRequest {
             project: ctx.project.clone(),
@@ -301,6 +320,7 @@ impl ExportUi {
             output: output.clone(),
             ffmpeg: ffmpeg.path,
             encoder,
+            quality,
         };
         self.dialog = None;
         self.running = Some(Running {
@@ -309,7 +329,10 @@ impl ExportUi {
             fps,
             started: Instant::now(),
         });
-        Action::Started(chosen)
+        Action::Started {
+            encoder: chosen,
+            quality,
+        }
     }
 }
 

@@ -262,22 +262,35 @@ impl App {
                 render_state: rs,
             },
         );
-        let Action::Started(chosen) = action else {
+        let Action::Started { encoder, quality } = action else {
             return;
         };
         if self.is_playing() {
             self.toggle_play();
         }
-        if let Some(encoder) = chosen
-            && encoder != self.doc.project().export.encoder
+        let export = &self.doc.project().export;
+        let set = |path: &str, value: serde_json::Value| Command::SetProjectSetting {
+            path: path.into(),
+            value,
+        };
+        let mut changes = Vec::new();
+        if let Some(e) = encoder.filter(|e| *e != export.encoder) {
+            changes.push(set(
+                "export.encoder",
+                serde_json::to_value(e).unwrap_or_default(),
+            ));
+        }
+        if quality != export.quality {
+            changes.push(set(
+                "export.quality",
+                serde_json::to_value(quality).unwrap_or_default(),
+            ));
+        }
+        if !changes.is_empty()
+            && let Err(e) = self.doc.apply(Command::Batch(changes))
         {
-            let cmd = Command::SetProjectSetting {
-                path: "export.encoder".into(),
-                value: serde_json::to_value(encoder).unwrap_or_default(),
-            };
-            if let Err(e) = self.doc.apply(cmd) {
-                self.messages.push(format!("Encoder not saved: {e}"));
-            }
+            self.messages
+                .push(format!("Export settings not saved: {e}"));
         }
     }
 

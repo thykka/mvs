@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::thread::JoinHandle;
 
-use mvs_core::project::Encoder;
+use mvs_core::project::{Encoder, Quality};
 use mvs_render::readback::Frame;
 
 use crate::render::FrameSink;
@@ -52,8 +52,32 @@ pub struct FfmpegSettings {
     /// The exact number of frames written to stdin.
     pub frames: u64,
     pub encoder: Encoder,
+    pub quality: Quality,
     pub audio: Option<AudioInput>,
     pub output: String,
+}
+
+/// The constant-quality target: NVENC's `-cq` and x264's `-crf`. Lower is
+/// better and bigger.
+pub fn quality_level(encoder: Encoder, quality: Quality) -> u32 {
+    match (encoder, quality) {
+        (Encoder::Nvenc, Quality::Standard) => 23,
+        (Encoder::Nvenc, Quality::High) => 19,
+        (Encoder::Nvenc, Quality::Maximum) => 15,
+        (Encoder::X264, Quality::Standard) => 20,
+        (Encoder::X264, Quality::High) => 18,
+        (Encoder::X264, Quality::Maximum) => 16,
+    }
+}
+
+/// The bitrate ceiling for busy content: `(maxrate, bufsize)`, higher above
+/// 30 fps.
+pub fn rate_cap(fps: u32) -> (&'static str, &'static str) {
+    if fps > 30 {
+        ("90M", "120M")
+    } else {
+        ("60M", "80M")
+    }
 }
 
 fn strs(list: &[&str]) -> Vec<String> {
@@ -86,11 +110,9 @@ pub fn ffmpeg_args(s: &FfmpegSettings) -> Vec<String> {
     ]));
     match s.encoder {
         Encoder::Nvenc => {
-            let (rate, max, buf) = if s.fps > 30 {
-                ("60M", "90M", "120M")
-            } else {
-                ("40M", "60M", "80M")
-            };
+            // Constant quality (`-b:v 0` lifts the default average target),
+            // capped for busy content.
+            let (max, buf) = rate_cap(s.fps);
             a.extend(strs(&[
                 "-c:v",
                 "h264_nvenc",
@@ -100,8 +122,12 @@ pub fn ffmpeg_args(s: &FfmpegSettings) -> Vec<String> {
                 "hq",
                 "-rc",
                 "vbr",
+                "-cq",
+            ]));
+            a.push(quality_level(s.encoder, s.quality).to_string());
+            a.extend(strs(&[
                 "-b:v",
-                rate,
+                "0",
                 "-maxrate",
                 max,
                 "-bufsize",
@@ -110,16 +136,11 @@ pub fn ffmpeg_args(s: &FfmpegSettings) -> Vec<String> {
                 "high",
             ]));
         }
-        Encoder::X264 => a.extend(strs(&[
-            "-c:v",
-            "libx264",
-            "-preset",
-            "slow",
-            "-crf",
-            "16",
-            "-profile:v",
-            "high",
-        ])),
+        Encoder::X264 => {
+            a.extend(strs(&["-c:v", "libx264", "-preset", "slow", "-crf"]));
+            a.push(quality_level(s.encoder, s.quality).to_string());
+            a.extend(strs(&["-profile:v", "high"]));
+        }
     }
     a.extend(["-g".into(), (s.fps / 2).max(1).to_string()]);
     a.extend(strs(&["-bf", "2"]));
@@ -293,6 +314,7 @@ mod tests {
             fps: 30,
             frames: 300,
             encoder: Encoder::Nvenc,
+            quality: Quality::High,
             audio: Some(AudioInput::new("C:/music/track.mp3", 0.0)),
             output: "C:/out/song.mp4".into(),
         }
@@ -383,21 +405,25 @@ mod tests {
     }
 
     #[test]
-    fn nvenc_bitrate_scales_with_fps() {
+    fn nvenc_uses_constant_quality_with_a_cap() {
         let a = ffmpeg_args(&settings());
         assert_eq!(value(&a, "-c:v"), Some("h264_nvenc"));
-        assert!(has(&a, &["-preset", "p7", "-tune", "hq", "-rc", "vbr"]));
         assert!(has(
             &a,
-            &["-b:v", "40M", "-maxrate", "60M", "-bufsize", "80M"]
+            &[
+                "-preset", "p7", "-tune", "hq", "-rc", "vbr", "-cq", "19", "-b:v", "0"
+            ]
         ));
+        assert!(has(&a, &["-maxrate", "60M", "-bufsize", "80M"]));
+        assert!(!a.iter().any(|x| x == "-crf"));
+    }
+
+    #[test]
+    fn the_cap_scales_with_fps() {
         let mut s = settings();
         s.fps = 60;
         let a = ffmpeg_args(&s);
-        assert!(has(
-            &a,
-            &["-b:v", "60M", "-maxrate", "90M", "-bufsize", "120M"]
-        ));
+        assert!(has(&a, &["-maxrate", "90M", "-bufsize", "120M"]));
         assert_eq!(value(&a, "-g"), Some("30"));
     }
 
@@ -408,10 +434,31 @@ mod tests {
         let a = ffmpeg_args(&s);
         assert!(has(
             &a,
-            &["-c:v", "libx264", "-preset", "slow", "-crf", "16"]
+            &["-c:v", "libx264", "-preset", "slow", "-crf", "18"]
         ));
-        assert!(!a.iter().any(|x| x == "-b:v"));
+        assert!(!a.iter().any(|x| x == "-b:v" || x == "-cq"));
         assert_eq!(value(&a, "-profile:v"), Some("high"));
+    }
+
+    #[test]
+    fn quality_sets_the_level() {
+        for (encoder, flag, levels) in [
+            (Encoder::Nvenc, "-cq", ["23", "19", "15"]),
+            (Encoder::X264, "-crf", ["20", "18", "16"]),
+        ] {
+            for (quality, want) in [Quality::Standard, Quality::High, Quality::Maximum]
+                .into_iter()
+                .zip(levels)
+            {
+                let mut s = settings();
+                (s.encoder, s.quality) = (encoder, quality);
+                assert_eq!(
+                    value(&ffmpeg_args(&s), flag),
+                    Some(want),
+                    "{encoder:?} {quality:?}"
+                );
+            }
+        }
     }
 
     #[test]

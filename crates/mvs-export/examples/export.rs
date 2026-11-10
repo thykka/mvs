@@ -51,6 +51,7 @@ fn main() -> Result<(), String> {
         None if ffmpeg.nvenc => Encoder::Nvenc,
         None => Encoder::X264,
     };
+    let request_quality = project.export.quality;
     let request = ExportRequest {
         project,
         base_dir,
@@ -58,6 +59,7 @@ fn main() -> Result<(), String> {
         output: PathBuf::from(output),
         ffmpeg: ffmpeg.path,
         encoder,
+        quality: request_quality,
     };
     let gpu = Gpu::headless()?;
     let start = Instant::now();

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use mvs_core::media_path;
-use mvs_core::project::{Encoder, Project};
+use mvs_core::project::{Encoder, Project, Quality};
 use mvs_core::time::frame_count;
 
 use crate::ffmpeg::{AudioInput, FfmpegProcess, FfmpegSettings, ffmpeg_args};
@@ -25,6 +25,7 @@ pub struct ExportRequest {
     pub output: PathBuf,
     pub ffmpeg: PathBuf,
     pub encoder: Encoder,
+    pub quality: Quality,
 }
 
 impl ExportRequest {
@@ -44,6 +45,7 @@ impl ExportRequest {
             fps: self.project.output.fps.max(1),
             frames: self.frames(),
             encoder: self.encoder,
+            quality: self.quality,
             audio: self.project.audio.as_ref().map(|a| {
                 AudioInput::new(
                     &media_path::resolve(&base, &a.path),
