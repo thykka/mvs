@@ -18,13 +18,13 @@ Place the playhead, the first beat and layer in/out points precisely, even in an
 
 ### Beat and bar grid
 
-- Gridlines from the project tempo (`project-model.md` → Tempo): bar lines stronger than beat lines, labeled with the bar number (no bar 0, as in the transport).
+- Gridlines from the project tempo (`project-model.md` → Tempo): bar lines stronger than beat lines. Bar lines carry small bar-number labels; those labels follow the transport's counting (no bar 0).
 - Lines that would be closer than a few pixels are hidden: beats first, then bars, keeping every 2nd, 4th, … bar.
 
 ### Playhead
 
 - Click to seek; drag to scrub, with scrub snippets (`audio.md`).
-- **Shift-drag** moves a quarter frame per pixel (already in the app shell's scrub bar).
+- **Shift-drag** fine-tunes from the playhead's current position, without jumping to the pointer, at a quarter frame per pixel (already in the app shell's scrub bar).
 - Clicks and drags snap to frames.
 
 ### Looping scrub snippet
