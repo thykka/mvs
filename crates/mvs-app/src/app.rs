@@ -13,7 +13,7 @@ use mvs_audio::analysis::{AnalysisJob, AnalysisParams, AnalysisTrack};
 use mvs_audio::data::AudioData;
 use mvs_audio::decode::{DecodeJob, LoadedAudio};
 use mvs_audio::engine::LoopBuf;
-use mvs_audio::output::{AudioOutput, Recovery};
+use mvs_audio::output::{AudioOutput, Recovery, WATCHDOG_INTERVAL};
 use mvs_core::media_path;
 use mvs_core::modulation::{AudioFeatures, NoAudio, Reading};
 use mvs_core::project::{
@@ -1364,6 +1364,9 @@ impl eframe::App for App {
         } else if self.output.as_ref().is_some_and(AudioOutput::is_lost) {
             // Keep retrying the lost device.
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        } else if self.output.is_some() {
+            // Keep the audio watchdog running while idle.
+            ctx.request_repaint_after(WATCHDOG_INTERVAL);
         }
     }
 }

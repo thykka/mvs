@@ -8,10 +8,13 @@
 //! The stream can die under us: on Windows, WASAPI invalidates every
 //! shared-mode stream when the device's engine restarts (another app opening
 //! it in exclusive mode or changing its format, as OBS Studio can, the
-//! default device changing, a driver reset). cpal then reports the error and
-//! its stream thread exits, so the callback never runs again and the clock
-//! stops. [`AudioOutput::recover`] notices and reopens the default device,
-//! carrying over the audio, padding, playhead and play state.
+//! default device changing, a driver reset). Either cpal reports the error
+//! and its stream thread exits, or, when WASAPI just stops signalling the
+//! buffer event, the thread waits forever without reporting anything. Both
+//! ways the callback never runs again and the clock stops.
+//! [`AudioOutput::recover`] notices (the error flag, or a callback count that
+//! stops moving) and reopens the default device, carrying over the audio,
+//! padding, playhead and play state.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -26,6 +29,13 @@ use crate::{AudioError, DecodedAudio};
 
 /// How long to wait between attempts to reopen a lost device.
 const RETRY: Duration = Duration::from_secs(1);
+/// How long the callback may stay silent before the stream counts as dead.
+/// Devices call back every few to few tens of milliseconds, always, since the
+/// engine renders silence while paused.
+const STALL: Duration = Duration::from_secs(1);
+/// How often the app should call [`AudioOutput::recover`] while idle, so a
+/// stall is caught before the user presses Play.
+pub const WATCHDOG_INTERVAL: Duration = Duration::from_millis(500);
 
 /// State the callback publishes for the UI thread.
 struct Shared {
@@ -33,6 +43,8 @@ struct Shared {
     playing: AtomicBool,
     /// Set by the error callback when the stream has stopped for good.
     failed: AtomicBool,
+    /// Callbacks run so far: the watchdog's heartbeat.
+    callbacks: AtomicU64,
 }
 
 /// One open stream on one device.
@@ -63,6 +75,8 @@ pub struct AudioOutput {
     /// Set while the device is lost: when to try again, and whether it was
     /// playing when lost.
     lost: Option<(Instant, bool)>,
+    /// The callback count last seen and when it was first seen.
+    heartbeat: Option<(u64, Instant)>,
 }
 
 impl AudioOutput {
@@ -73,6 +87,7 @@ impl AudioOutput {
             audio: None,
             padding: (0.0, 0.0),
             lost: None,
+            heartbeat: None,
         })
     }
 
@@ -90,14 +105,16 @@ impl AudioOutput {
     }
 
     /// Reopens the device if its stream has stopped. Call it once per UI
-    /// frame; while the device is lost it retries every second, so keep
-    /// repainting while [`AudioOutput::is_lost`]. Returns what happened, if
-    /// anything.
+    /// frame, and at least every [`WATCHDOG_INTERVAL`] while idle; while
+    /// the device is lost it retries every second, so keep repainting while
+    /// [`AudioOutput::is_lost`]. Returns what happened, if anything.
     #[allow(clippy::disallowed_methods)] // Device retries, not render time.
     pub fn recover(&mut self) -> Option<Recovery> {
         let now = Instant::now();
+        let dead = self.lost.is_none()
+            && (self.device.shared.failed.load(Ordering::Acquire) || self.stalled(now));
         match self.lost {
-            None if self.device.shared.failed.load(Ordering::Acquire) => {
+            None if dead => {
                 // Stop the frozen clock from reading as playing, so the UI
                 // shows a paused playhead it can still move.
                 let playing = self.device.shared.playing.swap(false, Ordering::AcqRel);
@@ -110,8 +127,12 @@ impl AudioOutput {
         match Device::open_default() {
             Ok(device) => {
                 let t = self.clock();
-                self.device = device;
+                let old = std::mem::replace(&mut self.device, device);
+                // A stalled stream's thread may be stuck in the driver;
+                // dropping it joins that thread, so don't do it here.
+                std::thread::spawn(move || drop(old));
                 self.lost = None;
+                self.heartbeat = None;
                 if let Some(audio) = self.audio.clone() {
                     self.load(audio);
                 }
@@ -127,6 +148,18 @@ impl AudioOutput {
             Err(e) => {
                 self.lost = Some((now + RETRY, playing));
                 Some(Recovery::Lost(e.to_string()))
+            }
+        }
+    }
+
+    /// Whether the callback count hasn't moved for [`STALL`].
+    fn stalled(&mut self, now: Instant) -> bool {
+        let count = self.device.shared.callbacks.load(Ordering::Acquire);
+        match self.heartbeat {
+            Some((seen, since)) if seen == count => now.duration_since(since) >= STALL,
+            _ => {
+                self.heartbeat = Some((count, now));
+                false
             }
         }
     }
@@ -228,6 +261,7 @@ impl Device {
             clock: AtomicU64::new(0f64.to_bits()),
             playing: AtomicBool::new(false),
             failed: AtomicBool::new(false),
+            callbacks: AtomicU64::new(0),
         });
         let (tx, rx) = mpsc::channel();
         let engine = Engine::new(rate);
@@ -310,6 +344,7 @@ where
                     .clock
                     .store(engine.clock().to_bits(), Ordering::Release);
                 shared.playing.store(engine.is_playing(), Ordering::Release);
+                shared.callbacks.fetch_add(1, Ordering::Release);
             },
             on_error,
             None,
