@@ -16,7 +16,8 @@ enum Entry {
     Loading(Receiver<Result<ImageData, String>>),
     Ready(Arc<ImageTexture>),
     /// Reported once; not retried until a layer stops and starts using it.
-    Failed,
+    /// Holds the reason, for the layer list.
+    Failed(String),
 }
 
 #[derive(Default)]
@@ -80,12 +81,12 @@ impl ImageCache {
                 Ok(Ok(data)) => Entry::Ready(Arc::new(ImageTexture::new(device, queue, &data))),
                 Ok(Err(e)) => {
                     errors.push(format!("Couldn't load the image {path}: {e}"));
-                    Entry::Failed
+                    Entry::Failed(e)
                 }
                 Err(TryRecvError::Empty) => continue,
                 Err(TryRecvError::Disconnected) => {
                     errors.push(format!("Couldn't load the image {path}"));
-                    Entry::Failed
+                    Entry::Failed("the decoder stopped".into())
                 }
             };
             *entry = done;
@@ -106,7 +107,22 @@ impl ImageCache {
             .get(&media_path::resolve(&self.base_dir, stored))?
         {
             Entry::Ready(texture) => Some(texture.clone()),
-            Entry::Loading(_) | Entry::Failed => None,
+            Entry::Loading(_) | Entry::Failed(_) => None,
+        }
+    }
+
+    /// Why an image layer's stored path can't be used: no file chosen, or
+    /// the file couldn't be loaded. `None` while it loads or once it's ready.
+    pub fn error(&self, stored: &str) -> Option<String> {
+        if stored.is_empty() {
+            return Some("no image file chosen".into());
+        }
+        match self
+            .entries
+            .get(&media_path::resolve(&self.base_dir, stored))?
+        {
+            Entry::Failed(e) => Some(format!("can't load {stored}: {e}")),
+            Entry::Loading(_) | Entry::Ready(_) => None,
         }
     }
 }

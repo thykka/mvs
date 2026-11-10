@@ -1,7 +1,8 @@
 //! The app shell (`features/preview-playback.md`): the preview canvas, the
 //! transport bar with the scrub waveform, the stats readout and the keyboard
-//! shortcuts. The layer list, inspector and timeline strip dock around it
-//! later.
+//! shortcuts, and the right-hand panel with the layer list
+//! (`features/layer-list-inspector.md`). The inspector and timeline strip
+//! dock around it later.
 
 use std::path::{Path, PathBuf};
 
@@ -11,12 +12,20 @@ use mvs_audio::analysis::{AnalysisJob, AnalysisParams, AnalysisTrack};
 use mvs_audio::decode::{DecodeJob, LoadedAudio};
 use mvs_audio::output::AudioOutput;
 use mvs_core::media_path;
-use mvs_core::project::{AudioRef, Command, Document, Project, file};
+use mvs_core::project::{
+    AudioRef, Command, Content, Document, Fit, ImageContent, Layer, LayerId, Project, TextContent,
+    file,
+};
 use mvs_core::time::{frame_at, frame_count, frame_time};
 use mvs_render::{PreviewScale, RenderSize, Scene};
 
 use crate::export_ui::{Action, ExportContext, ExportUi};
+use crate::families::Families;
 use crate::images::ImageCache;
+use crate::layer_list::{
+    LayerList, ListAction, Move, duplicate_name, image_layer_name, insert_index, move_target,
+    native_scale, selection_after,
+};
 use crate::media::{FontFiles, Media};
 use crate::position::{bar_beat, beat_step, drag_time, timecode};
 use crate::preview::{Preview, letterbox};
@@ -70,6 +79,10 @@ pub struct App {
     pending_seek: Option<u64>,
     shown: Option<Shown>,
     stats: Stats,
+    /// The selected layer: app state, not undoable, not saved.
+    selected: Option<LayerId>,
+    layer_list: LayerList,
+    families: Families,
     /// The last frame a scrub snippet was requested for.
     scrub_frame: Option<u64>,
     /// The playhead time of the drag in progress, before snapping to frames.
@@ -103,6 +116,9 @@ impl App {
             pending_seek: None,
             shown: None,
             stats: Stats::default(),
+            selected: None,
+            layer_list: LayerList::default(),
+            families: Families::scan(),
             scrub_frame: None,
             drag_t: None,
             messages: Vec::new(),
@@ -145,6 +161,9 @@ impl App {
             }
         };
         self.doc = Document::new(project);
+        // The topmost layer, or nothing without layers.
+        self.selected = self.doc.project().layers.last().map(|l| l.id);
+        self.layer_list = LayerList::default();
         self.project_path = is_project.then_some(path);
         self.base_dir = dir;
         self.images = ImageCache::default();
@@ -467,10 +486,28 @@ impl App {
             self.seek_frame_audible(n);
         }
         if pressed(cmd_shift, Key::Z) {
-            self.doc.redo();
+            self.history(Document::redo);
         }
         if pressed(Modifiers::COMMAND, Key::Z) {
-            self.doc.undo();
+            self.history(Document::undo);
+        }
+        if let Some(id) = self.selected {
+            if pressed(Modifiers::NONE, Key::Delete) {
+                self.list_action(ListAction::Remove(id));
+            }
+            if pressed(Modifiers::COMMAND, Key::D) {
+                self.list_action(ListAction::Duplicate(id));
+            }
+            for (key, step) in [
+                (Key::ArrowUp, Move::Up),
+                (Key::ArrowDown, Move::Down),
+                (Key::PageUp, Move::Top),
+                (Key::PageDown, Move::Bottom),
+            ] {
+                if pressed(Modifiers::COMMAND, key) {
+                    self.move_selected(step);
+                }
+            }
         }
         if pressed(Modifiers::COMMAND, Key::S) {
             self.save();
@@ -480,6 +517,156 @@ impl App {
         }
         if pressed(Modifiers::COMMAND, Key::E) {
             self.open_export();
+        }
+    }
+
+    fn layer_ids(&self) -> Vec<LayerId> {
+        self.doc.project().layers.iter().map(|l| l.id).collect()
+    }
+
+    /// Undo or redo, then the selection follows the layers.
+    fn history(&mut self, step: fn(&mut Document) -> bool) {
+        let old = self.layer_ids();
+        step(&mut self.doc);
+        self.selected = selection_after(&old, &self.layer_ids(), self.selected);
+    }
+
+    /// Applies a layer command as one undo step; the selection follows.
+    fn apply_layers(&mut self, cmd: Command) {
+        let old = self.layer_ids();
+        match self.doc.apply(cmd) {
+            Ok(()) => self.selected = selection_after(&old, &self.layer_ids(), self.selected),
+            Err(e) => self.messages = vec![format!("Layers not changed: {e}")],
+        }
+    }
+
+    /// Adds `layer` above the selection, or on top, and selects it.
+    fn add_layer(&mut self, layer: Layer) {
+        let index = insert_index(self.doc.project(), self.selected);
+        self.apply_layers(Command::AddLayer {
+            index,
+            layer: Box::new(layer),
+        });
+    }
+
+    fn list_action(&mut self, action: ListAction) {
+        let set = |layer: LayerId, path: &str, value: serde_json::Value| Command::SetParam {
+            layer,
+            path: path.into(),
+            value,
+        };
+        match action {
+            ListAction::AddImage => self.add_image(),
+            ListAction::AddText => {
+                let id = self.doc.alloc_layer_id();
+                // TODO(ui): focus the inspector's text field.
+                self.add_layer(Layer::new(
+                    id,
+                    "Text",
+                    1,
+                    Content::Text(TextContent::default()),
+                ));
+            }
+            ListAction::Select(id) => self.selected = Some(id),
+            ListAction::SetEnabled(id, on) => self.apply_layers(set(id, "enabled", on.into())),
+            ListAction::Rename(id, name) => {
+                if self.doc.project().layer(id).is_some_and(|l| l.name != name) {
+                    self.apply_layers(set(id, "name", name.into()));
+                }
+            }
+            ListAction::Remove(id) => self.apply_layers(Command::RemoveLayer { id }),
+            ListAction::Duplicate(id) => {
+                let project = self.doc.project();
+                let (Some(index), Some(original)) = (project.layer_index(id), project.layer(id))
+                else {
+                    return;
+                };
+                let names = project.layers.iter().map(|l| l.name.as_str());
+                let name = duplicate_name(names, &original.name);
+                let mut copy = original.clone();
+                copy.name = name;
+                copy.id = self.doc.alloc_layer_id();
+                self.apply_layers(Command::AddLayer {
+                    index: index + 1,
+                    layer: Box::new(copy),
+                });
+            }
+            ListAction::MoveTo(id, to_index) => {
+                self.selected = Some(id);
+                self.apply_layers(Command::MoveLayer { id, to_index });
+            }
+        }
+    }
+
+    /// Ctrl+↑/↓ and Ctrl+PgUp/PgDn: moves the selected layer.
+    fn move_selected(&mut self, step: Move) {
+        let Some(id) = self.selected else {
+            return;
+        };
+        let project = self.doc.project();
+        let Some(from) = project.layer_index(id) else {
+            return;
+        };
+        if let Some(to_index) = move_target(project.layers.len(), from, step) {
+            self.apply_layers(Command::MoveLayer { id, to_index });
+        }
+    }
+
+    /// Add image: picks a PNG or JPEG and adds it over the whole track. The
+    /// first image layer covers the canvas; later ones show at their own
+    /// pixel size.
+    fn add_image(&mut self) {
+        let mut dialog = rfd::FileDialog::new()
+            .set_title("Add an image layer")
+            .add_filter("Image", &["png", "jpg", "jpeg"]);
+        if self.base_dir.is_dir() {
+            dialog = dialog.set_directory(&self.base_dir);
+        }
+        let Some(path) = dialog.pick_file() else {
+            return;
+        };
+        let path = std::path::absolute(&path).unwrap_or(path);
+        let base = self.base_dir.to_string_lossy();
+        let stored = media_path::rebase(&path.to_string_lossy(), &base, &base);
+        let project = self.doc.project();
+        let first = !project
+            .layers
+            .iter()
+            .any(|l| matches!(l.content, Content::Image(_)));
+        let mut content = ImageContent {
+            path: stored.clone(),
+            ..ImageContent::default()
+        };
+        let mut scale = 1.0;
+        if first {
+            content.fit = Fit::Cover;
+        } else {
+            content.fit = Fit::Contain;
+            let out = &project.output;
+            match mvs_render::image::dimensions(&path) {
+                Ok(size) => scale = native_scale(size, [out.width, out.height]),
+                Err(e) => self
+                    .messages
+                    .push(format!("Couldn't read the size of {}: {e}", path.display())),
+            }
+        }
+        let id = self.doc.alloc_layer_id();
+        let mut layer = Layer::new(id, image_layer_name(&stored), 1, Content::Image(content));
+        layer.compositing.transform.scale = scale;
+        self.add_layer(layer);
+    }
+
+    /// The right-hand panel: the layer list.
+    fn layer_panel(&mut self, ui: &mut egui::Ui) {
+        let actions = self.layer_list.show(
+            ui,
+            self.doc.project(),
+            self.selected,
+            &self.images,
+            &self.families,
+        );
+        for action in actions {
+            self.list_action(action);
         }
     }
 
@@ -798,6 +985,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_jobs();
+        self.families.poll();
         self.sync_audio();
         self.sync_media(frame.wgpu_render_state());
         self.shortcuts(&ctx);
@@ -805,6 +993,12 @@ impl eframe::App for App {
 
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
         egui::Panel::bottom("transport").show(ui, |ui| self.transport(ui));
+        // TODO(ui): keep the width in app settings.
+        egui::Panel::right("layers")
+            .resizable(true)
+            .default_size(360.0)
+            .size_range(200.0..=600.0)
+            .show(ui, |ui| self.layer_panel(ui));
         // Transport input (seeks, scale) is in; render the frame it shows.
         // The preview pauses while an export renders.
         if !self.export.is_running() {
