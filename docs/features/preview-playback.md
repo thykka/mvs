@@ -13,7 +13,7 @@ Play the project in real time, as well as the machine allows, in sync with the a
 - The **preview canvas** is in the center, letterboxed to the project's aspect ratio.
 - The **transport bar** sits under it, with:
   - play/pause
-  - the position as **bar:beat** (primary, for example `17:3`, 1-based from the first beat), `mm:ss.ff`, and the frame number
+  - the position as **bar:beat** (primary, for example `17:3`, 1-based from the first beat; there is no bar 0, so the beat before `1:1` is `-1:4` in 4/4), `mm:ss.ff`, and the frame number
   - a preview scale selector (1, ½, ¼)
   - the tempo: an editable BPM field (a drag is one undo step) and **Beat 1 here**, which sets `tempo.first_beat` to the playhead, so the frame shown becomes the start of a bar
 - An **Open…** button (Ctrl+O) above the canvas picks a `.mvs.json` project, or an MP3/FLAC to start a new project, with the OS file dialog (`rfd`).
@@ -29,7 +29,7 @@ Stateful content (script `update` calls and modulation filters) always advances 
   - Then draw frame `n` once.
 - **Catch-up cap:** at most 8 steps per tick. If more are needed, the remaining frames are skipped and state jumps forward. Preview state can then differ from export; the stats readout counts these "drift" events.
 - **Paused:** stepping with `→`/`←` moves one frame. Forward steps simulate; backward steps count as a seek.
-- **Seek** (scrubbing, clicking the timeline, `←`, Home): dragging plays scrub audio snippets (`audio.md`). Stateful layers follow their seek mode. Reset is the default; re-simulate is optional (see `script-runtime.md`). Modulation filters warm up (see `modulation.md`).
+- **Seek** (scrubbing, clicking the timeline, `←`, Home): dragging plays scrub audio snippets (`audio.md`), and so do frame and beat steps with the arrow keys, so the playhead can be placed by ear. Holding **Shift** while dragging the scrub bar moves the playhead a quarter frame per pixel, whatever the project length; the drag is relative from where it started. Stateful layers follow their seek mode. Reset is the default; re-simulate is optional (see `script-runtime.md`). Modulation filters warm up (see `modulation.md`).
 
 ### Scheduling
 

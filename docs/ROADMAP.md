@@ -27,7 +27,7 @@ Each phase begins with a short design interview, and its results are written int
 - [ ] `export`: offline deterministic render piped to ffmpeg (NVENC/x264, MP3 copied unchanged, FLAC → AAC 384k) ([spec](features/export.md))
 - [ ] `text-layers`: text layer (fonts, styling, outline/shadow, timing, fades)
 - [ ] `ui`: layer list and inspector
-- [ ] `timeline`: waveform strip with draggable in/out bars and beat grid
+- [ ] `timeline`: waveform strip with zoom, draggable in/out bars, beat/bar grid and the looping scrub snippet ([spec](features/timeline-strip.md))
 - [ ] `modulation`: sources (audio features, tempo LFOs, seeded random) and the processing chain ([spec](features/modulation.md))
 - [ ] `script`: Lua runtime (sandbox, lifecycle, params → inspector, hot reload, error overlay, watchdog, seek modes) ([spec](features/script-runtime.md))
 - [ ] `script`: vector mode API ([spec](features/script-drawing.md))
