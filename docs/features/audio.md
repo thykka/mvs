@@ -33,6 +33,7 @@ Load an MP3 or FLAC file, play it in sync with the preview, and give every layer
 The `mvs-audio` crate: `decode` (symphonia, background `DecodeJob`, downmix), `peaks`, `clock` (pure clock math), `engine` (the device-free playback state machine that runs in the callback, unit tested by rendering into slices) and `output` (thin cpal glue). On Linux, cpal needs the ALSA headers (`libasound2-dev`); CI and the cloud environment install them.
 
 - Decoding runs on a background thread with progress, downmixes to stereo and trims gapless padding. Playback resamples with rubato, pads head and tail, fades 5 ms on start, pause and seek, rate-limits scrub snippets, and corrects the clock for output latency.
+- The timeline strip's looping scrub snippet is `engine::LoopBuf` with `Command::Loop`/`StopLoop` (`timeline-strip.md` → Implementation notes).
 - Analysis (`mvs_audio::analysis`) runs as a multi-threaded `AnalysisJob`; the app shell starts it after decoding and whenever fps, head padding or a crossover changes. `cargo run --release -p mvs-audio --example analyze -- song.mp3` times it.
 - Checked by the user on Windows with a 4-minute FLAC and a 1h20m MP3 mix: playback, scrubbing and the clock work, with no clicks.
 

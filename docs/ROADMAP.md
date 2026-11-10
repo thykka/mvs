@@ -30,7 +30,7 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `ui`: inspector core (sections, field types, reset/clear, image and script content) ([spec](features/layer-list-inspector.md#2-inspector-core))
 - [x] `ui`: time fields (`bar:beat.ff` positions and durations, the Timing section) ([spec](features/layer-list-inspector.md#3-time-fields))
 - [x] `ui`: text inspector (searchable installed-family dropdown; the other text fields came with the inspector core) ([spec](features/layer-list-inspector.md#4-text-inspector))
-- [ ] `timeline`: waveform strip with zoom, draggable in/out bars, beat/bar grid and the looping scrub snippet ([spec](features/timeline-strip.md))
+- [x] `timeline`: waveform strip with zoom, draggable in/out bars, beat/bar grid and the looping scrub snippet ([spec](features/timeline-strip.md))
 - [ ] `modulation`: sources (audio features, tempo LFOs, seeded random) and the processing chain ([spec](features/modulation.md))
 - [ ] `script`: Lua runtime (sandbox, lifecycle, params → inspector, hot reload, error overlay, watchdog, seek modes) ([spec](features/script-runtime.md))
 - [ ] `script`: vector mode API ([spec](features/script-drawing.md))
