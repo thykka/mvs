@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use mlua::{FromLuaMulti, Lua, Result, Table, Value};
+use mlua::{FromLuaMulti, IntoLuaMulti, Lua, Result, Table, Value, Variadic};
 
 use crate::assets::{AssetCache, ImageAsset, ImageHandle};
 use crate::color::{self, Rgba};
@@ -249,16 +249,25 @@ struct Pen {
     blend: Blend,
     xf: Xf,
     stack: Vec<Xf>,
+    /// The origin's map (script coordinates → buffer pixels with no
+    /// transform): `transform()` sets and `get_transform()` reads `xf`
+    /// relative to it.
+    base: Xf,
+    /// `base`'s inverse; the origin is only ever a translation.
+    unbase: Xf,
 }
 
 impl Pen {
-    fn new(base: Xf) -> Self {
+    fn new(origin: [f64; 2]) -> Self {
+        let base = Xf::translate(origin[0], origin[1]);
         Self {
             color: [1.0; 4],
             stroke: 1.0,
             blend: Blend::Normal,
             xf: base,
             stack: Vec::new(),
+            base,
+            unbase: Xf::translate(-origin[0], -origin[1]),
         }
     }
 }
@@ -274,7 +283,7 @@ impl Default for Canvas {
     fn default() -> Self {
         Self {
             list: DrawList::default(),
-            pen: Pen::new(Xf::IDENTITY),
+            pen: Pen::new([0.0, 0.0]),
         }
     }
 }
@@ -282,12 +291,12 @@ impl Default for Canvas {
 impl Canvas {
     /// Starts a `draw()`: an empty list and a fresh pen. `size` is `W`, `H`.
     pub fn begin(&mut self, origin: Origin, size: [f64; 2]) {
-        let base = match origin {
-            Origin::TopLeft => Xf::IDENTITY,
-            Origin::Center => Xf::translate(size[0] / 2.0, size[1] / 2.0),
+        let origin = match origin {
+            Origin::TopLeft => [0.0, 0.0],
+            Origin::Center => [size[0] / 2.0, size[1] / 2.0],
         };
         self.list.cmds.clear();
-        self.pen = Pen::new(base);
+        self.pen = Pen::new(origin);
     }
 
     /// Ends a `draw()`, returning what it drew.
@@ -410,10 +419,11 @@ fn points(name: &str, t: &Table) -> Result<Vec<[f32; 2]>> {
 }
 
 /// Registers a drawing function: it raises an error outside `draw()`.
-fn register<A, F>(lua: &Lua, shared: &Rc<DrawShared>, name: &'static str, f: F) -> Result<()>
+fn register<A, R, F>(lua: &Lua, shared: &Rc<DrawShared>, name: &'static str, f: F) -> Result<()>
 where
     A: FromLuaMulti,
-    F: Fn(&mut Canvas, A) -> Result<()> + 'static,
+    R: IntoLuaMulti,
+    F: Fn(&mut Canvas, A) -> Result<R> + 'static,
 {
     let s = shared.clone();
     let func = lua.create_function(move |_, args: A| {
@@ -510,6 +520,27 @@ pub fn install(lua: &Lua, shared: &Rc<DrawShared>) -> Result<()> {
     register(lua, shared, "scale", |c, (sx, sy): (f64, Option<f64>)| {
         c.transform(Xf([sx, 0.0, 0.0, sy.unwrap_or(sx), 0.0, 0.0]));
         Ok(())
+    })?;
+    // `x' = a·x + b·y + tx`, `y' = c·x + d·y + ty`, relative to the origin,
+    // so `transform()` is the transform a `draw()` starts with. The stack
+    // isn't touched.
+    register(lua, shared, "transform", |c, m: Variadic<f64>| {
+        let m = match m.as_slice() {
+            [] => Xf::IDENTITY,
+            &[a, b, cc, d, tx, ty] => Xf([a, b, cc, d, tx, ty]),
+            other => {
+                return Err(mlua::Error::runtime(format!(
+                    "transform() takes a, b, c, d, tx, ty, or nothing to reset, got {} numbers",
+                    other.len()
+                )));
+            }
+        };
+        c.pen.xf = c.pen.base.then(&m);
+        Ok(())
+    })?;
+    register(lua, shared, "get_transform", |c, ()| {
+        let [a, b, cc, d, tx, ty] = c.pen.unbase.then(&c.pen.xf).0;
+        Ok((a, b, cc, d, tx, ty))
     })?;
 
     register(lua, shared, "pset", |c, (x, y, col): (f64, f64, Value)| {
@@ -861,6 +892,55 @@ mod tests {
         assert!(e.to_string().contains("without a matching push()"), "{e}");
         let e = drawn_with(Origin::Center, "for i = 1, 2000 do push() end").unwrap_err();
         assert!(e.to_string().contains("nested more than"), "{e}");
+    }
+
+    #[test]
+    fn transform_sets_resets_and_reads() {
+        let xf = |l: &DrawList, i: usize| match &l.cmds[i] {
+            DrawCmd::Draw(d) => d.xf,
+            other => panic!("{other:?}"),
+        };
+        let body = "translate(5, 6) transform(2, 0, 0, 3, 10, 20) pset(0, 0) \
+                    push() transform() pset(0, 0) pop() pset(0, 0)";
+        // Top-left: the matrix as given, and the identity on reset.
+        let tl = drawn_with(Origin::TopLeft, body).unwrap();
+        assert_eq!(xf(&tl, 0), [2.0, 0.0, 0.0, 3.0, 10.0, 20.0]);
+        assert_eq!(xf(&tl, 1), [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(xf(&tl, 2), xf(&tl, 0), "pop() restores a set transform");
+        // Center (W = 200, H = 100): relative to the origin.
+        let c = drawn_with(Origin::Center, body).unwrap();
+        assert_eq!(xf(&c, 0), [2.0, 0.0, 0.0, 3.0, 110.0, 70.0]);
+        assert_eq!(xf(&c, 1), [1.0, 0.0, 0.0, 1.0, 100.0, 50.0]);
+
+        // get_transform reads back what the calls built, in both origins.
+        for origin in [Origin::TopLeft, Origin::Center] {
+            let lua = Lua::new();
+            let shared = Rc::new(DrawShared::default());
+            install(&lua, &shared).unwrap();
+            shared.canvas.borrow_mut().begin(origin, [200.0, 100.0]);
+            shared.phase.set(Phase::Draw);
+            let got: Vec<f64> = lua
+                .load(
+                    "local r = {get_transform()} \
+                     translate(3, 4) scale(2, 5) \
+                     local m = {get_transform()} \
+                     transform(unpack(m)) \
+                     local again = {get_transform()} \
+                     for i = 1, 6 do assert(m[i] == again[i]) end \
+                     for _, v in ipairs(m) do r[#r + 1] = v end \
+                     return unpack(r)",
+                )
+                .eval::<Variadic<f64>>()
+                .unwrap()
+                .to_vec();
+            assert_eq!(
+                got,
+                [1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0, 0.0, 0.0, 5.0, 3.0, 4.0],
+                "{origin:?}"
+            );
+        }
+        let e = drawn_with(Origin::TopLeft, "transform(1, 2, 3)").unwrap_err();
+        assert!(e.to_string().contains("got 3 numbers"), "{e}");
     }
 
     #[test]
