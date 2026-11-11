@@ -16,7 +16,11 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-1. MVP implementation in ROADMAP order. Next is text and images in scripts (`load_font`, `font`, `text`, `load_image`, `image`; `docs/features/script-drawing.md`). Designed 2026-11-11 (`script-drawing.md` → Text and images): vector mode only, with sticky colors; the worker loads assets itself at the chunk's top level, through a shared cache, so the app's media loading and export aren't involved. Then the pixel mode API, whose drawing goes in the `TODO(script)` spot in `mvs_render::pipeline::FramePipeline::content_for`.
+1. MVP implementation in ROADMAP order. Next are the two script items designed 2026-11-11 (`script-drawing.md` → Text and images), vector mode only:
+   1. Sticky colors (its own small commit first), then asset loading and images: the shared cache, path rules, top-level-only loads, workers reporting loaded paths for hot reload, and `load_image`/`image`/`img:sprite` with a textured-quad path in the vector pass. The worker loads assets itself, so the app's media loading and export aren't involved.
+   2. Text: the font database and cosmic-text moved down for the worker, the font fallback chain, shaping on the worker, and a glyph atlas drawn with item 1's textured quads.
+
+   Then the pixel mode API, whose drawing goes in the `TODO(script)` spot in `mvs_render::pipeline::FramePipeline::content_for`.
 2. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, the layer panel's width and split, and the loop scrub toggle and length) and the unsaved-changes prompt on close (also before Open replaces a dirty project). The `*` in the title is done.
 
 ## Known issues
