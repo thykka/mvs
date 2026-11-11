@@ -30,6 +30,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Known issues
 
+- Pixel mode isn't built (Next up), but `meta.mode = "pixel"` is accepted: `W`, `H` become `meta.resolution` (or the output size) while the drawing still goes through vector mode in units, so shapes come out tiny and in the wrong place, and `meta.resolution` seems to do nothing. Until pixel mode lands, it could be refused at load instead.
 - Script runtime: the preview waits for every script each tick, so a slow script slows the UI (`script-runtime.md` → Implementation notes, Workers). Fine for the MVP unless it shows in practice.
 
 ## Open questions
