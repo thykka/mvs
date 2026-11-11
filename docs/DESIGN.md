@@ -74,7 +74,7 @@ The model leaves room for later layer types (video clips) and keyframed paramete
     color = {"#ff0080", type="color"},
   }
   ```
-- **Coordinates:** the origin is the canvas center by default, with y pointing down. `meta.origin = "topleft"` gives the classic setup.
+- **Coordinates:** the origin is the canvas's top-left by default, the classic setup, with y pointing down. `meta.origin = "center"` matches layer transforms.
 - **Each layer picks one of two drawing modes:**
   - **Vector mode** draws GPU-batched, instanced primitives: lines, shapes, polylines, sprites, images, text, blend modes and transforms. It stays fast at full resolution.
   - **Pixel mode** draws into a CPU framebuffer, PICO-8 style:

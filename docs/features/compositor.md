@@ -15,7 +15,7 @@ Render one frame of the project on the GPU, for any time and at any scale, the s
   - At 4K, 1 unit is 2 pixels.
   - At ½ preview scale, 1 unit is 0.5 pixels.
 - Layouts therefore survive changes to resolution and preview scale. Text sizes, blur radii, line widths and positions are all in units.
-- **The origin is the canvas center**, `x = y = 0`, with y pointing down. This holds for layer transforms and, by default, for script drawing (`script-drawing.md`).
+- **The origin is the canvas center**, `x = y = 0`, with y pointing down. This holds for layer transforms, and for script drawing with `meta.origin = "center"` (scripts default to the top-left, `script-drawing.md`).
 - **Changing the aspect ratio** changes how many units are visible (16:9 is 1920×1080 units, vertical is 1080×1920), but never stretches anything, and content near the center stays in place.
 
 ### Frame pipeline
