@@ -161,3 +161,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-10 (`script/runtime`), twice
 - What happened: the agent edited Rust files with Python `str.replace`, copying the old text from what it had written earlier. The PostToolUse hook had run rustfmt after the earlier Bash call and reflowed that text, so `replace` matched nothing and changed nothing, without an error. First a reflowed function signature in `draw.rs` (a compile error showed it), then the body of `Script::take_log`, which only a failing unit test revealed (the log of replaced Lua states was lost). Fix in the session: a small helper that refuses unless each old text occurs exactly once, used for every scripted edit after that.
 - Status: resolved → CLAUDE.md rule "Edit files with the Edit tool. If a script does the edit instead, make it fail when an old text isn't found…", approved by the user 2026-11-10. (The first proposal's "exactly once" was dropped: it would forbid bulk renames.)
+
+### environment: local desktop sandbox blocks pushes to GitHub
+- Count: 1
+- Seen: 2026-11-11 (`ui/async-file-dialogs`, macOS desktop session)
+- What happened: `git push` from the Claude desktop app's Bash sandbox failed with "CONNECT tunnel failed, response 403"; the sandbox report said `github.com:443` wasn't in the command's allowed domains. Unlike the cloud proxy's 403 on branch deletion, this one is lifted per command: re-run the push with `github.com` in `allowed_domains`.
+- Status: open
