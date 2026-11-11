@@ -31,8 +31,8 @@ pub enum SeekMode {
 /// `meta.origin`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Origin {
-    #[default]
     Center,
+    #[default]
     TopLeft,
 }
 
@@ -251,8 +251,8 @@ pub fn parse_meta(value: Value) -> Result<Meta, String> {
             }
             "origin" => {
                 meta.origin = match word(&["center", "topleft"])?.as_str() {
-                    "topleft" => Origin::TopLeft,
-                    _ => Origin::Center,
+                    "center" => Origin::Center,
+                    _ => Origin::TopLeft,
                 }
             }
             "edges" => {
@@ -550,7 +550,7 @@ mod tests {
     fn meta_fields() {
         let i = info(
             r#"meta = { name = "P", mode = "pixel", resolution = {480, 270}, filter = "smooth",
-                seek = "resimulate", origin = "topleft", edges = "clip", persist = true,
+                seek = "resimulate", origin = "center", edges = "clip", persist = true,
                 palette = true }"#,
         )
         .unwrap();
@@ -562,7 +562,7 @@ mod tests {
                 resolution: Some([480, 270]),
                 filter: Filter::Smooth,
                 seek: SeekMode::Resimulate,
-                origin: Origin::TopLeft,
+                origin: Origin::Center,
                 edges: Edges::Clip,
                 persist: true,
                 palette: true,

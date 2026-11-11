@@ -4,7 +4,7 @@
 //!   `package`/`require`, `debug`, `ffi`, `jit`.
 //! - `dofile` and `loadfile` are removed; `load` and `loadstring` accept
 //!   source text only, and `string.dump` is removed, so no bytecode gets in.
-//! - `math.random` and `math.randomseed` use a per-state seeded RNG.
+//! - `math.random`, `math.randomseed` and `rnd` use a per-state seeded RNG.
 //! - `print` writes to the state's log instead of stdout.
 
 use std::cell::RefCell;
@@ -92,7 +92,7 @@ impl ScriptRuntime {
         }
     }
 
-    /// Restarts `math.random` from `seed`.
+    /// Restarts `math.random` and `rnd` from `seed`.
     pub fn reseed(&self, seed: u64) {
         *self.rng.borrow_mut() = SeededRng::new(seed);
     }
@@ -158,6 +158,19 @@ fn install_sandbox(
             Ok(Value::Integer(lo + (x * span).floor() as i64))
         })?,
     )?;
+    let r = rng.clone();
+    globals.set(
+        "rnd",
+        lua.create_function(move |_, (a, b): (Option<f64>, Option<f64>)| {
+            let x = r.borrow_mut().next_f64();
+            let (lo, hi) = match (a, b) {
+                (None, _) => (0.0, 1.0),
+                (Some(n), None) => (n.min(0.0), n.max(0.0)),
+                (Some(a), Some(b)) => (a.min(b), a.max(b)),
+            };
+            Ok(rnd_between(x, lo, hi))
+        })?,
+    )?;
     math.set(
         "randomseed",
         lua.create_function(move |_, s: f64| {
@@ -166,6 +179,17 @@ fn install_sandbox(
         })?,
     )?;
     Ok(())
+}
+
+/// `x` in `[0, 1)` mapped to `[lo, hi)`. Rounding can't reach `hi`; an empty
+/// interval gives `lo`.
+fn rnd_between(x: f64, lo: f64, hi: f64) -> f64 {
+    let v = lo + x * (hi - lo);
+    if v >= hi && hi > lo {
+        hi.next_down().max(lo)
+    } else {
+        v
+    }
 }
 
 #[cfg(test)]
@@ -249,6 +273,42 @@ mod tests {
              if a < 1 or a > 4 or b < -2 or b > 2 then return false end end return true end)()",
         );
         assert!(ok);
+    }
+
+    #[test]
+    fn rnd_ranges() {
+        let rt = ScriptRuntime::new(5).unwrap();
+        let ok: bool = eval(
+            &rt,
+            "(function() for _ = 1, 1000 do \
+               local a, b, c, d, e = rnd(), rnd(10), rnd(-4), rnd(2, 5), rnd(5, 2) \
+               if a < 0 or a >= 1 or b < 0 or b >= 10 or c < -4 or c >= 0 \
+                 or d < 2 or d >= 5 or e < 2 or e >= 5 then return false end \
+             end return true end)()",
+        );
+        assert!(ok);
+        let x: f64 = eval(&rt, "rnd(3, 3)");
+        assert_eq!(x, 3.0);
+        // Rounding near the top never reaches the upper bound.
+        let below_one = 1.0f64.next_down();
+        assert!(rnd_between(below_one, 1e17, 1e17 + 16.0) < 1e17 + 16.0);
+        assert_eq!(rnd_between(below_one, 0.0, 1.0), below_one);
+    }
+
+    #[test]
+    fn rnd_shares_the_seeded_stream() {
+        let a = ScriptRuntime::new(9).unwrap();
+        let b = ScriptRuntime::new(9).unwrap();
+        let expr = "{rnd(), rnd(10), math.random(), rnd(-3, 3)}";
+        let xa: Vec<f64> = eval(&a, expr);
+        let xb: Vec<f64> = eval(&b, expr);
+        assert_eq!(xa, xb);
+        let c = ScriptRuntime::new(9).unwrap();
+        let first: f64 = eval(&c, "math.random()");
+        assert_eq!(first, xa[0], "rnd() and math.random() share one stream");
+        b.reseed(9);
+        let again: Vec<f64> = eval(&b, expr);
+        assert_eq!(xa, again, "reseeding restarts rnd too");
     }
 
     #[test]

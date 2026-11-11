@@ -1,6 +1,6 @@
 //! Vector-mode script layers through the frame pipeline, on the GPU
 //! (`features/script-drawing.md` → Vector mode): placement in both origins,
-//! blending, and `meta.persist` with `fade`.
+//! `rect` covering its corners, blending, and `meta.persist` with `fade`.
 
 mod common;
 
@@ -110,7 +110,10 @@ fn px(f: &Frame, x: u32, y: u32) -> [u8; 4] {
 
 #[test]
 fn a_circle_at_the_origin_is_centered_in_both_origins() {
-    let center = run("function draw() circfill(0, 0, 300, '#ff0000') end", 0);
+    let center = run(
+        "meta = { origin = 'center' }\nfunction draw() circfill(0, 0, 300, '#ff0000') end",
+        0,
+    );
     let topleft = run(
         "meta = { origin = 'topleft' }\nfunction draw() circfill(W / 2, H / 2, 300, '#ff0000') end",
         0,
@@ -135,7 +138,8 @@ fn a_circle_at_the_origin_is_centered_in_both_origins() {
 #[test]
 fn lines_rects_and_polygons_draw() {
     let f = run(
-        "function draw()\n\
+        "meta = { origin = 'center' }\n\
+         function draw()\n\
            polyfill({-900, -500, 900, -500, 0, 500}, '#00ff00')\n\
            stroke(60) line(-960, 400, 960, 400, '#0000ff')\n\
            rect(-600, -300, 600, 300, '#ff0000')\n\
@@ -155,10 +159,28 @@ fn lines_rects_and_polygons_draw() {
 }
 
 #[test]
+fn a_rect_from_the_top_left_to_w_h_minus_one_outlines_the_canvas() {
+    // The default origin is the top-left. One pixel is 30 units, so a
+    // stroke of 30 covers exactly the canvas's edge pixels.
+    let f = run(
+        "function draw() stroke(30) rect(0, 0, W - 1, H - 1, '#ff0000') end",
+        0,
+    );
+    for (x, y) in [(0, 0), (63, 0), (0, 35), (63, 35), (32, 0), (0, 18)] {
+        assert_eq!(px(&f, x, y), [255, 0, 0, 255], "edge ({x}, {y})");
+    }
+    // Inner corners get a little coverage from the shader's derivative-based
+    // edge width, so only pixels away from them are checked.
+    for (x, y) in [(32, 1), (1, 18), (62, 18), (32, 34), (2, 2), (32, 18)] {
+        assert_eq!(px(&f, x, y)[0], 0, "inside ({x}, {y})");
+    }
+}
+
+#[test]
 fn add_blending_brightens_overlaps() {
     let body = |mode: &str| {
         format!(
-            "function draw() blend('{mode}') circfill(0, 0, 300, '#800000') circfill(0, 0, 300, '#800000') end"
+            "meta = {{ origin = 'center' }}\nfunction draw() blend('{mode}') circfill(0, 0, 300, '#800000') circfill(0, 0, 300, '#800000') end"
         )
     };
     let normal = px(&run(&body("normal"), 0), 32, 18)[0];
@@ -170,7 +192,7 @@ fn add_blending_brightens_overlaps() {
 
 /// A white dot that moves right 10 pixels a frame, over a canvas that fades
 /// by half each frame.
-const TRAIL: &str = "meta = { persist = true }\n\
+const TRAIL: &str = "meta = { origin = 'center', persist = true }\n\
     function draw() fade(0.5) circfill(-600 + frame * 300, 0, 60, '#ffffff') end";
 
 #[test]
@@ -227,7 +249,8 @@ fn drawing_a_frame_again_replaces_it_on_a_persisted_canvas() {
 
 #[test]
 fn rendering_is_deterministic() {
-    let source = "function draw()\n\
+    let source = "meta = { origin = 'center' }\n\
+      function draw()\n\
         for i = 1, 200 do\n\
           local a = i * 0.7\n\
           blend(i % 3 == 0 and 'add' or 'normal')\n\

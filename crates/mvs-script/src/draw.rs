@@ -107,9 +107,11 @@ pub enum Shape {
         b: [f32; 2],
         width: f32,
     },
-    /// `rectfill` and `pset`.
+    /// `rectfill`, `boxfill` and `pset`, and `rect` or `box` when the
+    /// stroke fills the whole box.
     Rect { min: [f32; 2], max: [f32; 2] },
-    /// `rect`: the stroke is centered on the edges.
+    /// The stroke is centered on the edges. `rect` and `box` inset the edges
+    /// by half the stroke, so the outline stays inside the box.
     RectLine {
         min: [f32; 2],
         max: [f32; 2],
@@ -295,6 +297,29 @@ impl Canvas {
     fn transform(&mut self, by: Xf) {
         self.pen.xf = self.pen.xf.then(&by);
     }
+
+    /// `rectfill` and `boxfill`: the box from `min` to `max`.
+    fn fill_box(&mut self, min: [f64; 2], max: [f64; 2], col: &Value) -> Result<()> {
+        let (min, max) = (pt(min[0], min[1]), pt(max[0], max[1]));
+        self.shape(Shape::Rect { min, max }, col)
+    }
+
+    /// `rect` and `box`: an outline of the stroke's width just inside the
+    /// box, so a stroke of 1 covers the box's edge pixels, as in pixel mode.
+    fn outline_box(&mut self, min: [f64; 2], max: [f64; 2], col: &Value) -> Result<()> {
+        let w = self.pen.stroke;
+        if max[0] - min[0] <= 2.0 * w || max[1] - min[1] <= 2.0 * w {
+            // The stroke covers the whole box.
+            return self.fill_box(min, max, col);
+        }
+        let h = w / 2.0;
+        let shape = Shape::RectLine {
+            min: pt(min[0] + h, min[1] + h),
+            max: pt(max[0] - h, max[1] - h),
+            width: w as f32,
+        };
+        self.shape(shape, col)
+    }
 }
 
 /// The phase and the canvas, shared by the drawing functions and the script.
@@ -308,8 +333,19 @@ fn pt(x: f64, y: f64) -> [f32; 2] {
     [x as f32, y as f32]
 }
 
-fn corners(x0: f64, y0: f64, x1: f64, y1: f64) -> ([f32; 2], [f32; 2]) {
-    (pt(x0.min(x1), y0.min(y1)), pt(x0.max(x1), y0.max(y1)))
+/// The box `rect(x0, y0, x1, y1)` covers: both corners are inside it, so it's
+/// `|x1 − x0| + 1` wide, and `rect(x, y, x, y)` is one pixel.
+fn inclusive(x0: f64, y0: f64, x1: f64, y1: f64) -> ([f64; 2], [f64; 2]) {
+    (
+        [x0.min(x1), y0.min(y1)],
+        [x0.max(x1) + 1.0, y0.max(y1) + 1.0],
+    )
+}
+
+/// The box `box(x, y, w, h)` covers, or `None` (a no-op) unless `w` and `h`
+/// are at least 1.
+fn sized(x: f64, y: f64, w: f64, h: f64) -> Option<([f64; 2], [f64; 2])> {
+    (w >= 1.0 && h >= 1.0).then_some(([x, y], [x + w, y + h]))
 }
 
 /// A polygon's points from `{x1, y1, x2, y2, …}`.
@@ -439,8 +475,8 @@ pub fn install(lua: &Lua, shared: &Rc<DrawShared>) -> Result<()> {
     })?;
 
     register(lua, shared, "pset", |c, (x, y, col): (f64, f64, Value)| {
-        let (min, max) = corners(x, y, x + 1.0, y + 1.0);
-        c.shape(Shape::Rect { min, max }, &col)
+        let (min, max) = inclusive(x, y, x, y);
+        c.fill_box(min, max, &col)
     })?;
     register(lua, shared, "pget", |_, _: mlua::MultiValue| {
         Err::<(), _>(mlua::Error::runtime(
@@ -468,9 +504,8 @@ pub fn install(lua: &Lua, shared: &Rc<DrawShared>) -> Result<()> {
         shared,
         "rect",
         |c, (x0, y0, x1, y1, col): (f64, f64, f64, f64, Value)| {
-            let (min, max) = corners(x0, y0, x1, y1);
-            let width = c.width();
-            c.shape(Shape::RectLine { min, max, width }, &col)
+            let (min, max) = inclusive(x0, y0, x1, y1);
+            c.outline_box(min, max, &col)
         },
     )?;
     register(
@@ -478,8 +513,26 @@ pub fn install(lua: &Lua, shared: &Rc<DrawShared>) -> Result<()> {
         shared,
         "rectfill",
         |c, (x0, y0, x1, y1, col): (f64, f64, f64, f64, Value)| {
-            let (min, max) = corners(x0, y0, x1, y1);
-            c.shape(Shape::Rect { min, max }, &col)
+            let (min, max) = inclusive(x0, y0, x1, y1);
+            c.fill_box(min, max, &col)
+        },
+    )?;
+    register(
+        lua,
+        shared,
+        "box",
+        |c, (x, y, w, h, col): (f64, f64, f64, f64, Value)| match sized(x, y, w, h) {
+            Some((min, max)) => c.outline_box(min, max, &col),
+            None => Ok(()),
+        },
+    )?;
+    register(
+        lua,
+        shared,
+        "boxfill",
+        |c, (x, y, w, h, col): (f64, f64, f64, f64, Value)| match sized(x, y, w, h) {
+            Some((min, max)) => c.fill_box(min, max, &col),
+            None => Ok(()),
         },
     )?;
     register(
@@ -582,8 +635,8 @@ mod tests {
         assert_eq!(
             d.shape,
             Shape::RectLine {
-                min: [-10.0, 5.0],
-                max: [10.0, 20.0],
+                min: [-9.5, 5.5],
+                max: [10.5, 20.5],
                 width: 1.0
             }
         );
@@ -626,6 +679,73 @@ mod tests {
                 DrawCmd::Fade(0.0),
             ]
         );
+    }
+
+    #[test]
+    fn rect_corners_are_inclusive() {
+        let one = Shape::Rect {
+            min: [3.0, 4.0],
+            max: [4.0, 5.0],
+        };
+        for body in [
+            "rect(3, 4, 3, 4)",
+            "rectfill(3, 4, 3, 4)",
+            "box(3, 4, 1, 1)",
+            "boxfill(3, 4, 1, 1)",
+        ] {
+            assert_eq!(only(body).shape, one, "{body}");
+        }
+        // W = 200, H = 100: rect(0, 0, W − 1, H − 1) covers the canvas.
+        let full = Shape::Rect {
+            min: [0.0, 0.0],
+            max: [200.0, 100.0],
+        };
+        let body = "rectfill(0, 0, 199, 99)";
+        assert_eq!(only(body).shape, full);
+        assert_eq!(only("rectfill(199, 99, 0, 0)").shape, full);
+        assert_eq!(only("boxfill(0, 0, 200, 100)").shape, full);
+        // The outline stays inside the box, and fills it when the stroke is
+        // too wide for a hole.
+        let edge = Shape::RectLine {
+            min: [2.0, 2.0],
+            max: [198.0, 98.0],
+            width: 4.0,
+        };
+        assert_eq!(only("stroke(4) rect(0, 0, 199, 99)").shape, edge);
+        assert_eq!(only("stroke(4) box(0, 0, 200, 100)").shape, edge);
+        let small = Shape::Rect {
+            min: [0.0, 0.0],
+            max: [8.0, 20.0],
+        };
+        assert_eq!(only("stroke(4) rect(0, 0, 7, 19)").shape, small);
+    }
+
+    #[test]
+    fn box_matches_rect() {
+        for (a, b) in [
+            (
+                "box(5, 6, 10, 3, '#ff0000')",
+                "rect(5, 6, 14, 8, '#ff0000')",
+            ),
+            (
+                "stroke(3) box(-5, 6, 10, 30)",
+                "stroke(3) rect(-5, 6, 4, 35)",
+            ),
+            ("boxfill(5, 6, 10, 3)", "rectfill(5, 6, 14, 8)"),
+            ("boxfill(0.5, 0, 2.5, 1)", "rectfill(0.5, 0, 2, 0)"),
+        ] {
+            assert_eq!(drawn(a), drawn(b), "{a} vs {b}");
+        }
+        // A size below 1 draws nothing, without an error.
+        for body in [
+            "box(0, 0, 0, 5)",
+            "box(0, 0, 5, 0.5)",
+            "box(0, 0, -3, 5)",
+            "boxfill(0, 0, 5, -1)",
+            "boxfill(0, 0, 0/0, 5)",
+        ] {
+            assert!(drawn(body).is_empty(), "{body}");
+        }
     }
 
     #[test]
