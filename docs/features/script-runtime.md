@@ -16,8 +16,9 @@ A script is a **single `.lua` file** in the MVP, with optional top-level declara
 meta = {
   name = "Particles",
   mode = "pixel",                    -- "vector" (default) | "pixel"
-  resolution = {480, 270},           -- pixel mode only; default = canvas
-  filter = "nearest",                -- pixel mode upscale: "nearest" | "smooth"
+  resolution = {480, 270},           -- the buffer in pixels, both modes; default = project size
+  fit = "stretch",                   -- buffer on the canvas: "stretch" (default) | "contain" | "cover"
+  filter = "nearest",                -- buffer scaling, both modes: "nearest" (default) | "smooth"
   seek = "reset",                    -- "reset" (default) | "resimulate"
   origin = "topleft",                -- "topleft" (default) | "center"
   edges = "wrap",                    -- pixel mode: "wrap" (default) | "clip"
@@ -52,7 +53,7 @@ function draw() end        -- drawing only
 | `t` | Layer time in seconds (project time − layer in) |
 | `frame` | Frame number since the layer's in point |
 | `fps`, `dt` | Project fps, and `1/fps` |
-| `W`, `H` | Canvas size in drawing coordinates. The origin is the top-left by default (`script-drawing.md`). |
+| `W`, `H` | The buffer size in pixels: `meta.resolution`, or the project size. The origin is the top-left by default (`script-drawing.md` → The buffer). |
 | `params` | Read-only table of effective (modulated) parameter values |
 | `audio` | `rms`, `bass`, `mid`, `treble`, `spectrum[1..128]`, `waveform[1..1024]`, `spectrum_raw[1..1024]`, `band(lo_hz, hi_hz)` |
 | `tempo` | `bpm`, `beat` (fractional), `bar`, `beat_phase`, `bar_phase` |

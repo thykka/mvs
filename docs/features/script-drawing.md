@@ -8,18 +8,32 @@ A small drawing API in the spirit of PICO-8, where the same calls work in both m
 
 ## Behavior
 
+### The buffer
+
+- **Every script draws into a buffer of `meta.resolution` pixels**, in both modes. Unset, it's the project's output size.
+  - **Vector mode:** the buffer is a GPU texture, and shapes are anti-aliased at its resolution.
+  - **Pixel mode:** the buffer is the CPU array described under Pixel mode.
+- **Coordinates are the buffer's pixels, 1:1.** `W`, `H` = `meta.resolution`. Stroke widths, font sizes and image sizes are in buffer pixels too. Script coordinates never depend on canvas units (`compositor.md`).
+- **The buffer is then placed on the canvas** like an image layer's image (`compositor.md` → Image layer), in the layer texture, before the layer transform:
+  - **`meta.fit`** (default `"stretch"`), with the image layer's meaning: `"stretch"` fills the canvas exactly, ignoring the aspect ratio; `"contain"` shows the whole buffer with transparent bars; `"cover"` fills the canvas and crops the overflow.
+  - **`meta.filter`** (default `"nearest"`) scales it, in both modes: `"nearest"` keeps buffer pixels as sharp blocks, `"smooth"` interpolates.
+  - With `meta.resolution` unset, the buffer matches the canvas, so fit and filter change nothing.
+- **Small buffers are cheap.** A 320×180 buffer costs a 320×180 texture or array, however large the project is.
+- **Sprites:** a script drawn at its own pixel size on a larger canvas uses `contain` and a layer scale, the same as an image layer added at its native size (`layer-list-inspector.md`).
+- **Preview scale doesn't change the buffer**, so the preview shows what export renders. _(Open: with `meta.resolution` unset, a vector buffer could follow the preview size instead, which keeps Half and Quarter previews cheap at a slightly different look. Pixel mode always keeps its size, because its contents are script state.)_
+- **Content outside the buffer is never drawn.** Turning the layer's clip toggle off keeps what's in the buffer whole under the layer transform, but nothing outside the buffer exists. Before this change, vector shapes past the canvas edge showed with clipping off.
+
 ### Coordinates and colors
 
 - **The origin is the top-left corner** by default, with y pointing down. Coordinates run over `x ∈ [0, W)` and `y ∈ [0, H)`.
-  - `meta.origin = "center"` puts `(0, 0)` at the canvas center instead, the same as layer transforms (`compositor.md`), with `x ∈ [−W/2, W/2)` and `y ∈ [−H/2, H/2)`.
-- **Vector mode:** `W`, `H` is the canvas size in units (`compositor.md`): 1920×1080 at 16:9, or 1080×1920 vertical. A unit is an output pixel only when the short side is 1080 pixels: a 640×480 project is 1440×1080 units (0.44 pixels each) and a 64×64 one is 1080×1080 (0.06 pixels each), so vector coordinates are never pixel positions in general. Pixel-exact drawing is pixel mode's job.
-- **Pixel mode:** `W`, `H` = `meta.resolution`, in buffer pixels. Coordinates are rounded down to whole pixels. With the center origin and an even resolution, pixel `(0, 0)` is the one just below and to the right of the exact center.
-- **A pixel `(x, y)` is the cell from `(x, y)` to `(x + 1, y + 1)`**, in both modes. In vector mode, where coordinates needn't be whole, the same holds per unit: `pset(x, y)` covers that 1×1 square.
+  - `meta.origin = "center"` puts `(0, 0)` at the buffer's center instead, with `x ∈ [−W/2, W/2)` and `y ∈ [−H/2, H/2)`. With an even resolution, pixel `(0, 0)` is the one just below and to the right of the exact center.
+- **Pixel mode** rounds coordinates down to whole pixels. **Vector mode** keeps fractions: `x = 10.5` is half a pixel to the right of `x = 10`.
+- **A pixel `(x, y)` is the cell from `(x, y)` to `(x + 1, y + 1)`**, in both modes, so `pset(x, y)` covers that 1×1 square.
 - **Rectangles include both corners.** `rect` and `rectfill(x0, y0, x1, y1)` cover the pixels from `(x0, y0)` to `(x1, y1)` inclusive, so the width is `x1 − x0 + 1` and the height `y1 − y0 + 1`. The corners may be given in either order.
   - `rect(x, y, x, y)` is the single pixel `(x, y)`, the same as `pset(x, y)`.
   - `rect(0, 0, W − 1, H − 1)` covers the whole screen (with the top-left origin).
   - In vector mode the box is `[min(x0, x1), max(x0, x1) + 1) × [min(y0, y1), max(y0, y1) + 1)`.
-- **Boxes take a size instead of a second corner.** `box` and `boxfill(x, y, w, h)` draw the same pixels as `rect` and `rectfill(x, y, x + w − 1, y + h − 1)`. `w` and `h` are counts of pixels (units in vector mode). If either is below 1, or not a number like NaN, the call silently draws nothing.
+- **Boxes take a size instead of a second corner.** `box` and `boxfill(x, y, w, h)` draw the same pixels as `rect` and `rectfill(x, y, x + w − 1, y + h − 1)`. `w` and `h` are counts of pixels. If either is below 1, or not a number like NaN, the call silently draws nothing.
 - **Colors** can be given as:
   - a hex string: `"#ff0080"` or `"#ff008080"` (with alpha)
   - a number: `0xff0080`
@@ -38,7 +52,7 @@ A small drawing API in the spirit of PICO-8, where the same calls work in both m
 | `box` / `boxfill(x, y, w, h, [col])` | Rectangle outline / filled by size: the same as `rect` / `rectfill(x, y, x + w − 1, y + h − 1)`; nothing if `w` or `h` is below 1 |
 | `circ` / `circfill(x, y, r, [col])` | Circle outline / filled |
 | `poly` / `polyfill(points, [col])` | Polygon from `{x1, y1, x2, y2, …}` |
-| `fnt = load_font(path, size)` | TTF or OTF relative to the script's folder, cached. Size is in units (vector) or pixels (pixel mode). |
+| `fnt = load_font(path, size)` | TTF or OTF relative to the script's folder, cached. Size is in buffer pixels. |
 | `font(fnt)` | Set the current font (the default is the app's UI font) |
 | `text(str, x, y, [col])` | Text in the current font |
 | `img = load_image(path)` | PNG or JPEG relative to the script's folder, cached |
@@ -49,7 +63,7 @@ Vector mode only:
 
 | Call | Meaning |
 |---|---|
-| `stroke(width)` | Line width in units (default 1) |
+| `stroke(width)` | Line width in buffer pixels (default 1) |
 | `blend(mode)` | `"normal"`, `"add"` or `"screen"`, for subsequent draws (see Vector mode → Blending) |
 | `push()` / `pop()` / `translate(x, y)` / `rotate(a)` / `scale(sx, [sy])` | Transform stack |
 | `fade(amount)` | Multiply the persisted canvas by `1 − amount` (for trails, see below) |
@@ -71,15 +85,15 @@ Pixel mode only:
 
 ### Vector mode
 
-- Draw calls append to a **draw list**, which is sent to the main thread and rendered on the GPU in one pass.
+- Draw calls append to a **draw list**, which is sent to the main thread and rendered on the GPU in one pass, into the buffer texture.
 - **Rendering:**
   - Circles, lines and rectangles are instanced quads with signed-distance anti-aliasing.
   - Polygons are tessellated with `lyon`.
   - Text uses the app's text system, the same as text layers.
 - Tens of thousands of primitives per frame should stay well within the frame budget.
-- Vector mode has no edges setting: content outside the canvas is simply not visible, subject to the layer's clip toggle.
+- Vector mode has no edges setting: content outside the buffer is simply not drawn.
 - **Blending:** `blend()` offers only the modes the GPU's built-in blending does exactly: normal, add and screen. Multiply and difference need the destination's alpha in a way built-in blending can't express, and drawing them exactly would mean grouping shapes into extra passes. The layer itself still composites with any layer blend mode (`compositor.md`). More draw-level modes can be designed later if needed.
-- **Persistence:** by default the canvas clears every frame. With `meta.persist = true`, the canvas texture is kept between frames, and `fade(a)` gives cheap GPU trails.
+- **Persistence:** by default the buffer clears every frame. With `meta.persist = true`, the buffer texture is kept between frames, and `fade(a)` gives cheap GPU trails.
 
 ### Pixel mode
 
@@ -87,7 +101,7 @@ Pixel mode only:
 - All pixel-mode calls (`pset`, `line`, `circfill`, `peek`…) are written **in Lua** on top of the buffer, with the edge mode applied, so LuaJIT compiles them along with user code, which is fast.
 - The **`ffi` module itself is not exposed**, and neither is the buffer object (sandbox #4 still holds).
 - **The buffer persists between frames.** `cls()` clears it, so "previous frame" access is simply not clearing.
-- **Upload:** each frame the buffer is copied into a texture and scaled to the canvas with `meta.filter` (nearest or smooth).
+- **Upload:** each frame the buffer is copied into a texture, then placed on the canvas with `meta.fit` and `meta.filter` like a vector buffer (The buffer).
 - **Palette mode** (`meta.palette = true`) uploads indices as an R8 texture plus a 256-entry palette texture, so `pal` swaps cost nothing per pixel.
 - **`text()`** rasterizes TTF and OTF glyphs **without smoothing** (alpha threshold at 50%), at buffer resolution, so text looks crisp and pixel-exact when scaled up.
 - **Reading the buffer from Rust** for upload requires a small `unsafe` pointer read. It's confined to one module with `#[allow(unsafe_code)]` and a safety comment, and guardrail #17 enforces that.
@@ -97,6 +111,8 @@ Pixel mode only:
 - The same script, using only shared calls, runs in both modes with the expected look: smooth in vector mode, crisp pixels in pixel mode.
 - With `meta.origin = "center"`, `circfill(0, 0, 50)` is centered in both modes.
 - With the default top-left origin, `rectfill(0, 0, W − 1, H − 1)` covers the whole canvas and `rect(x, y, x, y)` is one pixel, in both modes.
+- At any project size with `meta.resolution` unset, `boxfill(x, y, w, 1)` at whole coordinates is exactly one output pixel tall at row `y`, and `pset(x, y)` lights output pixel `(x, y)`.
+- With `meta.resolution = {320, 180}` on a 1920×1080 project, `stretch`, `contain` and `cover` place the buffer as they place an image of that size, and `filter = "nearest"` shows each buffer pixel as a sharp 6×6 block in both modes.
 - 20,000 vector circles per frame render at 60 fps at 1080p on the target PC.
 - A 480×270 pixel-mode particle and feedback sketch runs comfortably at 60 fps.
 - In wrap mode, a shape crossing an edge reappears on the opposite side. In clip mode it's cut off. Neither mode can raise an error, whatever the coordinates or indices.
@@ -112,6 +128,7 @@ Implement these before the feature code:
   - Lua rasterizers (line endpoints and pixel counts, `circfill` symmetry)
   - wrap and clip at every edge, plus huge and negative coordinates and indices
   - center vs. top-left origin mapping
+  - buffer size from `meta.resolution` and the project size, and its placement for each fit mode (reusing `fit_rect`)
   - inclusive `rect` corners, and `box` matching `rect`
   - color parsing (all forms)
   - draw-list building and batching
@@ -120,6 +137,8 @@ Implement these before the feature code:
 - Not tested: lyon tessellation, font rasterization, or wgpu.
 
 ## Implementation notes
+
+_These notes describe the build before the buffer model (The buffer): vector coordinates are still canvas units there, drawn straight into the layer texture, and `meta.resolution`, `meta.fit` and `meta.filter` don't affect vector mode yet._
 
 Vector mode, decided while building it (`crates/mvs-script/src/draw.rs` and `color.rs`; the GPU side in `crates/mvs-render/src/vector.rs` and `shaders/vector.wgsl`). Text and images (`load_font`, `font`, `text`, `load_image`, `image`) aren't in yet: they need the app to load files a script asks for, which is its own roadmap item.
 - **Draw list.** Each call appends a command holding the shape in the script's own coordinates, the current transform (script coordinates → units, including the origin), the color and the blend mode. The renderer maps it to the layer texture, so the list doesn't depend on preview scale.
