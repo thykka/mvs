@@ -7,6 +7,7 @@
 pub mod app;
 pub mod export_ui;
 pub mod families;
+pub mod file_dialog;
 pub mod images;
 pub mod inspector;
 pub mod layer_list;

@@ -96,6 +96,9 @@ struct Running {
 /// What the app should do after showing the export UI.
 pub enum Action {
     None,
+    /// Browse… was clicked: the app opens this save dialog and hands the
+    /// path back with [`ExportUi::set_output`].
+    Browse(rfd::AsyncFileDialog),
     /// An export started; the app stores the settings in the project. The
     /// encoder is `None` when x264 was forced by missing NVENC, which isn't a
     /// choice, so the project keeps its setting.
@@ -137,6 +140,13 @@ impl ExportUi {
     /// Whether the export UI is open, so the rest of the app takes no input.
     pub fn is_modal(&self) -> bool {
         self.dialog.is_some() || self.running.is_some() || self.result.is_some()
+    }
+
+    /// Sets the open dialog's output path (from Browse…).
+    pub fn set_output(&mut self, path: &Path) {
+        if let Some(dialog) = &mut self.dialog {
+            dialog.output = path.display().to_string();
+        }
     }
 
     /// Whether frames are being rendered: the preview pauses.
@@ -245,6 +255,7 @@ impl ExportUi {
         };
         let mut start = false;
         let mut close = false;
+        let mut browse = false;
         let out = &ctx.project.output;
         let fps = out.fps.max(1);
         egui::Modal::new(egui::Id::unique("export dialog")).show(egui_ctx, |ui| {
@@ -253,11 +264,7 @@ impl ExportUi {
             ui.horizontal(|ui| {
                 ui.label("Output:");
                 ui.add(egui::TextEdit::singleline(&mut dialog.output).desired_width(360.0));
-                if ui.button("Browse…").clicked()
-                    && let Some(path) = save_dialog(&dialog.output)
-                {
-                    dialog.output = path.display().to_string();
-                }
+                browse = ui.button("Browse…").clicked();
             });
             let nvenc = matches!(&ffmpeg, Some(Ok(d)) if d.nvenc);
             ui.horizontal(|ui| {
@@ -330,6 +337,9 @@ impl ExportUi {
             self.dialog = None;
             return Action::None;
         }
+        if browse {
+            return Action::Browse(save_dialog(&dialog.output));
+        }
         let (true, Some(Ok(ffmpeg)), Some(audio_len), Some(rs)) =
             (start, ffmpeg, ctx.audio_len, ctx.render_state)
         else {
@@ -381,9 +391,10 @@ fn audio_text(project: &Project) -> String {
     }
 }
 
-fn save_dialog(current: &str) -> Option<PathBuf> {
+/// The Browse… dialog, starting at the current output path.
+fn save_dialog(current: &str) -> rfd::AsyncFileDialog {
     let current = Path::new(current);
-    let mut dialog = rfd::FileDialog::new()
+    let mut dialog = rfd::AsyncFileDialog::new()
         .set_title("Export to")
         .add_filter("MP4 video", &["mp4"]);
     if let Some(dir) = current.parent().filter(|d| d.is_dir()) {
@@ -392,7 +403,7 @@ fn save_dialog(current: &str) -> Option<PathBuf> {
     if let Some(name) = current.file_name() {
         dialog = dialog.set_file_name(name.to_string_lossy());
     }
-    dialog.save_file()
+    dialog
 }
 
 /// Seconds as `1 min 05 s` or `12.3 s`.

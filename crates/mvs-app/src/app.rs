@@ -26,6 +26,7 @@ use mvs_render::{PreviewScale, RenderSize, Scene};
 
 use crate::export_ui::{Action, ExportContext, ExportUi};
 use crate::families::Families;
+use crate::file_dialog::{FileDialogs, Mode};
 use crate::images::ImageCache;
 use crate::inspector::{Edit, Inspected, Inspector, TimeContext, new_seed};
 use crate::layer_list::{
@@ -111,8 +112,21 @@ pub struct App {
     /// The looping snippet's length in frames.
     loop_frames: u32,
 
+    /// The open file dialog, if any.
+    dialogs: FileDialogs<Pick>,
+
     messages: Vec<String>,
     title: String,
+}
+
+/// What a file dialog's chosen path is for.
+enum Pick {
+    Open,
+    AddImage,
+    AddScript,
+    /// The new file of this layer's image or script.
+    Replace(LayerId),
+    ExportTo,
 }
 
 impl App {
@@ -147,6 +161,7 @@ impl App {
             strip: Strip::default(),
             loop_scrub: true,
             loop_frames: 2,
+            dialogs: FileDialogs::default(),
             messages: Vec::new(),
             title: String::new(),
         };
@@ -318,8 +333,13 @@ impl App {
                 render_state: rs,
             },
         );
-        let Action::Started { encoder, quality } = action else {
-            return;
+        let (encoder, quality) = match action {
+            Action::None => return,
+            Action::Browse(dialog) => {
+                self.dialogs.request(Pick::ExportTo, dialog, Mode::Save);
+                return;
+            }
+            Action::Started { encoder, quality } => (encoder, quality),
         };
         if self.is_playing() {
             self.toggle_play();
@@ -554,7 +574,7 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() || self.export.is_modal() {
+        if ctx.egui_wants_keyboard_input() || self.export.is_modal() || self.dialogs.is_busy() {
             return;
         }
         use egui::{Key, Modifiers};
@@ -670,8 +690,8 @@ impl App {
             value,
         };
         match action {
-            ListAction::AddImage => self.add_image(),
-            ListAction::AddScript => self.add_script(),
+            ListAction::AddImage => self.add_image_dialog(),
+            ListAction::AddScript => self.add_script_dialog(),
             ListAction::AddText => {
                 let id = self.doc.alloc_layer_id();
                 self.inspector.focus_text();
@@ -727,19 +747,52 @@ impl App {
         }
     }
 
-    /// Add image: picks a PNG or JPEG and adds it over the whole track. The
-    /// first image layer covers the canvas; later ones show at their own
-    /// pixel size.
-    fn add_image(&mut self) {
-        let mut dialog = rfd::FileDialog::new()
-            .set_title("Add an image layer")
-            .add_filter("Image", &["png", "jpg", "jpeg"]);
+    /// A file dialog starting in the project's folder.
+    fn dialog(&self, title: &str) -> rfd::AsyncFileDialog {
+        let dialog = rfd::AsyncFileDialog::new().set_title(title);
         if self.base_dir.is_dir() {
-            dialog = dialog.set_directory(&self.base_dir);
+            dialog.set_directory(&self.base_dir)
+        } else {
+            dialog
         }
-        let Some(path) = dialog.pick_file() else {
-            return;
-        };
+    }
+
+    /// Acts on a path picked in a file dialog.
+    fn picked(&mut self, pick: Pick, path: PathBuf) {
+        match pick {
+            Pick::Open => self.open(&path),
+            Pick::AddImage => self.add_image(path),
+            Pick::AddScript => self.add_script(path),
+            Pick::Replace(layer) => {
+                let value = self.stored_path(path).into();
+                let path = "content.path".into();
+                if let Err(e) = self.doc.apply(Command::SetParam { layer, path, value }) {
+                    self.messages = vec![format!("Not changed: {e}")];
+                }
+            }
+            Pick::ExportTo => self.export.set_output(&path),
+        }
+    }
+
+    /// A picked file as a stored media path, relative to the project's
+    /// folder when inside it.
+    fn stored_path(&self, path: PathBuf) -> String {
+        let path = std::path::absolute(&path).unwrap_or(path);
+        let base = self.base_dir.to_string_lossy();
+        media_path::rebase(&path.to_string_lossy(), &base, &base)
+    }
+
+    /// Add image: picks a PNG or JPEG to add over the whole track.
+    fn add_image_dialog(&mut self) {
+        let dialog = self
+            .dialog("Add an image layer")
+            .add_filter("Image", &["png", "jpg", "jpeg"]);
+        self.dialogs.request(Pick::AddImage, dialog, Mode::Open);
+    }
+
+    /// Adds the image at `path` over the whole track. The first image layer
+    /// covers the canvas; later ones show at their own pixel size.
+    fn add_image(&mut self, path: PathBuf) {
         let path = std::path::absolute(&path).unwrap_or(path);
         let base = self.base_dir.to_string_lossy();
         let stored = media_path::rebase(&path.to_string_lossy(), &base, &base);
@@ -771,22 +824,18 @@ impl App {
         self.add_layer(layer);
     }
 
-    /// Add script: picks a `.lua` file and adds it over the whole track,
-    /// with a fresh seed.
-    // TODO(script): copy from the library into the project's scripts folder.
-    fn add_script(&mut self) {
-        let mut dialog = rfd::FileDialog::new()
-            .set_title("Add a script layer")
+    /// Add script: picks a `.lua` file to add over the whole track.
+    fn add_script_dialog(&mut self) {
+        let dialog = self
+            .dialog("Add a script layer")
             .add_filter("Lua script", &["lua"]);
-        if self.base_dir.is_dir() {
-            dialog = dialog.set_directory(&self.base_dir);
-        }
-        let Some(path) = dialog.pick_file() else {
-            return;
-        };
-        let path = std::path::absolute(&path).unwrap_or(path);
-        let base = self.base_dir.to_string_lossy();
-        let stored = media_path::rebase(&path.to_string_lossy(), &base, &base);
+        self.dialogs.request(Pick::AddScript, dialog, Mode::Open);
+    }
+
+    /// Adds the script at `path` over the whole track, with a fresh seed.
+    // TODO(script): copy from the library into the project's scripts folder.
+    fn add_script(&mut self, path: PathBuf) {
+        let stored = self.stored_path(path);
         let content = ScriptContent {
             path: stored.clone(),
             ..ScriptContent::default()
@@ -899,10 +948,10 @@ impl App {
                     continue;
                 }
                 Edit::Randomize => ("seed".into(), new_seed().into()),
-                Edit::Replace => match self.pick_replacement() {
-                    Some(path) => ("content.path".into(), path.into()),
-                    None => continue,
-                },
+                Edit::Replace => {
+                    self.replace_dialog();
+                    continue;
+                }
             };
             let Some(layer) = self.selected else {
                 continue;
@@ -914,26 +963,22 @@ impl App {
         }
     }
 
-    /// Replace…: picks a new file for the selected layer's image or script,
-    /// as a stored media path.
-    fn pick_replacement(&self) -> Option<String> {
-        let layer = self.doc.project().layer(self.selected?)?;
-        let mut dialog = match &layer.content {
-            Content::Image(_) => rfd::FileDialog::new()
-                .set_title("Replace the image")
-                .add_filter("Image", &["png", "jpg", "jpeg"]),
-            Content::Script(_) => rfd::FileDialog::new()
-                .set_title("Replace the script")
-                .add_filter("Lua script", &["lua"]),
-            Content::Text(_) => return None,
+    /// Replace…: picks a new file for the selected layer's image or script.
+    fn replace_dialog(&mut self) {
+        let Some(layer) = self.selected.and_then(|id| self.doc.project().layer(id)) else {
+            return;
         };
-        if self.base_dir.is_dir() {
-            dialog = dialog.set_directory(&self.base_dir);
-        }
-        let path = dialog.pick_file()?;
-        let path = std::path::absolute(&path).unwrap_or(path);
-        let base = self.base_dir.to_string_lossy();
-        Some(media_path::rebase(&path.to_string_lossy(), &base, &base))
+        let dialog = match &layer.content {
+            Content::Image(_) => self
+                .dialog("Replace the image")
+                .add_filter("Image", &["png", "jpg", "jpeg"]),
+            Content::Script(_) => self
+                .dialog("Replace the script")
+                .add_filter("Lua script", &["lua"]),
+            Content::Text(_) => return,
+        };
+        self.dialogs
+            .request(Pick::Replace(layer.id), dialog, Mode::Open);
     }
 
     fn update_title(&mut self, ctx: &egui::Context) {
@@ -955,17 +1000,12 @@ impl App {
 
     /// Ctrl+O: picks a project or audio file with the OS file dialog.
     fn open_dialog(&mut self) {
-        let mut dialog = rfd::FileDialog::new()
-            .set_title("Open a project or a song")
+        let dialog = self
+            .dialog("Open a project or a song")
             .add_filter("Project or audio", &["json", "mp3", "flac"])
             .add_filter("mvs project", &["json"])
             .add_filter("Audio", &["mp3", "flac"]);
-        if self.base_dir.is_dir() {
-            dialog = dialog.set_directory(&self.base_dir);
-        }
-        if let Some(path) = dialog.pick_file() {
-            self.open(&path);
-        }
+        self.dialogs.request(Pick::Open, dialog, Mode::Open);
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
@@ -1325,6 +1365,9 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_jobs();
+        if let Some((pick, path)) = self.dialogs.poll() {
+            self.picked(pick, path);
+        }
         self.families.poll();
         self.recover_audio();
         self.sync_audio();
@@ -1349,6 +1392,8 @@ impl eframe::App for App {
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.canvas(ui));
         self.export_ui(&ctx, frame.wgpu_render_state());
+        // Outside the UI closures, with the window as the dialog's parent.
+        self.dialogs.start(&ctx, frame);
 
         // Repaint continuously while playing; on input only while paused.
         let resimulating = self
