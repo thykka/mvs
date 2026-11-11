@@ -148,7 +148,7 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-10 (`audio/device-recovery`), 2026-11-11 (`script/text`)
 - What happened: the audio device's retry timer used `Instant::now()` in `mvs-audio`, and the pre-commit clippy refused it (guardrail #3, `clippy.toml`). Wall-clock time is fine outside render and export, but it needs an explicit, commented `#[allow(clippy::disallowed_methods)]` on the smallest item. Check `clippy.toml`'s bans before reaching for time or hashing.
 - Second time: the script text glyph atlas (`mvs-render/src/glyphs.rs`) keyed its entries in a `HashMap`, and clippy refused it (`disallowed-types`: random iteration order). A `BTreeMap` with `Ord` keys fixed it; the clippy run caught it before the commit. Both times the lint did its job, but the ban list wasn't known up front.
-- Status: proposed (2026-11-11): a `CLAUDE.md` rule, "Determinism bans (`clippy.toml`): no `HashMap`/`HashSet` and no wall-clock reads; use `BTreeMap`/`BTreeSet`, and an allowed, commented exception for time outside render and export."
+- Status: open; a rule was proposed and declined for now (2026-11-11): "Determinism bans (`clippy.toml`): no `HashMap`/`HashSet` and no wall-clock reads; use `BTreeMap`/`BTreeSet`, and an allowed, commented exception for time outside render and export."
 
 ### workflow: merged onto a stale local `main` in a shallow clone
 - Count: 2
