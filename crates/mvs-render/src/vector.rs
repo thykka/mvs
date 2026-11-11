@@ -876,6 +876,20 @@ mod tests {
     }
 
     #[test]
+    fn mip_levels_follow_the_shrink() {
+        let size = [256, 144];
+        assert_eq!(mip_count(size, 1.0, true), 1, "shown 1:1");
+        assert_eq!(mip_count(size, 0.5, true), 1, "enlarged");
+        assert_eq!(mip_count(size, 4.0, false), 1, "nearest");
+        assert_eq!(mip_count(size, 4.0, true), 3, "256 → 64 needs 256, 128, 64");
+        assert_eq!(mip_count(size, 3.0, true), 3);
+        // Never past a 1×1 level, and nothing odd from bad numbers.
+        assert_eq!(mip_count(size, 1e9, true), 9);
+        assert_eq!(mip_count(size, f64::NAN, true), 1);
+        assert_eq!(mip_count(size, f64::INFINITY, true), 1);
+    }
+
+    #[test]
     fn consecutive_alike_commands_share_a_batch() {
         let tri = Shape::Poly {
             points: vec![[0.0, 0.0], [10.0, 0.0], [0.0, 10.0]],
