@@ -8,6 +8,8 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
+- Text in scripts on Windows: `load_font("Arial")` finding the installed family, and a font file saved in an editor reloading the layer (checked on Linux only, where the cloud box has few installed fonts).
+- Script text's look at large sizes and under rotation in the app (the GPU tests check placement and size, not appearance).
 - Images in scripts on Windows: a script's `load_image` file saved in an editor reloads the layer (the folder watch and event paths were only exercised on Linux, in tests without a watcher).
 
 ## In progress
@@ -16,9 +18,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-1. MVP implementation in ROADMAP order. Next is text in scripts (`script-drawing.md` → Text and images), vector mode only: the font database and cosmic-text moved down for the worker, the font fallback chain, shaping on the worker, and a glyph atlas drawn as textured quads like images (`vector.rs` → `ImagePrim`); `load_font` goes through the asset cache and hot reload that `load_image` uses.
-
-   Then the pixel mode API, whose drawing goes in the `TODO(script)` spot in `mvs_render::pipeline::FramePipeline::content_for`.
+1. MVP implementation in ROADMAP order. Next is the pixel mode API, whose drawing goes in the `TODO(script)` spot in `mvs_render::pipeline::FramePipeline::content_for`.
 2. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, the layer panel's width and split, and the loop scrub toggle and length) and the unsaved-changes prompt on close (also before Open replaces a dirty project). The `*` in the title is done.
 
 ## Known issues

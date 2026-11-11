@@ -35,7 +35,7 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `script`: Lua runtime (sandbox, lifecycle, params → inspector, hot reload, error overlay, watchdog, seek modes) ([spec](features/script-runtime.md))
 - [x] `script`: vector mode API: shapes, colors, transforms, blending, persist and fade ([spec](features/script-drawing.md))
 - [x] `script`: sticky colors, script asset loading (shared cache, top-level loads, asset hot reload) and images in scripts (`load_image`, `image`, `img:sprite`), vector mode ([spec](features/script-drawing.md#text-and-images))
-- [ ] `script`: text in scripts (`load_font`, `font`, `text`, `text_size`), vector mode, on the previous item's loading and textured quads ([spec](features/script-drawing.md#text-and-images))
+- [x] `script`: text in scripts (`load_font`, `font`, `text`, `text_size`), vector mode, on the previous item's loading and textured quads ([spec](features/script-drawing.md#text-and-images))
 - [ ] `script`: pixel mode API (palette, previous frame) ([spec](features/script-drawing.md))
 - [ ] `script`: library folder, per-project copies, "update from library" ([spec](features/script-runtime.md))
 - [ ] `script`: generated LuaLS definitions and `docs/scripting/API.md` ([spec](features/script-runtime.md))

@@ -143,11 +143,12 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - What happened: `drag_edge` turns an out edge at the project end into `null`, and its test passed with an end of 10.0 s, which is on the frame grid. In real projects the end (head + audio + tail) is rarely on a frame, so the strip's snapping to the nearest frame always landed just before the end and out never became `null`. The test checked the function, not the snap-then-drag path the strip runs. Fixed with `snap_edge` and a test with a 10.01 s end. When a rule depends on a boundary, test it with a value off the grid.
 - Status: open
 
-### guardrails: wall-clock read tripped the determinism lint
-- Count: 1
-- Seen: 2026-11-10 (`audio/device-recovery`)
+### guardrails: code tripped the determinism lint
+- Count: 2
+- Seen: 2026-11-10 (`audio/device-recovery`), 2026-11-11 (`script/text`)
 - What happened: the audio device's retry timer used `Instant::now()` in `mvs-audio`, and the pre-commit clippy refused it (guardrail #3, `clippy.toml`). Wall-clock time is fine outside render and export, but it needs an explicit, commented `#[allow(clippy::disallowed_methods)]` on the smallest item. Check `clippy.toml`'s bans before reaching for time or hashing.
-- Status: open
+- Second time: the script text glyph atlas (`mvs-render/src/glyphs.rs`) keyed its entries in a `HashMap`, and clippy refused it (`disallowed-types`: random iteration order). A `BTreeMap` with `Ord` keys fixed it; the clippy run caught it before the commit. Both times the lint did its job, but the ban list wasn't known up front.
+- Status: proposed (2026-11-11): a `CLAUDE.md` rule, "Determinism bans (`clippy.toml`): no `HashMap`/`HashSet` and no wall-clock reads; use `BTreeMap`/`BTreeSet`, and an allowed, commented exception for time outside render and export."
 
 ### workflow: merged onto a stale local `main` in a shallow clone
 - Count: 2
