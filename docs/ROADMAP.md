@@ -69,6 +69,7 @@ Unscheduled ideas, roughly from least to most effort:
 - Report export progress to the OS, so Windows shows it on the taskbar button
 - A global option for the format of timing values (bars, timecode, seconds)
 - Picking font files for text layers in the UI (the model and renderer already support them)
+- Deepen project media, before Phase 3's video clips add another kind: `Project::media_paths` returns typed references (image, font, script, audio) instead of bare paths, and one media set loads them by kind, leniently and in the background for the preview and strictly up front for export, behind `MediaSource`. Today `crates/mvs-app/src/images.rs`, `crates/mvs-app/src/media.rs`, `crates/mvs-export/src/render.rs` and `crates/mvs-render/src/text_layer.rs` each match on `Content` again (architecture review, 2026-11-10). Script assets aren't part of it (`script-drawing.md` → Text and images)
 - Option to show the preview at a fixed size independent of the window, with pixels 1:1 to the output size
 - Opening an audio file (rather than a project) creates a text layer from the song's artist and title metadata, when both are present
 - Adding several images at once, and dropping files onto the window to add layers

@@ -16,7 +16,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-1. MVP implementation in ROADMAP order. Next is text and images in scripts (`load_font`, `font`, `text`, `load_image`, `image`; `docs/features/script-drawing.md`). They need the app's media loading (`crates/mvs-app/src/media.rs`, which loads only what layers reference) to also load files a script asks for, relative to the script's folder, and export to wait for them. Then the pixel mode API, whose drawing goes in the `TODO(script)` spot in `mvs_render::pipeline::FramePipeline::content_for`.
+1. MVP implementation in ROADMAP order. Next is text and images in scripts (`load_font`, `font`, `text`, `load_image`, `image`; `docs/features/script-drawing.md`). Designed 2026-11-11 (`script-drawing.md` → Text and images): vector mode only, with sticky colors; the worker loads assets itself at the chunk's top level, through a shared cache, so the app's media loading and export aren't involved. Then the pixel mode API, whose drawing goes in the `TODO(script)` spot in `mvs_render::pipeline::FramePipeline::content_for`.
 2. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, the layer panel's width and split, and the loop scrub toggle and length) and the unsaved-changes prompt on close (also before Open replaces a dirty project). The `*` in the title is done.
 
 ## Known issues

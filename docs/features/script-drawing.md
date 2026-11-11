@@ -42,24 +42,27 @@ A small drawing API in the spirit of PICO-8, where the same calls work in both m
   - a number: `0xff0080`
   - `rgb(r, g, b, [a])` or `hsv(h, s, v, [a])`, with components in 0…1
   - in palette mode, a palette index, 0…255
+- **Colors stick**, as in PICO-8: a color passed to a drawing call (`pset`, `line`, `rect`, `rectfill`, `box`, `boxfill`, `circ`, `circfill`, `poly`, `polyfill`, `text`) becomes the current color, as if `color(col)` had been called first, so later calls can omit it. `cls(col)` is the exception: its color is only the clear color. The current color starts white in every `draw()`.
 
 ### Shared API (both modes)
 
 | Call | Meaning |
 |---|---|
 | `cls([col])` | Clear (default transparent) |
-| `color(col)` | Set the current color, used when `col` is omitted |
+| `color(col)` | Set the current color, used when `col` is omitted. Passing `col` to any drawing call except `cls` also sets it (see Coordinates and colors). |
 | `pset(x, y, [col])` / `pget(x, y)` | Single pixel (`pget` is pixel mode only) |
 | `line(x0, y0, x1, y1, [col])` | Line |
 | `rect` / `rectfill(x0, y0, x1, y1, [col])` | Rectangle outline / filled, both corners included (see Coordinates and colors) |
 | `box` / `boxfill(x, y, w, h, [col])` | Rectangle outline / filled by size: the same as `rect` / `rectfill(x, y, x + w − 1, y + h − 1)`; nothing if `w` or `h` is below 1 |
 | `circ` / `circfill(x, y, r, [col])` | Circle outline / filled |
 | `poly` / `polyfill(points, [col])` | Polygon from `{x1, y1, x2, y2, …}` |
-| `fnt = load_font(path, size)` | TTF or OTF relative to the script's folder, cached. Size is in buffer pixels. |
-| `font(fnt)` | Set the current font (the default is the app's UI font) |
-| `text(str, x, y, [col])` | Text in the current font |
-| `img = load_image(path)` | PNG or JPEG relative to the script's folder, cached |
-| `image(img, x, y, [w, h], [rot])` | Draw an image |
+| `fnt = load_font(name, [{weight, italic}])` | A font file relative to the script's folder, else an installed family, else Inter (see Text and images). Top level only. |
+| `font(fnt, [size])` | Set the current font and size in buffer pixels (default: Inter, 16) |
+| `w, h = text(str, x, y, [col])` | Text in the current font, `(x, y)` the top-left of the first line box; `\n` breaks lines. Returns the size drawn. |
+| `w, h = text_size(str)` | The size `text` would draw, without drawing |
+| `img = load_image(path)` | PNG or JPEG relative to the script's folder. Top level only. `img.w`, `img.h` are its size. |
+| `spr = img:sprite(sx, sy, sw, sh)` | A handle to part of an image (sprite sheets), used like an image |
+| `image(img, x, y, [w, h])` | Draw an image (or sprite) at its size, or stretched to `w × h`. Rotate with the transform stack. |
 | `rnd()` / `rnd(n)` / `rnd(a, b)` | A random number in `[0, 1)`, between 0 and `n`, or between `a` and `b`. Never the upper bound. It draws from the same layer-seeded stream as `math.random` (`script-runtime.md`), and works in `init`, `update` and `draw`. |
 
 Vector mode only:
@@ -86,13 +89,30 @@ Pixel mode only:
 
 **Out-of-range access is never an error and can never crash the app.**
 
+### Text and images
+
+_Designed 2026-11-11. Vector mode is built first; pixel mode's text and images come with the pixel mode item (see Pixel mode)._
+
+- **Loading happens only at the chunk's top level**, as the script loads: `local img = load_image("sprites/ship.png")`. `load_font` and `load_image` raise an error in `init`, `update` and `draw`. A script that picks an asset by param loads every choice up front.
+- **The worker loads the file itself**, synchronously, through a cache shared by all layers and keyed by resolved path. Lua gets a handle; the draw list carries it. So export never waits for files, and a reset, a resimulation or a hot reload doesn't decode again. A cache entry is dropped when the file changes or no layer uses it any more.
+- **Paths are relative to the script's folder**, and must stay inside it or its subfolders: an absolute path or `..` is an error. So the script library can copy a script's folder as a unit.
+- **A missing or broken file is a Lua error**, `file:line: couldn't load image sprites/ship.png: …`: the layer freezes, and export stops, like any script error.
+- **Fonts resolve by fallback:** `load_font(name)` tries `name` as a font file (TTF, OTF, WOFF, WOFF2), then as an installed family, then uses Inter (bundled) and writes one line to the print log: `no font file or installed family "name"; using Inter`. A file that exists but can't be decoded is an error. The optional table picks `weight` (100…900, default 400) and `italic` (default false), from a family, a variable font or a collection.
+- **The size is pen state:** `font(fnt, [size])` sets the face and the size in buffer pixels. The pen starts every `draw()` with Inter at 16 and white.
+- **Helpers that don't draw work anywhere:** `text_size`, `img.w`, `img.h` and `img:sprite`. `font`, `text` and `image` are drawing calls.
+- **Text and images follow the transform stack and `blend()`**, like shapes. `image()` draws at the image's size unless `w, h` are given; rotation is `push()`/`translate()`/`rotate()`, which makes the pivot explicit.
+- **Images** sample by `meta.filter`: nearest, or smooth with mipmaps when shrunk. Their colors are handled as image layers' are (`compositor.md`).
+- **Hot reload covers assets:** each worker reports the paths its chunk loaded, and the app watches their folders as it does the script's (`script-runtime.md` → Hot reload). Saving an asset drops its cache entry and counts as a new version of the script, so the chunk runs again in the same state and its top-level loads read the new file.
+- **Code moves:** image decoding and the font database move from `mvs-render` down to where the worker can use them (`mvs-script`, or a small module both share). Script assets bypass `MediaSource` and the project's media list.
+- **Later, not in the MVP:** text wrapping, tinting images with a color, and glyphs rasterized at their size after the transform.
+
 ### Vector mode
 
 - Draw calls append to a **draw list**, which is sent to the main thread and rendered on the GPU in one pass, into the buffer texture.
 - **Rendering:**
   - Circles, lines and rectangles are instanced quads with signed-distance anti-aliasing.
   - Polygons are tessellated with `lyon`.
-  - Text uses the app's text system, the same as text layers.
+  - Text is shaped on the worker with cosmic-text, the text layers' system, and the draw list carries positioned glyphs. The renderer rasterizes them into a glyph atlas at the pen size, rounded to whole pixels, times the buffer → texture ratio (½ in a Half preview with `meta.resolution` unset, else 1), and draws them as quads. The script's `scale()` scales the quads, so text scaled up goes soft. Glyphs always sample smoothly, whatever `meta.filter`.
 - Tens of thousands of primitives per frame should stay well within the frame budget.
 - Vector mode has no edges setting: content outside the buffer is simply not drawn.
 - **Blending:** `blend()` offers only the modes the GPU's built-in blending does exactly: normal, add and screen. Multiply and difference need the destination's alpha in a way built-in blending can't express, and drawing them exactly would mean grouping shapes into extra passes. The layer itself still composites with any layer blend mode (`compositor.md`). More draw-level modes can be designed later if needed.
@@ -106,7 +126,8 @@ Pixel mode only:
 - **The buffer persists between frames.** `cls()` clears it, so "previous frame" access is simply not clearing.
 - **Upload:** each frame the buffer is copied into a texture, then placed on the canvas with `meta.fit` and `meta.filter` like a vector buffer (The buffer).
 - **Palette mode** (`meta.palette = true`) uploads indices as an R8 texture plus a 256-entry palette texture, so `pal` swaps cost nothing per pixel.
-- **`text()`** rasterizes TTF and OTF glyphs **without smoothing** (alpha threshold at 50%), at buffer resolution, so text looks crisp and pixel-exact when scaled up.
+- **`text()`** rasterizes TTF and OTF glyphs **without smoothing** (alpha threshold at 50%), at buffer resolution, so text looks crisp and pixel-exact when scaled up. It uses the same shaping and fonts as vector mode, rasterized on the worker.
+- **`image()`** copies the decoded pixels the worker already holds (Text and images) into the buffer, with the edge mode applied.
 - **Reading the buffer from Rust** for upload requires a small `unsafe` pointer read. It's confined to one module with `#[allow(unsafe_code)]` and a safety comment, and guardrail #17 enforces that.
 
 ## Acceptance criteria
@@ -121,6 +142,8 @@ Pixel mode only:
 - In wrap mode, a shape crossing an edge reappears on the opposite side. In clip mode it's cut off. Neither mode can raise an error, whatever the coordinates or indices.
 - Palette cycling with `pal` in a loop works and is cheap.
 - No script can reach `ffi`, `os`, `io` or the raw buffer.
+- A top-level `load_image` and `load_font` work in preview and export alike, and export output is the same whether or not the preview loaded the files first. Saving an image the script uses updates the layer without a restart.
+- `load_font("Arial")` uses the installed family; an unknown name draws in Inter and logs one line. A path outside the script's folder, or a load in `init`, `update` or `draw`, is an error.
 
 ## Guardrails and tests
 
@@ -137,11 +160,14 @@ Implement these before the feature code:
   - draw-list building and batching
   - the transform stack
   - palette upload mapping
+  - sticky colors (and `cls` not sticking)
+  - asset path confinement, top-level-only loading, the font fallback chain, the shared cache (one decode across fresh states, dropped on change or disuse)
+  - `text` and `text_size` agreeing, line breaks, `img:sprite` bounds, glyph size rounding and the buffer → texture ratio
 - Not tested: lyon tessellation, font rasterization, or wgpu.
 
 ## Implementation notes
 
-Vector mode, decided while building it (`crates/mvs-script/src/draw.rs` and `color.rs`; the GPU side in `crates/mvs-render/src/vector.rs` and `shaders/vector.wgsl`). Text and images (`load_font`, `font`, `text`, `load_image`, `image`) aren't in yet: they need the app to load files a script asks for, which is its own roadmap item.
+Vector mode, decided while building it (`crates/mvs-script/src/draw.rs` and `color.rs`; the GPU side in `crates/mvs-render/src/vector.rs` and `shaders/vector.wgsl`). Text and images (`load_font`, `font`, `text`, `load_image`, `image`) aren't in yet; their design is under Behavior → Text and images. Sticky colors (Coordinates and colors) aren't in yet either: today a `col` argument applies to that call only.
 - **Draw list.** Each call appends a command holding the shape in the script's own coordinates, the current transform (script coordinates → buffer pixels, including the origin), the color and the blend mode. The renderer maps buffer pixels to the buffer texture's texels, so the list doesn't depend on preview scale.
 - **The buffer** (`Vector` and `VectorCanvas` in `crates/mvs-render/src/vector.rs`). Every vector layer draws into its own RGBA16F buffer texture, kept in the frame pipeline between renders: the buffer's size (`meta.resolution`), or the canvas's render size when it's unset, so the preview scale applies. A draw is applied once, so a repaint without a new draw (the preview redrawing while paused) only places the buffer again. The buffer is then drawn into the layer texture as one quad with the image layer's code (`fit_rect` and its quad drawer), with premultiplied alpha, sampled nearest or smooth by `meta.filter()` (the mode's default when unset). A smooth buffer shown smaller than its texture gets mip levels, enough that the last is no larger than shown, regenerated after each draw by halving each level from the one before. The textures are rebuilt, from a clear buffer, when their size, mip count, persist or linear blending changes.
 - **The pen starts fresh in every `draw()`**: white, stroke 1, normal blending, an empty transform stack. So a frame never depends on what an earlier one left set. Setting it (`color`, `stroke`, `blend`, `push`…) counts as drawing, so it raises the phase error outside `draw()`.
