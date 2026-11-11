@@ -62,6 +62,7 @@ Built in `crates/mvs-app` (a library plus a thin `main.rs`, so its unit tests ru
 - `position` formats bar:beat and timecode and computes beat steps (`beat_step`). Arrow-key steps play a scrub snippet.
 - The shell keeps the engine's padding in sync and stores the analysis track for modulation. The title shows `*` for unsaved changes. Ctrl+E opens the export dialog.
 - A new project starts at 120 BPM with the first beat at 0 s.
+- File dialogs (Open, Add image, Add script, Replace…, export Browse…) are async (`file_dialog.rs`): a blocking `rfd` dialog runs its own modal loop inside the frame, and on macOS resizing it crashed mvs (winit 0.30 panics on an event handled inside another). A dialog is opened at the end of the frame with the main window as its parent (a sheet on macOS, an owned dialog on Windows) and its path arrives in a later frame. Checked by the user on macOS and Windows (2026-11-11): no crash on resize, paths returned, no regressions.
 - Checked by the user on Windows: play, scrubbing (including Shift fine-drag), stepping, the Open dialog, the tempo controls and the preview scale. Checked again after the move to `FramePipeline` (ADR 0001).
 
 ## Acceptance criteria

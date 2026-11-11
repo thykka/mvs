@@ -21,7 +21,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## In progress
 
-- Branch `ui/async-file-dialogs`: file dialogs are async (`crates/mvs-app/src/file_dialog.rs`), because on macOS the blocking ones crashed mvs when the dialog was resized (winit 0.30 panics on an event handled inside another). Checked on macOS by the user (2026-11-11): no crash. To check on Windows: every dialog (Open, Add image, Add script, Replace…, export Browse…) opens, resizes without a crash, returns its path, and Cancel does nothing; the main window takes no input while one is open (a sheet on macOS, an owned dialog on Windows).
+- Nothing.
 
 ## Next up
 
