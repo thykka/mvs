@@ -18,9 +18,10 @@ use std::sync::Arc;
 
 use mlua::{FromLuaMulti, IntoLuaMulti, Lua, Result, Table, Value, Variadic};
 
-use crate::assets::{AssetCache, ImageAsset, ImageHandle};
+use crate::assets::{AssetCache, FontHandle, ImageAsset, ImageHandle};
 use crate::color::{self, Rgba};
 use crate::decl::Origin;
+use crate::fonts::{GlyphRun, MAX_TEXT_BYTES, ScriptFont, Shaper};
 
 /// Which lifecycle call is running.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -133,6 +134,13 @@ pub enum Shape {
         at: [f32; 2],
         size: [f32; 2],
     },
+    /// `text`: glyphs laid out at `size` pixels, placed relative to `at`
+    /// (the top-left of the first line box).
+    Text {
+        runs: Vec<GlyphRun>,
+        at: [f32; 2],
+        size: f32,
+    },
 }
 
 /// One shape with its pen.
@@ -234,6 +242,21 @@ impl DrawList {
                             floats(out, src);
                             floats(out, &[at[0], at[1], size[0], size[1]]);
                         }
+                        Shape::Text { runs, at, size } => {
+                            out.push(8);
+                            floats(out, &[at[0], at[1], *size]);
+                            out.extend_from_slice(&(runs.len() as u64).to_le_bytes());
+                            for run in runs {
+                                out.extend_from_slice(&run.face.key.to_le_bytes());
+                                out.extend_from_slice(&run.weight.to_le_bytes());
+                                out.push(u8::from(run.fake_italic));
+                                out.extend_from_slice(&(run.glyphs.len() as u64).to_le_bytes());
+                                for g in &run.glyphs {
+                                    out.extend_from_slice(&g.id.to_le_bytes());
+                                    floats(out, &[g.x, g.y]);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -241,11 +264,17 @@ impl DrawList {
     }
 }
 
-/// The current color, stroke, blend and transform.
+/// The pen's font size when a `draw()` starts.
+pub const DEFAULT_FONT_SIZE: f64 = 16.0;
+
+/// The current color, stroke, blend, font and transform.
 #[derive(Clone, Debug)]
 struct Pen {
     color: Rgba,
     stroke: f64,
+    font: ScriptFont,
+    /// The font size in buffer pixels.
+    size: f64,
     blend: Blend,
     xf: Xf,
     stack: Vec<Xf>,
@@ -263,6 +292,8 @@ impl Pen {
         Self {
             color: [1.0; 4],
             stroke: 1.0,
+            font: ScriptFont::default(),
+            size: DEFAULT_FONT_SIZE,
             blend: Blend::Normal,
             xf: base,
             stack: Vec::new(),
@@ -374,6 +405,42 @@ pub struct DrawShared {
     /// The asset files the running chunk tried to load.
     pub loaded: RefCell<BTreeSet<PathBuf>>,
     pub cache: AssetCache,
+    /// Lays out text, for the worker's life.
+    pub shaper: RefCell<Shaper>,
+}
+
+impl DrawShared {
+    /// Raises the phase error unless `draw()` is running.
+    fn check_draw(&self, name: &str) -> Result<()> {
+        let now = self.phase.get();
+        if now != Phase::Draw {
+            return Err(mlua::Error::runtime(format!(
+                "{name}() draws, so it can only be called in draw(), not in {}",
+                now.name()
+            )));
+        }
+        Ok(())
+    }
+
+    /// Lays out `text` in the pen's font and size: the current pen's in
+    /// `draw()`, a fresh pen's (Inter, 16) elsewhere.
+    fn layout(&self, name: &str, text: &mlua::LuaString) -> Result<crate::fonts::Layout> {
+        let bytes = text.as_bytes();
+        if bytes.len() > MAX_TEXT_BYTES {
+            return Err(mlua::Error::runtime(format!(
+                "{name}() got {} bytes of text (the limit is {MAX_TEXT_BYTES})",
+                bytes.len()
+            )));
+        }
+        let text = String::from_utf8_lossy(&bytes);
+        let (font, size) = if self.phase.get() == Phase::Draw {
+            let c = self.canvas.borrow();
+            (c.pen.font.clone(), c.pen.size)
+        } else {
+            (ScriptFont::default(), DEFAULT_FONT_SIZE)
+        };
+        Ok(self.shaper.borrow_mut().layout(&font, size as f32, &text))
+    }
 }
 
 fn pt(x: f64, y: f64) -> [f32; 2] {
@@ -427,13 +494,7 @@ where
 {
     let s = shared.clone();
     let func = lua.create_function(move |_, args: A| {
-        let now = s.phase.get();
-        if now != Phase::Draw {
-            return Err(mlua::Error::runtime(format!(
-                "{name}() draws, so it can only be called in draw(), not in {}",
-                now.name()
-            )));
-        }
+        s.check_draw(name)?;
         f(&mut s.canvas.borrow_mut(), args)
     })?;
     lua.globals().set(name, func)
@@ -678,7 +739,66 @@ pub fn install(lua: &Lua, shared: &Rc<DrawShared>) -> Result<()> {
             c.shape(shape, &Value::Nil)
         },
     )?;
+    install_text(lua, shared)?;
     crate::assets::install(lua, shared)
+}
+
+/// `font`, `text` and `text_size`.
+fn install_text(lua: &Lua, shared: &Rc<DrawShared>) -> Result<()> {
+    register(
+        lua,
+        shared,
+        "font",
+        |c, (fnt, size): (Value, Option<f64>)| {
+            match &fnt {
+                Value::Nil => {}
+                Value::UserData(ud) if ud.is::<FontHandle>() => {
+                    c.pen.font = ud.borrow::<FontHandle>()?.0.clone();
+                }
+                other => {
+                    return Err(mlua::Error::runtime(format!(
+                        "font() needs a font from load_font() (or nil to keep the current one), got a {}",
+                        other.type_name()
+                    )));
+                }
+            }
+            if let Some(size) = size {
+                c.pen.size = size;
+            }
+            Ok(())
+        },
+    )?;
+    let s = shared.clone();
+    let text = lua.create_function(
+        move |_, (text, x, y, col): (mlua::LuaString, f64, f64, Value)| {
+            s.check_draw("text")?;
+            let layout = s.layout("text", &text)?;
+            let mut c = s.canvas.borrow_mut();
+            let size = c.pen.size as f32;
+            let [w, h] = layout.size;
+            if layout.runs.is_empty() {
+                // Nothing to draw, but the color still sticks.
+                if let Some(col) = color::from_lua(&col)? {
+                    c.pen.color = col;
+                }
+            } else {
+                let shape = Shape::Text {
+                    runs: layout.runs,
+                    at: pt(x, y),
+                    size,
+                };
+                c.shape(shape, &col)?;
+            }
+            Ok((f64::from(w), f64::from(h)))
+        },
+    )?;
+    lua.globals().set("text", text)?;
+    let s = shared.clone();
+    let text_size = lua.create_function(move |_, text: mlua::LuaString| {
+        let [w, h] = s.layout("text_size", &text)?.size;
+        Ok((f64::from(w), f64::from(h)))
+    })?;
+    lua.globals().set("text_size", text_size)
 }
 
 #[cfg(test)]

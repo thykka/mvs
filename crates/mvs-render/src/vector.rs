@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use mvs_script::assets::ImageAsset;
 use mvs_script::draw::{Blend, DrawCmd, DrawList, Shape};
+use mvs_script::fonts::GlyphRun;
 use wgpu::util::DeviceExt;
 
 use crate::color;
@@ -27,6 +28,7 @@ use crate::compositor::texture_entry;
 use crate::content::{DrawContext, FillVertex, LAYER_FORMAT, LayerContent, LayerTarget};
 use crate::fit::{Rect, fit_rect};
 use crate::geometry::Affine2;
+use crate::glyphs::{GlyphAtlas, GlyphKey, GlyphPrim, GlyphQuad, raster_px};
 use crate::image_layer::{ImageTexture, Quad, Sampling};
 use mvs_core::project::Fit;
 
@@ -105,6 +107,8 @@ pub enum BatchKind {
     /// Instances of [`Built::image_prims`], all showing
     /// `Built::images[image]`.
     Images { blend: Blend, image: u32 },
+    /// Entries of [`Built::glyphs`], drawn from the glyph atlas.
+    Glyphs(Blend),
 }
 
 impl BatchKind {
@@ -114,6 +118,7 @@ impl BatchKind {
             BatchKind::Shapes(_) => 0,
             BatchKind::Triangles(_) => 1,
             BatchKind::Images { .. } => 2,
+            BatchKind::Glyphs(_) => 3,
         }
     }
 }
@@ -132,6 +137,8 @@ pub struct Built {
     pub image_prims: Vec<ImagePrim>,
     /// The images drawn, each once, in order of first use.
     pub images: Vec<Arc<ImageAsset>>,
+    /// Text's glyphs; their place in the atlas is found when drawing.
+    pub glyphs: Vec<GlyphQuad>,
     pub batches: Vec<Batch>,
 }
 
@@ -141,6 +148,7 @@ impl Built {
             BatchKind::Shapes(_) => self.prims.len(),
             BatchKind::Triangles(_) => self.vertices.len(),
             BatchKind::Images { .. } => self.image_prims.len(),
+            BatchKind::Glyphs(_) => self.glyphs.len(),
         } as u32;
         if let Some(last) = self.batches.last_mut()
             && last.kind == kind
@@ -179,6 +187,11 @@ impl Built {
             blend,
             image: index as u32,
         });
+    }
+
+    fn glyph(&mut self, blend: Blend, quad: GlyphQuad) {
+        self.glyphs.push(quad);
+        self.batch(BatchKind::Glyphs(blend));
     }
 
     fn triangles(&mut self, blend: TriBlend, vertices: impl IntoIterator<Item = FillVertex>) {
@@ -240,6 +253,10 @@ pub fn build(
     linear_blending: bool,
 ) -> Built {
     let clip_from_texel = clip_from_texel(size);
+    // Texels per buffer pixel, which glyphs are rasterized at.
+    let ratio = (texel_from_units.a * texel_from_units.d - texel_from_units.b * texel_from_units.c)
+        .abs()
+        .sqrt();
     let mut out = Built::default();
     for cmd in &list.cmds {
         match cmd {
@@ -275,6 +292,8 @@ pub fn build(
                 }
                 let shape = Shaper {
                     out: &mut out,
+                    texel: texel_from_local,
+                    ratio,
                     m: clip_from_local,
                     pixel: (1.0 / texels_per_unit) as f32,
                     color,
@@ -290,6 +309,10 @@ pub fn build(
 /// Builds one shape.
 struct Shaper<'a> {
     out: &'a mut Built,
+    /// Local → texels.
+    texel: Affine2,
+    /// Texels per buffer pixel.
+    ratio: f64,
     /// Local → clip space.
     m: Affine2,
     /// One texel, in local units (at the transform's shortest axis).
@@ -341,6 +364,8 @@ impl Shaper<'_> {
                 let edges = if n == 2 { 1 } else { n };
                 let Self {
                     out,
+                    texel,
+                    ratio,
                     m,
                     pixel,
                     color,
@@ -356,6 +381,8 @@ impl Shaper<'_> {
                     ];
                     let edge = Shaper {
                         out: &mut *out,
+                        texel,
+                        ratio,
                         m,
                         pixel,
                         color,
@@ -371,6 +398,62 @@ impl Shaper<'_> {
                 at,
                 size,
             } => self.image(image, *src, *at, *size),
+            Shape::Text { runs, at, size } => self.text(runs, *at, *size),
+        }
+    }
+
+    /// Text: a quad per glyph, rasterized at the pen size times the
+    /// buffer → texture ratio. Where a glyph pixel lands on exactly one
+    /// texel (no rotation, no `scale()`), its origin snaps to a whole texel,
+    /// so text stays crisp.
+    fn text(self, runs: &[GlyphRun], at: [f32; 2], size: f32) {
+        let Some(px) = raster_px(size, self.ratio) else {
+            return;
+        };
+        if !finite(&at) {
+            return;
+        }
+        let scale = size / px as f32;
+        let t = &self.texel;
+        let per = f64::from(px) / f64::from(size);
+        let near = |v: f64| (v - per).abs() <= per * 1e-4;
+        let snap = t.b == 0.0 && t.c == 0.0 && near(t.a) && near(t.d);
+        let m = &self.m;
+        let m0 = [m.a as f32, m.b as f32, m.tx as f32, 0.0];
+        let m1 = [m.c as f32, m.d as f32, m.ty as f32, 0.0];
+        if !(finite(&m0) && finite(&m1)) {
+            return;
+        }
+        for run in runs {
+            for g in &run.glyphs {
+                let mut origin = [at[0] + g.x, at[1] + g.y];
+                if !finite(&origin) {
+                    continue;
+                }
+                if snap {
+                    let [x, y] = t.apply([f64::from(origin[0]), f64::from(origin[1])]);
+                    origin = [
+                        ((x.round() - t.tx) / t.a) as f32,
+                        ((y.round() - t.ty) / t.d) as f32,
+                    ];
+                }
+                let quad = GlyphQuad {
+                    face: run.face.clone(),
+                    key: GlyphKey {
+                        face: run.face.key,
+                        glyph: g.id,
+                        px,
+                        weight: run.weight,
+                        fake_italic: run.fake_italic,
+                    },
+                    origin,
+                    scale,
+                    m0,
+                    m1,
+                    color: self.color,
+                };
+                self.out.glyph(self.blend, quad);
+            }
         }
     }
 
@@ -556,6 +639,7 @@ pub struct VectorPipeline {
     shapes: [wgpu::RenderPipeline; 3],
     triangles: [wgpu::RenderPipeline; 5],
     images: [wgpu::RenderPipeline; 3],
+    glyphs: [wgpu::RenderPipeline; 3],
     image_layout: wgpu::BindGroupLayout,
     /// Linear with mipmaps, for `meta.filter = "smooth"`.
     smooth: wgpu::Sampler,
@@ -563,6 +647,7 @@ pub struct VectorPipeline {
     nearest: wgpu::Sampler,
     /// Uploaded script images, while a draw list holds them.
     textures: Mutex<Vec<(Weak<ImageAsset>, Arc<ImageTexture>)>>,
+    atlas: Mutex<GlyphAtlas>,
 }
 
 impl VectorPipeline {
@@ -595,12 +680,8 @@ impl VectorPipeline {
                         shader: &wgpu::ShaderModule,
                         buffer: wgpu::VertexBufferLayout,
                         blend: Option<wgpu::BlendState>,
-                        image: bool| {
-            let (vs, fs) = if image {
-                ("vs_image", "fs_image")
-            } else {
-                ("vs_main", "fs_main")
-            };
+                        (vs, fs): (&str, &str)| {
+            let image = vs != "vs_main";
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(if image { &with_image } else { &layout }),
@@ -643,7 +724,7 @@ impl VectorPipeline {
                     &vector,
                     buffer,
                     blend_state(TriBlend::Shape(b)),
-                    false,
+                    ("vs_main", "fs_main"),
                 )
             }),
             triangles: TRI_BLENDS.map(|b| {
@@ -652,7 +733,13 @@ impl VectorPipeline {
                     step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &fill_attrs,
                 };
-                pipeline("vector triangles", &fill, buffer, blend_state(b), false)
+                pipeline(
+                    "vector triangles",
+                    &fill,
+                    buffer,
+                    blend_state(b),
+                    ("vs_main", "fs_main"),
+                )
             }),
             images: BLENDS.map(|b| {
                 let buffer = wgpu::VertexBufferLayout {
@@ -665,7 +752,21 @@ impl VectorPipeline {
                     &vector,
                     buffer,
                     blend_state(TriBlend::Shape(b)),
-                    true,
+                    ("vs_image", "fs_image"),
+                )
+            }),
+            glyphs: BLENDS.map(|b| {
+                let buffer = wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<GlyphPrim>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &prim_attrs,
+                };
+                pipeline(
+                    "vector glyphs",
+                    &vector,
+                    buffer,
+                    blend_state(TriBlend::Shape(b)),
+                    ("vs_glyph", "fs_glyph"),
                 )
             }),
             image_layout,
@@ -682,6 +783,7 @@ impl VectorPipeline {
                 ..Default::default()
             }),
             textures: Mutex::default(),
+            atlas: Mutex::default(),
         }
     }
 
@@ -759,6 +861,28 @@ impl VectorPipeline {
                 })
             })
             .collect();
+        // The atlas stays locked while the pass is encoded, so its texture
+        // can't change under the bind group.
+        let mut atlas = self.atlas.lock().unwrap_or_else(PoisonError::into_inner);
+        let glyphs = (!built.glyphs.is_empty()).then(|| {
+            let (prims, view) = atlas.prepare(device, queue, &built.glyphs);
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("vector glyphs"),
+                layout: &self.image_layout,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: wgpu::BindingResource::TextureView(view),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: wgpu::BindingResource::Sampler(&self.smooth),
+                    },
+                ],
+            });
+            let prims = buffer("vector glyphs", bytemuck::cast_slice(&prims));
+            (prims, group)
+        });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("vector"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -794,6 +918,16 @@ impl VectorPipeline {
                     };
                     let i = BLENDS.iter().position(|x| *x == blend).unwrap_or(0);
                     pass.set_pipeline(&self.images[i]);
+                    pass.set_bind_group(0, group, &[]);
+                    pass.set_vertex_buffer(0, prims.slice(..));
+                    pass.draw(0..6, batch.range.clone());
+                }
+                (BatchKind::Glyphs(blend), _, _) => {
+                    let Some((Some(prims), group)) = &glyphs else {
+                        continue;
+                    };
+                    let i = BLENDS.iter().position(|x| *x == blend).unwrap_or(0);
+                    pass.set_pipeline(&self.glyphs[i]);
                     pass.set_bind_group(0, group, &[]);
                     pass.set_vertex_buffer(0, prims.slice(..));
                     pass.draw(0..6, batch.range.clone());
@@ -1160,6 +1294,88 @@ mod tests {
         assert_eq!(p.uv, [0.5, 0.0, 1.0, 0.5]);
         assert_eq!(p.dst, [10.0, 0.0, 6.0, 2.0]);
         assert_eq!(p.rect, [5.0, -1.0, 11.0, 3.0]);
+    }
+
+    fn text(s: &str, at: [f32; 2], size: f32) -> Shape {
+        let layout = mvs_script::fonts::Shaper::new(Some(mvs_script::fonts::bundled_db())).layout(
+            &mvs_script::fonts::ScriptFont::default(),
+            size,
+            s,
+        );
+        Shape::Text {
+            runs: layout.runs,
+            at,
+            size,
+        }
+    }
+
+    fn with_xf(cmd: DrawCmd, xf: [f32; 6]) -> DrawCmd {
+        match cmd {
+            DrawCmd::Draw(d) => DrawCmd::Draw(Draw { xf, ..d }),
+            other => other,
+        }
+    }
+
+    #[test]
+    fn text_becomes_glyph_quads_snapped_to_texels() {
+        let out = built(vec![
+            draw(text("Hi", [10.3, 20.6], 16.0), Blend::Normal),
+            draw(text("Hi", [10.3, 20.6], 16.0), Blend::Add),
+            // Rotated: not snapped.
+            with_xf(
+                draw(text("Hi", [10.3, 20.6], 16.0), Blend::Add),
+                [0.0, -1.0, 1.0, 0.0, 0.0, 0.0],
+            ),
+            // Too small to show.
+            draw(text("Hi", [0.0, 0.0], 0.3), Blend::Add),
+        ]);
+        let kinds: Vec<_> = out
+            .batches
+            .iter()
+            .map(|b| (b.kind, b.range.clone()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (BatchKind::Glyphs(Blend::Normal), 0..2),
+                (BatchKind::Glyphs(Blend::Add), 2..6),
+            ]
+        );
+        let q = &out.glyphs[0];
+        assert_eq!((q.key.px, q.scale), (16, 1.0));
+        // Units → texels adds (100, 50): whole texels after snapping.
+        let texel = [q.origin[0] + 100.0, q.origin[1] + 50.0];
+        assert_eq!(texel, texel.map(f32::round), "{texel:?}");
+        assert!((q.origin[0] - 10.3).abs() <= 0.5);
+        let r = &out.glyphs[4];
+        assert_eq!(r.origin[0], 10.3, "rotated text keeps its fractions");
+    }
+
+    #[test]
+    fn glyphs_rasterize_at_the_buffer_to_texture_ratio() {
+        // A Half preview: half a texel per buffer pixel.
+        let half = Affine2 {
+            a: 0.5,
+            b: 0.0,
+            c: 0.0,
+            d: 0.5,
+            tx: 0.0,
+            ty: 0.0,
+        };
+        let list = DrawList {
+            cmds: vec![
+                draw(text("H", [0.0, 0.0], 15.0), Blend::Normal),
+                // `scale()` scales the quads, not the raster size.
+                with_xf(
+                    draw(text("H", [0.0, 0.0], 15.0), Blend::Normal),
+                    [3.0, 0.0, 0.0, 3.0, 0.0, 0.0],
+                ),
+            ],
+        };
+        let out = build(&list, &half, SIZE, false);
+        assert_eq!(out.glyphs[0].key.px, 8, "15 × ½, rounded");
+        assert_eq!(out.glyphs[0].scale, 15.0 / 8.0);
+        assert_eq!(out.glyphs[1].key, out.glyphs[0].key);
     }
 
     #[test]

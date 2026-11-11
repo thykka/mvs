@@ -10,6 +10,7 @@ pub mod assets;
 pub mod color;
 pub mod decl;
 pub mod draw;
+pub mod fonts;
 pub mod image;
 pub mod sandbox;
 pub mod script;

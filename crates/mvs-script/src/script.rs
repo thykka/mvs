@@ -745,6 +745,152 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// A script in a fresh folder holding `f/inter.ttf` (Inter, as a file)
+    /// and `bad.ttf` (not a font).
+    fn with_fonts(name: &str, source: &str) -> (Script, PathBuf) {
+        let dir = crate::assets::temp_dir(name);
+        std::fs::create_dir_all(dir.join("f")).unwrap();
+        std::fs::write(dir.join("f/inter.ttf"), crate::fonts::INTER).unwrap();
+        std::fs::write(dir.join("bad.ttf"), b"not a font").unwrap();
+        let mut s = Script::new(1, Options::default());
+        s.set_dir(Some(&dir));
+        s.load("test.lua", source).unwrap();
+        (s, dir)
+    }
+
+    #[test]
+    fn fonts_resolve_by_fallback_and_text_draws() {
+        let (mut s, dir) = with_fonts(
+            "script-fonts",
+            "local file = load_font('f/inter.ttf', {weight = 700})\n\
+             local fam = load_font('inter variable', {italic = true})\n\
+             local none = load_font('No Such Font 123')\n\
+             print(tostring(file), tostring(fam), tostring(none))\n\
+             function init() print(text_size('Hi')) end\n\
+             function draw()\n\
+               local w0, h0 = text_size('Hi')\n\
+               font(file, 32)\n\
+               local w, h = text('Hi', 10, 20, '#ff0000')\n\
+               local w2, h2 = text_size('Hi')\n\
+               print(w == w2, h == h2, h, w > w0, h0)\n\
+               print(text_size('a\\nb'))\n\
+               font(nil, 0) print(text('x', 0, 0))\n\
+               text('', 0, 0, '#00ff00')\n\
+               pset(0, 0)\n\
+             end",
+        );
+        let log = s.take_log();
+        assert_eq!(
+            log[0],
+            "no font file or installed family \"No Such Font 123\"; using Inter"
+        );
+        assert_eq!(
+            log[1],
+            format!(
+                "font {} (700)\tfont Inter Variable (400 italic)\tfont Inter Variable (400)",
+                dir.join("f/inter.ttf").display()
+            )
+        );
+        // Names that aren't files are watched too, so creating one reloads.
+        assert!(s.assets().contains(&dir.join("f/inter.ttf")));
+        assert!(s.assets().contains(&dir.join("No Such Font 123")));
+
+        s.init(&inputs(0)).unwrap();
+        let w0 = s.take_log()[0].clone();
+        let list = s.draw(&inputs(0)).unwrap();
+        let log = s.take_log();
+        assert_eq!(
+            log[0],
+            format!(
+                "true\ttrue\t38.400001525878906\ttrue\t{}",
+                w0.split('\t').nth(1).unwrap()
+            )
+        );
+        assert_eq!(
+            log[1].split('\t').nth(1),
+            Some("76.80000305175781"),
+            "two lines of 32 × 1.2, in the size set"
+        );
+        assert_eq!(log[2], "0\t0", "size 0 draws nothing");
+        let DrawCmd::Draw(d) = &list.cmds[0] else {
+            panic!("{list:?}")
+        };
+        let Shape::Text { runs, at, size } = &d.shape else {
+            panic!("{d:?}")
+        };
+        assert_eq!((*at, *size), ([10.0, 20.0], 32.0));
+        assert_eq!(runs[0].weight, 700);
+        assert_eq!(runs.iter().map(|r| r.glyphs.len()).sum::<usize>(), 2);
+        assert_eq!(d.color, [1.0, 0.0, 0.0, 1.0]);
+        // Empty text draws nothing, but its color sticks.
+        assert_eq!(list.cmds.len(), 2);
+        let DrawCmd::Draw(p) = &list.cmds[1] else {
+            panic!("{list:?}")
+        };
+        assert_eq!(p.color, [0.0, 1.0, 0.0, 1.0]);
+
+        // A fresh state shares the decode.
+        let cache = s.shared.draw.cache.clone();
+        let decodes = cache.decodes();
+        s.restart().unwrap();
+        assert_eq!(cache.decodes(), decodes);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn font_errors() {
+        let (mut s, dir) = with_fonts(
+            "script-font-errors",
+            "fnt = load_font('f/inter.ttf')\n\
+             function init() load_font('f/inter.ttf') end\n\
+             function update() text('x', 0, 0) end\n\
+             function draw() font({}) end",
+        );
+        for (e, says) in [
+            (
+                s.init(&inputs(0)).unwrap_err(),
+                "test.lua:2: load_font() only works at the script's top level, not in init()",
+            ),
+            (
+                s.update(&inputs(0)).unwrap_err(),
+                "test.lua:3: text() draws, so it can only be called in draw()",
+            ),
+            (
+                s.draw(&inputs(0)).unwrap_err(),
+                "test.lua:4: font() needs a font from load_font()",
+            ),
+        ] {
+            assert!(e.message.starts_with(says), "{e:?}");
+        }
+        for (source, says) in [
+            (
+                "load_font('../x.ttf')",
+                "test.lua:1: couldn't load font ../x.ttf: the path can't leave",
+            ),
+            (
+                "load_font('/x.ttf')",
+                "test.lua:1: couldn't load font /x.ttf: the path must be relative",
+            ),
+            (
+                "load_font('bad.ttf')",
+                "test.lua:1: couldn't load font bad.ttf: not a TTF",
+            ),
+            (
+                "load_font('f/inter.ttf', {weight = 50})",
+                "test.lua:1: load_font(): weight must be 100…900",
+            ),
+        ] {
+            let e = s.load("test.lua", source).unwrap_err();
+            assert!(e.message.starts_with(says), "{source}: {e:?}");
+        }
+        let mut no_dir = Script::new(1, Options::default());
+        let e = no_dir.load("x.lua", "load_font('/a.ttf')").unwrap_err();
+        assert!(e.message.contains("must be relative"), "{e:?}");
+        no_dir.load("x.lua", "load_font('Inter Variable')").unwrap();
+        assert!(no_dir.take_log().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn declaration_errors_keep_the_last_good_version() {
         let mut s = loaded("params = { a = {1} }");

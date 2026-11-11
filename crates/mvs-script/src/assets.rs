@@ -21,6 +21,7 @@ use std::rc::Rc;
 use mlua::{Lua, UserData, UserDataFields, UserDataMethods};
 
 use crate::draw::{DrawShared, Phase};
+use crate::fonts::{self, ScriptFont};
 use crate::image::{self, ImageData};
 
 /// Resolves `rel` against the script's folder `dir`. The path must be
@@ -102,9 +103,34 @@ fn stamp(path: &Path) -> std::io::Result<Stamp> {
     })
 }
 
+/// A decoded font file a script loaded (`load_font`).
+pub struct FontAsset {
+    pub path: PathBuf,
+    /// TTF or OTF bytes (WOFF and WOFF2 are unpacked).
+    pub data: Arc<Vec<u8>>,
+    /// A hash of the file's bytes.
+    pub hash: u64,
+}
+
+impl fmt::Debug for FontAsset {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FontAsset")
+            .field("path", &self.path)
+            .field("hash", &self.hash)
+            .finish()
+    }
+}
+
+impl PartialEq for FontAsset {
+    fn eq(&self, other: &Self) -> bool {
+        self.hash == other.hash && self.path == other.path
+    }
+}
+
 #[derive(Default)]
 struct Inner {
     images: BTreeMap<PathBuf, (Stamp, Weak<ImageAsset>)>,
+    fonts: BTreeMap<PathBuf, (Stamp, Weak<FontAsset>)>,
     /// Files decoded so far, for tests.
     decodes: u64,
 }
@@ -162,12 +188,47 @@ impl AssetCache {
         Ok(asset)
     }
 
+    /// The font file at `path`, decoded on first use or when the file
+    /// changed.
+    pub fn font(&self, path: &Path) -> Result<Arc<FontAsset>, String> {
+        let now = stamp(path).map_err(|e| e.to_string())?;
+        let cached = |inner: &Inner| {
+            inner
+                .fonts
+                .get(path)
+                .filter(|(s, _)| *s == now)
+                .and_then(|(_, weak)| weak.upgrade())
+        };
+        if let Some(hit) = cached(&self.lock()) {
+            return Ok(hit);
+        }
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        let hash = fnv1a(&bytes);
+        let data = Arc::new(fonts::decode_font(bytes)?);
+        let mut inner = self.lock();
+        if let Some(hit) = cached(&inner) {
+            return Ok(hit);
+        }
+        let asset = Arc::new(FontAsset {
+            path: path.to_path_buf(),
+            data,
+            hash,
+        });
+        inner.decodes += 1;
+        inner
+            .fonts
+            .insert(path.to_path_buf(), (now, Arc::downgrade(&asset)));
+        inner.fonts.retain(|_, (_, weak)| weak.strong_count() > 0);
+        Ok(asset)
+    }
+
     /// Drops the entries for `paths` (their files changed), so the next load
     /// decodes them again.
     pub fn forget(&self, paths: &[PathBuf]) {
         let mut inner = self.lock();
         for p in paths {
             inner.images.remove(p);
+            inner.fonts.remove(p);
         }
     }
 
@@ -176,18 +237,17 @@ impl AssetCache {
         self.lock().decodes
     }
 
-    /// How many decoded images are still in use.
+    /// How many decoded files are still in use.
     pub fn live(&self) -> usize {
-        self.lock()
-            .images
-            .values()
-            .filter(|(_, weak)| weak.strong_count() > 0)
-            .count()
+        let inner = self.lock();
+        let images = inner.images.values().filter(|(_, w)| w.strong_count() > 0);
+        let fonts = inner.fonts.values().filter(|(_, w)| w.strong_count() > 0);
+        images.count() + fonts.count()
     }
 }
 
 /// 64-bit FNV-1a: stable across builds and platforms.
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
         (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
     })
@@ -247,18 +307,113 @@ impl ImageHandle {
     }
 }
 
-/// Installs `load_image`. It works at the chunk's top level only, so every
-/// file loads as the script loads, never mid-frame.
-pub fn install(lua: &Lua, shared: &Rc<DrawShared>) -> mlua::Result<()> {
-    let s = shared.clone();
-    let load_image = lua.create_function(move |lua, rel: String| {
-        let now = s.phase.get();
-        if now != Phase::Load {
+/// A script's handle to a font (`load_font`).
+#[derive(Clone, Debug)]
+pub struct FontHandle(pub ScriptFont);
+
+impl UserData for FontHandle {
+    fn add_methods<M: UserDataMethods<Self>>(methods: &mut M) {
+        methods.add_meta_method("__tostring", |_, this, ()| {
+            let f = &this.0;
+            let style = if f.italic { " italic" } else { "" };
+            Ok(match &f.file {
+                Some(file) => format!("font {} ({}{style})", file.path.display(), f.weight),
+                None => format!("font {} ({}{style})", f.family, f.weight),
+            })
+        });
+    }
+}
+
+/// Raises an error unless the chunk's top level is running.
+fn check_load(shared: &DrawShared, name: &str) -> mlua::Result<()> {
+    let now = shared.phase.get();
+    if now != Phase::Load {
+        return Err(mlua::Error::runtime(format!(
+            "{name}() only works at the script's top level, not in {}",
+            now.name()
+        )));
+    }
+    Ok(())
+}
+
+/// `load_font`'s options: `{weight = 100…900, italic = bool}`.
+fn font_options(opts: Option<mlua::Table>) -> mlua::Result<(u16, bool)> {
+    let Some(t) = opts else {
+        return Ok((400, false));
+    };
+    let weight: Option<f64> = t.get("weight")?;
+    let weight = match weight {
+        None => 400,
+        Some(w) if (100.0..=900.0).contains(&w) => w.round() as u16,
+        Some(w) => {
             return Err(mlua::Error::runtime(format!(
-                "load_image() only works at the script's top level, not in {}",
-                now.name()
+                "load_font(): weight must be 100…900, got {w}"
             )));
         }
+    };
+    let italic: Option<bool> = t.get("italic")?;
+    Ok((weight, italic.unwrap_or(false)))
+}
+
+/// `load_font(name)`'s fallback chain: a font file relative to the script's
+/// folder, else an installed family, else Inter with a line in the log.
+fn load_font(
+    lua: &Lua,
+    s: &DrawShared,
+    name: &str,
+    weight: u16,
+    italic: bool,
+) -> mlua::Result<ScriptFont> {
+    let fail = |e: String| mlua::Error::runtime(format!("couldn't load font {name}: {e}"));
+    let font = |file, family| ScriptFont {
+        file,
+        family,
+        weight,
+        italic,
+    };
+    if name.is_empty() {
+        return Err(fail("the name is empty".into()));
+    }
+    let dir = s.dir.borrow().clone();
+    if let Some(dir) = dir {
+        let path = resolve(&dir, name).map_err(fail)?;
+        // Watched even when missing, so creating the file reloads.
+        s.loaded.borrow_mut().insert(path.clone());
+        if path.is_file() {
+            let asset = s.cache.font(&path).map_err(fail)?;
+            let family = fonts::file_family(&asset.data);
+            return Ok(font(Some(asset), family));
+        }
+    } else if Path::new(name).is_absolute() {
+        return Err(fail(
+            "the path must be relative to the script's folder".into(),
+        ));
+    }
+    if let Some(family) = s.shaper.borrow().family(name) {
+        return Ok(font(None, family));
+    }
+    crate::sandbox::log_line(
+        lua,
+        format!("no font file or installed family \"{name}\"; using Inter"),
+    );
+    Ok(font(None, fonts::INTER_FAMILY.into()))
+}
+
+/// Installs `load_image` and `load_font`. They work at the chunk's top level
+/// only, so every file loads as the script loads, never mid-frame.
+pub fn install(lua: &Lua, shared: &Rc<DrawShared>) -> mlua::Result<()> {
+    let s = shared.clone();
+    let load_font_fn =
+        lua.create_function(move |lua, (name, opts): (String, Option<mlua::Table>)| {
+            check_load(&s, "load_font")?;
+            let (weight, italic) = font_options(opts)?;
+            let font = load_font(lua, &s, &name, weight, italic)?;
+            lua.create_userdata(FontHandle(font))
+        })?;
+    lua.globals().set("load_font", load_font_fn)?;
+    let s = shared.clone();
+    let load_image = lua.create_function(move |lua, rel: String| {
+        check_load(&s, "load_image")?;
         let fail = |e: String| mlua::Error::runtime(format!("couldn't load image {rel}: {e}"));
         let dir = s
             .dir

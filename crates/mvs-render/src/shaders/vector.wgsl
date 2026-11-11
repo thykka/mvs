@@ -176,3 +176,52 @@ fn fs_image(v: ImageOut) -> @location(0) vec4<f32> {
     let coverage = clamp(0.5 - r.d / per_pixel, 0.0, 1.0);
     return vec4<f32>(c.rgb * c.a, c.a) * coverage;
 }
+
+// Glyphs (`glyphs::GlyphPrim`): textured quads from the glyph atlas, whose
+// red channel is coverage, colored with the pen's premultiplied color. The
+// atlas leaves a clear texel around each glyph, so smooth sampling fades out
+// at the quad's edge.
+
+struct GlyphPrim {
+    // [a, b, tx, 0]
+    @location(0) m0: vec4<f32>,
+    // [c, d, ty, 0]
+    @location(1) m1: vec4<f32>,
+    // The quad in local coordinates: x0, y0, x1, y1.
+    @location(2) rect: vec4<f32>,
+    // The part of the atlas shown: u0, v0, u1, v1.
+    @location(3) uv: vec4<f32>,
+    // Premultiplied.
+    @location(4) color: vec4<f32>,
+}
+
+struct GlyphOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+    @location(1) @interpolate(flat) color: vec4<f32>,
+}
+
+@vertex
+fn vs_glyph(@builtin(vertex_index) vi: u32, p: GlyphPrim) -> GlyphOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0),
+    );
+    let k = corners[vi];
+    let local = mix(p.rect.xy, p.rect.zw, k);
+    var out: GlyphOut;
+    out.pos = vec4<f32>(
+        p.m0.x * local.x + p.m0.y * local.y + p.m0.z,
+        p.m1.x * local.x + p.m1.y * local.y + p.m1.z,
+        0.0,
+        1.0,
+    );
+    out.uv = mix(p.uv.xy, p.uv.zw, k);
+    out.color = p.color;
+    return out;
+}
+
+@fragment
+fn fs_glyph(v: GlyphOut) -> @location(0) vec4<f32> {
+    return v.color * textureSample(image_texture, image_sampler, v.uv).r;
+}

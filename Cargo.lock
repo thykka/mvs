@@ -1639,19 +1639,21 @@ dependencies = [
  "mvs-script",
  "pollster",
  "serde_json",
+ "swash",
  "wgpu",
- "wuff",
 ]
 
 [[package]]
 name = "mvs-script"
 version = "0.1.0"
 dependencies = [
+ "cosmic-text",
  "image",
  "mlua",
  "mvs-audio",
  "mvs-core",
  "serde_json",
+ "wuff",
 ]
 
 [[package]]

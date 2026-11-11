@@ -12,46 +12,13 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use cosmic_text::fontdb::{self, Database};
 use cosmic_text::{
     Align, Attrs, Buffer, Family, FontSystem, Metrics, Shaping, Style, SwashCache, SwashContent,
     Weight, Wrap,
 };
-#[cfg(test)]
-use mvs_core::project::DEFAULT_FAMILY;
 use mvs_core::project::{FontRef, TextAlign, TextContent};
-
-/// The bundled default family, Inter (SIL Open Font License, `fonts/`).
-const INTER: &[u8] = include_bytes!("../fonts/InterVariable.ttf");
-const INTER_ITALIC: &[u8] = include_bytes!("../fonts/InterVariable-Italic.ttf");
-
-/// A fixed locale, so font fallback doesn't depend on the machine's language.
-const LOCALE: &str = "en-US";
-
-/// Decodes a font file's bytes: TTF and OTF pass through, WOFF and WOFF2 are
-/// unpacked. Checks that it holds at least one usable face.
-pub fn decode_font(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
-    let data = match bytes.get(..4) {
-        Some(b"wOF2") => {
-            wuff::decompress_woff2(&bytes).map_err(|e| format!("bad WOFF2 file: {e:?}"))?
-        }
-        Some(b"wOFF") => {
-            wuff::decompress_woff1(&bytes).map_err(|e| format!("bad WOFF file: {e:?}"))?
-        }
-        _ => bytes,
-    };
-    let mut db = Database::new();
-    db.load_font_data(data.clone());
-    if db.is_empty() {
-        return Err("not a TTF, OTF, WOFF or WOFF2 font".into());
-    }
-    Ok(data)
-}
-
-/// Reads and decodes a font file (see [`decode_font`]).
-pub fn load_font_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    decode_font(std::fs::read(path).map_err(|e| e.to_string())?)
-}
+use mvs_script::fonts::{LOCALE, base_db, with_file};
+pub use mvs_script::fonts::{decode_font, installed_families, load_font_file};
 
 /// Font databases: the bundled font plus the system's, and one per font file.
 pub struct Fonts {
@@ -72,15 +39,6 @@ impl Default for Fonts {
             swash: SwashCache::new(),
         }
     }
-}
-
-fn base_db() -> Database {
-    let mut db = Database::new();
-    // Loaded first, so it wins over an installed font with the same name.
-    db.load_font_data(INTER.to_vec());
-    db.load_font_data(INTER_ITALIC.to_vec());
-    db.load_system_fonts();
-    db
 }
 
 impl Fonts {
@@ -104,26 +62,7 @@ impl Fonts {
         if self.files.contains_key(stored_path) {
             return;
         }
-        let mut db = self.base().db().clone();
-        let source = fontdb::Source::Binary(data.clone());
-        let ids = db.load_font_source(source);
-        let family = ids
-            .first()
-            .and_then(|id| db.face(*id))
-            .and_then(|f| f.families.first())
-            .map(|(name, _)| name.clone())
-            .unwrap_or_default();
-        // The file is the only face set with its family name, even if the
-        // same family is installed.
-        let shadowed: Vec<_> = db
-            .faces()
-            .filter(|f| !ids.contains(&f.id))
-            .filter(|f| f.families.iter().any(|(n, _)| *n == family))
-            .map(|f| f.id)
-            .collect();
-        for id in shadowed {
-            db.remove_face(id);
-        }
+        let (db, family) = with_file(self.base().db(), data.clone());
         let system = FontSystem::new_with_locale_and_db(LOCALE.into(), db);
         self.files.insert(stored_path.into(), (system, family));
     }
@@ -147,25 +86,8 @@ impl Fonts {
     }
 }
 
-/// Every family in the database [`Fonts::has_family`] checks: the bundled
-/// one and the installed ones, sorted case-insensitively, without duplicates.
-/// Scans the system's fonts, which takes a moment: call it off the UI thread.
-pub fn installed_families() -> Vec<String> {
-    families_of(&base_db())
-}
-
-fn families_of(db: &Database) -> Vec<String> {
-    let mut names: Vec<String> = db
-        .faces()
-        .flat_map(|f| f.families.iter().map(|(name, _)| name.clone()))
-        .collect();
-    names.sort_by_key(|n| n.to_lowercase());
-    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
-    names
-}
-
 fn base_system(base: &mut Option<FontSystem>) -> &mut FontSystem {
-    base.get_or_insert_with(|| FontSystem::new_with_locale_and_db(LOCALE.into(), base_db()))
+    base.get_or_insert_with(|| FontSystem::new_with_locale_and_db(LOCALE.into(), base_db().clone()))
 }
 
 /// A rasterized text block. Coverage per pixel, `[0, 255]`, in RGBA:
@@ -569,6 +491,8 @@ fn box_blur_line(line: &mut [f32], radius: usize, tmp: &mut Vec<f32>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mvs_core::project::DEFAULT_FAMILY;
+    use mvs_script::fonts::{INTER, bundled_db};
 
     fn content(text: &str) -> TextContent {
         TextContent {
@@ -581,22 +505,11 @@ mod tests {
     /// Only the bundled font, without the system's: quick, and the same on
     /// every machine.
     fn fonts() -> Fonts {
-        let mut db = Database::new();
-        db.load_font_data(INTER.to_vec());
-        db.load_font_data(INTER_ITALIC.to_vec());
+        let db = bundled_db();
         Fonts {
             base: Some(FontSystem::new_with_locale_and_db(LOCALE.into(), db)),
             ..Fonts::default()
         }
-    }
-
-    #[test]
-    fn family_list_is_sorted_and_deduplicated() {
-        let mut db = Database::new();
-        db.load_font_data(INTER.to_vec());
-        db.load_font_data(INTER_ITALIC.to_vec());
-        // Upright and italic share the family: listed once.
-        assert_eq!(families_of(&db), [DEFAULT_FAMILY]);
     }
 
     fn sum(mask: &TextMask, channel: usize) -> u64 {
@@ -793,13 +706,6 @@ mod tests {
         assert!((line.iter().sum::<f32>() - 1.0).abs() < 1e-6);
         assert_eq!(line[8], line[12]);
         assert_eq!(line[7], 0.0);
-    }
-
-    #[test]
-    fn fonts_decode() {
-        assert_eq!(decode_font(INTER.to_vec()).unwrap().len(), INTER.len());
-        assert!(decode_font(b"not a font at all".to_vec()).is_err());
-        assert!(decode_font(b"wOF2garbage".to_vec()).is_err());
     }
 
     #[test]

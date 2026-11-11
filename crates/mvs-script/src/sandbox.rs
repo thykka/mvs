@@ -107,6 +107,16 @@ impl ScriptRuntime {
     }
 }
 
+/// The state's print log, as app data, so the API can write to it.
+struct Log(Rc<RefCell<Vec<String>>>);
+
+/// Writes a line to the state's print log, as `print` does.
+pub(crate) fn log_line(lua: &Lua, line: String) {
+    if let Some(log) = lua.app_data_ref::<Log>() {
+        log.0.borrow_mut().push(line);
+    }
+}
+
 /// Replaces `load` and `loadstring` with text-only versions and removes
 /// `string.dump`. Run as Lua so the original `load` stays a private upvalue.
 const LOAD_POLICY: &str = r#"
@@ -130,6 +140,7 @@ fn install_sandbox(
     }
     lua.load(LOAD_POLICY).set_name("=sandbox").exec()?;
 
+    lua.set_app_data(Log(log.clone()));
     globals.set(
         "print",
         lua.create_function(move |_, args: mlua::Variadic<Value>| {

@@ -8,7 +8,8 @@
 //! [`gpu::Gpu`] and readback in [`readback`]. Image layers: decoding and mips
 //! in [`image`], fitting in [`fit`], drawing in [`image_layer`]. Text layers: layout and
 //! rasterization in [`text`], drawing in [`text_layer`]. Script layers: their
-//! workers in [`scripts`], vector-mode drawing in [`vector`].
+//! workers in [`scripts`], vector-mode drawing in [`vector`], script text's
+//! glyph atlas in [`glyphs`].
 
 pub mod color;
 pub mod compositor;
@@ -16,6 +17,7 @@ pub mod content;
 pub mod fit;
 pub mod frame;
 pub mod geometry;
+pub mod glyphs;
 pub mod gpu;
 pub mod image_layer;
 pub mod pipeline;

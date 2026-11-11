@@ -2,8 +2,8 @@
 //! (`features/script-drawing.md` → The buffer, Vector mode): coordinates in
 //! buffer pixels, both origins, `rect` covering its corners, thin shapes,
 //! the buffer's size, fit, filter and preview scale, blending,
-//! `meta.persist` with `fade`, and images (`load_image`, `image`, sprites
-//! and their hot reload).
+//! `meta.persist` with `fade`, images (`load_image`, `image`, sprites
+//! and their hot reload) and text.
 
 mod common;
 
@@ -438,6 +438,7 @@ fn rendering_is_deterministic() {
           blend(i % 3 == 0 and 'add' or 'normal')\n\
           circ(math.cos(a) * i * 0.15, math.sin(a) * i * 0.07, 0.7 + i / 30, hsv(i / 200, 1, 1, 0.5))\n\
         end\n\
+        rotate(0.3) text('Same ÅÄÖ', -20, -8, '#ffffff80')\n\
       end";
     let a = run(source, 1);
     let b = run(source, 1);
@@ -577,5 +578,100 @@ fn images_follow_the_transform_and_blend() {
         px(&f, 18, 16)
     );
     assert!(is(px(&f, 22, 16), RED), "{:?}", px(&f, 22, 16));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// The bounding box of pixels whose channel `c` is above `min`:
+/// `x0, y0, x1, y1`, inclusive.
+fn ink(f: &Frame, c: usize, min: u8) -> Option<[u32; 4]> {
+    let mut b: Option<[u32; 4]> = None;
+    for y in 0..f.height {
+        for x in 0..f.width {
+            if px(f, x, y)[c] > min {
+                let [x0, y0, x1, y1] = b.unwrap_or([x, y, x, y]);
+                b = Some([x0.min(x), y0.min(y), x1.max(x), y1.max(y)]);
+            }
+        }
+    }
+    b
+}
+
+#[test]
+fn text_draws_inside_its_box_at_any_preview_scale() {
+    // `text` returns its box; a blue outline drawn around it must hold the
+    // red ink.
+    let source = "function draw()\n\
+          local w, h = text('Hi', 6, 4, '#ff0000')\n\
+          rect(5, 3, 6 + w, 4 + h, '#0000ff')\n\
+        end";
+    let f = run(source, 0);
+    let [x0, y0, x1, y1] = ink(&f, 0, 40).expect("ink");
+    let [bx0, by0, bx1, by1] = ink(&f, 2, 40).expect("box");
+    assert!(
+        bx0 < x0 && by0 < y0 && x1 < bx1 && y1 < by1,
+        "{:?} in {:?}",
+        [x0, y0, x1, y1],
+        [bx0, by0, bx1, by1]
+    );
+    // "Hi" at 16 pixels: about 12 pixels of cap height, 19.2 of line.
+    assert!((10..=13).contains(&(y1 - y0 + 1)), "{y0}..{y1}");
+    assert_eq!((bx0, by0), (5, 3));
+    assert!((23..=24).contains(&by1), "19.2 tall from 4: {by1}");
+    // Crisp: snapped glyphs have fully covered pixels.
+    assert!(f.pixels.chunks(4).any(|p| p == [255, 0, 0, 255]));
+
+    // A Half preview draws the same layout at half the size.
+    let half = run_on(&project(), PreviewScale::Half, source, 0);
+    let [hx0, hy0, hx1, hy1] = ink(&half, 0, 40).expect("ink");
+    for (full, half) in [(x0, hx0), (y0, hy0), (x1, hx1), (y1, hy1)] {
+        assert!(
+            (full as i64 / 2 - half as i64).abs() <= 1,
+            "{full} vs {half}"
+        );
+    }
+}
+
+#[test]
+fn fonts_and_scale_change_the_text() {
+    let dir = image_dir("fonts");
+    std::fs::write(dir.join("f.ttf"), mvs_script::fonts::INTER).unwrap();
+    let source = "local fnt = load_font('f.ttf', {weight = 900})\n\
+        function draw()\n\
+          text('I', 2, 0, '#ff0000')\n\
+          font(fnt, 16)\n\
+          text('I', 12, 0, '#00ff00')\n\
+          translate(30, 0) scale(2)\n\
+          font(nil, 8)\n\
+          text('I', 0, 0, '#0000ff')\n\
+        end";
+    let gpu = gpu();
+    let media = ScriptFile::in_dir(source, &dir);
+    let p = project();
+    let scene = Scene {
+        project: &p,
+        end: 10.0,
+        media: &media,
+        audio: &SILENT,
+    };
+    let mut pipeline = pipeline(&gpu);
+    pipeline.step(&scene, 0);
+    let f = render(&gpu, &mut pipeline, &scene, 0);
+    let problems = pipeline.script_problems(&p);
+    assert!(problems.is_empty(), "{problems:?}");
+    let area = |c: usize| f.pixels.chunks(4).map(|p| u32::from(p[c])).sum::<u32>();
+    let (regular, black, scaled) = (area(0), area(1), area(2));
+    assert!(
+        black > regular * 3 / 2,
+        "weight 900 from the file: {regular} {black}"
+    );
+    // 8 pixels scaled 2× is about as large as 16; rasterized at 8 and
+    // scaled up, it's softer by a pixel or so.
+    let [_, y0, _, y1] = ink(&f, 2, 40).expect("ink");
+    let [_, r0, _, r1] = ink(&f, 0, 40).expect("ink");
+    assert!(
+        ((y1 - y0) as i64 - (r1 - r0) as i64).abs() <= 2,
+        "{y0}..{y1} vs {r0}..{r1}"
+    );
+    assert!(scaled > regular / 2);
     let _ = std::fs::remove_dir_all(dir);
 }
