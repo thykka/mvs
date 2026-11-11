@@ -169,3 +169,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - What happened: `git push` from the Claude desktop app's Bash sandbox failed with "CONNECT tunnel failed, response 403"; the sandbox report said `github.com:443` wasn't in the command's allowed domains. Unlike the cloud proxy's 403 on branch deletion, this one is lifted per command: re-run the push with `github.com` in `allowed_domains`.
 - Then the pre-push hook's Tier 1 failed: the GPU tests (`mvs-export --test determinism`) found no adapter ("metal found no adapters"). The app itself runs on this Mac, so the sandbox likely hides the GPU from wgpu (not confirmed: running the test outside the sandbox was refused by auto mode). So in a sandboxed macOS desktop session, the agent can't push; the user pushes from their own terminal.
 - Status: resolved → `sandbox.excludedCommands: ["git push *"]` in the user's `.claude/settings.local.json` on the Mac (gitignored), added with the user's approval 2026-11-11: a plain `git push …` and its pre-push hook run outside the sandbox, still through the permission flow. Don't chain it with `cd` or redirects, or it stays sandboxed.
+
+### guardrails: docs-only push ran Tier 1 in a shallow clone
+- Count: 1
+- Seen: 2026-11-11 (`script/text-images-design`)
+- What happened: pushing a branch whose only commit changed `.md` files ran the full Tier 1 (the pre-commit hook had skipped correctly). `xtask ci --skip-if-docs-only` finds the branch's changes with `git merge-base HEAD origin/main`, but `origin/main` was the container's stale 7867e9c (its reflog: the clone's `fetch --depth 50`), while the branch had been cut from a newer `main` (ecf8818). In the shallow clone the two shared no history, so `git merge-base` failed, `branch_changes` returned `None`, and the skip fell through to running the tier. Same root as the "stale local `main` in a shallow clone" entry, in a different place: the hook, not the merge flow.
+- Status: open
