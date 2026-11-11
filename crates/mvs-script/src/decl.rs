@@ -36,12 +36,21 @@ pub enum Origin {
     TopLeft,
 }
 
-/// `meta.filter`: how a pixel-mode buffer is scaled up.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// `meta.filter`: how the buffer is scaled onto the canvas
+/// (`features/script-drawing.md` → The buffer).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Filter {
-    #[default]
     Nearest,
     Smooth,
+}
+
+/// `meta.fit`: where the buffer lands on the canvas, as an image layer's fit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Fit {
+    #[default]
+    Stretch,
+    Contain,
+    Cover,
 }
 
 /// `meta.edges`: pixel-mode access outside the buffer.
@@ -57,14 +66,27 @@ pub enum Edges {
 pub struct Meta {
     pub name: Option<String>,
     pub mode: Mode,
-    /// Pixel mode's buffer size; `None` is the canvas size.
+    /// The buffer size in pixels; `None` is the project's output size.
     pub resolution: Option<[u32; 2]>,
-    pub filter: Filter,
+    /// `None` is the mode's default (see [`Meta::filter`]).
+    pub filter: Option<Filter>,
+    pub fit: Fit,
     pub seek: SeekMode,
     pub origin: Origin,
     pub edges: Edges,
     pub persist: bool,
     pub palette: bool,
+}
+
+impl Meta {
+    /// The effective filter: smooth in vector mode, whose shapes are already
+    /// anti-aliased, and nearest in pixel mode, unless the script chose.
+    pub fn filter(&self) -> Filter {
+        self.filter.unwrap_or(match self.mode {
+            Mode::Vector => Filter::Smooth,
+            Mode::Pixel => Filter::Nearest,
+        })
+    }
 }
 
 /// The largest pixel-mode buffer side.
@@ -238,9 +260,16 @@ pub fn parse_meta(value: Value) -> Result<Meta, String> {
             }
             "resolution" => meta.resolution = Some(resolution(&value).map_err(|e| at(&e))?),
             "filter" => {
-                meta.filter = match word(&["nearest", "smooth"])?.as_str() {
+                meta.filter = Some(match word(&["nearest", "smooth"])?.as_str() {
                     "smooth" => Filter::Smooth,
                     _ => Filter::Nearest,
+                })
+            }
+            "fit" => {
+                meta.fit = match word(&["stretch", "contain", "cover"])?.as_str() {
+                    "contain" => Fit::Contain,
+                    "cover" => Fit::Cover,
+                    _ => Fit::Stretch,
                 }
             }
             "seek" => {
@@ -550,7 +579,7 @@ mod tests {
     fn meta_fields() {
         let i = info(
             r#"meta = { name = "P", mode = "pixel", resolution = {480, 270}, filter = "smooth",
-                seek = "resimulate", origin = "center", edges = "clip", persist = true,
+                fit = "cover", seek = "resimulate", origin = "center", edges = "clip", persist = true,
                 palette = true }"#,
         )
         .unwrap();
@@ -560,7 +589,8 @@ mod tests {
                 name: Some("P".into()),
                 mode: Mode::Pixel,
                 resolution: Some([480, 270]),
-                filter: Filter::Smooth,
+                filter: Some(Filter::Smooth),
+                fit: Fit::Cover,
                 seek: SeekMode::Resimulate,
                 origin: Origin::Center,
                 edges: Edges::Clip,
@@ -571,6 +601,19 @@ mod tests {
     }
 
     #[test]
+    fn filter_defaults_by_mode() {
+        let filter = |src: &str| info(src).unwrap().meta.filter();
+        assert_eq!(filter("x = 1"), Filter::Smooth);
+        assert_eq!(filter("meta = { mode = 'pixel' }"), Filter::Nearest);
+        assert_eq!(filter("meta = { filter = 'nearest' }"), Filter::Nearest);
+        assert_eq!(
+            filter("meta = { mode = 'pixel', filter = 'smooth' }"),
+            Filter::Smooth
+        );
+        assert_eq!(info("x = 1").unwrap().meta.fit, Fit::Stretch);
+    }
+
+    #[test]
     fn meta_mistakes_are_errors() {
         for (src, expect) in [
             (
@@ -578,6 +621,10 @@ mod tests {
                 "meta.mode: must be \"vector\" or \"pixel\"",
             ),
             ("meta = { colour = 1 }", "meta.colour isn't a meta field"),
+            (
+                "meta = { fit = 'tile' }",
+                "meta.fit: must be \"stretch\" or \"contain\" or \"cover\"",
+            ),
             ("meta = { resolution = {0, 10} }", "meta.resolution"),
             ("meta = { resolution = {10} }", "meta.resolution"),
             (

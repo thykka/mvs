@@ -15,19 +15,21 @@ use std::time::Duration;
 
 use mvs_audio::data::AudioData;
 use mvs_core::modulation::ModulationState;
-use mvs_core::project::{Content, Layer, LayerId, Project};
+use mvs_core::project::{Content, Fit, Layer, LayerId, Project};
 use mvs_core::time::frame_time;
 use mvs_script::Options;
+use mvs_script::decl::{Filter, Fit as ScriptFit};
 use mvs_script::draw::DrawList;
 
 use crate::compositor::{Compositor, FrameSettings, LayerInput};
 use crate::content::LayerContent;
 use crate::frame::frame_layers;
 use crate::image_layer::{Image, ImageTexture};
+use crate::scripts::buffer_size;
 use crate::scripts::{ScriptLayers, ScriptView};
 use crate::text_layer::{Text, TextRenderer};
 use crate::units::PreviewScale;
-use crate::vector::{Persist, PersistCanvas, Vector};
+use crate::vector::{Vector, VectorCanvas};
 
 /// Loaded media files, by the path a layer stores. `None` while a file isn't
 /// loaded (or couldn't be); the layer is left out of the frame.
@@ -66,8 +68,8 @@ pub struct FramePipeline {
     /// Slew and average state, by layer and parameter.
     modulation: ModulationState,
     scripts: ScriptLayers,
-    /// `meta.persist` layers' canvases.
-    persisted: BTreeMap<LayerId, Arc<Mutex<PersistCanvas>>>,
+    /// Vector-mode script layers' buffers, kept between renders.
+    persisted: BTreeMap<LayerId, Arc<Mutex<VectorCanvas>>>,
 }
 
 impl FramePipeline {
@@ -187,7 +189,7 @@ impl FramePipeline {
         self.text.begin_frame();
         let mut contents: Vec<_> = shown
             .iter()
-            .map(|f| self.content_for(&project.layers[f.index], unit, scene.media))
+            .map(|f| self.content_for(project, &project.layers[f.index], unit, scene.media))
             .collect();
         self.text.end_frame(project);
         self.persisted.retain(|id, _| {
@@ -218,6 +220,7 @@ impl FramePipeline {
     /// don't draw yet, for media that isn't loaded, and for blank text.
     fn content_for(
         &mut self,
+        project: &Project,
         layer: &Layer,
         unit: f64,
         media: &dyn MediaSource,
@@ -240,18 +243,22 @@ impl FramePipeline {
             // TODO(script): pixel mode draws its buffer instead.
             Content::Script(_) => {
                 let drawn = self.scripts.drawn(layer.id)?;
-                let persist = self
-                    .scripts
-                    .view(layer.id)
-                    .and_then(|v| v.info.as_ref())
-                    .is_some_and(|i| i.meta.persist)
-                    .then(|| Persist {
-                        canvas: self.persisted.entry(layer.id).or_default().clone(),
-                        id: drawn.id,
-                    });
+                let info = self.scripts.view(layer.id).and_then(|v| v.info.as_ref());
+                let meta = info.map(|i| i.meta.clone()).unwrap_or_default();
+                let fit = match meta.fit {
+                    ScriptFit::Stretch => Fit::Stretch,
+                    ScriptFit::Contain => Fit::Contain,
+                    ScriptFit::Cover => Fit::Cover,
+                };
                 Some(Box::new(Vector {
                     list: drawn.list.clone(),
-                    persist,
+                    id: drawn.id,
+                    canvas: self.persisted.entry(layer.id).or_default().clone(),
+                    persist: meta.persist,
+                    buffer: buffer_size(project, info),
+                    follow_preview: meta.resolution.is_none(),
+                    fit,
+                    smooth: meta.filter() == Filter::Smooth,
                 }))
             }
         }

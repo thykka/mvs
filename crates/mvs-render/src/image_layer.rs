@@ -204,24 +204,28 @@ impl Image {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Sampling {
+pub(crate) enum Sampling {
+    /// Smooth (linear, with mipmaps), clamped to the edge.
     Clamp,
+    /// Smooth, mirror-repeated.
     Mirror,
+    /// Nearest texel, clamped to the edge.
+    Nearest,
 }
 
 /// One textured quad.
-struct Quad<'a> {
-    src: &'a wgpu::TextureView,
-    sampler: Sampling,
+pub(crate) struct Quad<'a> {
+    pub src: &'a wgpu::TextureView,
+    pub sampler: Sampling,
     /// Whether `src` holds straight alpha (images) or premultiplied (work
     /// textures).
-    straight: bool,
+    pub straight: bool,
     /// Multiplies the premultiplied result.
-    tint: [f32; 4],
+    pub tint: [f32; 4],
     /// Normalized device coordinates of the top-left and bottom-right corners.
-    ndc: [f32; 4],
+    pub ndc: [f32; 4],
     /// The texture coordinates across the quad.
-    uv: Rect,
+    pub uv: Rect,
 }
 
 #[repr(C)]
@@ -255,6 +259,7 @@ pub struct ImagePipeline {
     blur: wgpu::RenderPipeline,
     clamp: wgpu::Sampler,
     mirror: wgpu::Sampler,
+    nearest: wgpu::Sampler,
 }
 
 impl ImagePipeline {
@@ -330,11 +335,17 @@ impl ImagePipeline {
             blur_layout,
             clamp: sampler("image clamp", wgpu::AddressMode::ClampToEdge),
             mirror: sampler("image mirror", wgpu::AddressMode::MirrorRepeat),
+            nearest: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("image nearest"),
+                address_mode_u: wgpu::AddressMode::ClampToEdge,
+                address_mode_v: wgpu::AddressMode::ClampToEdge,
+                ..Default::default()
+            }),
         }
     }
 
     /// Draws `q` over what `target` already holds, with normal blending.
-    fn quad(
+    pub(crate) fn quad(
         &self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
@@ -354,6 +365,7 @@ impl ImagePipeline {
         let sampler = match q.sampler {
             Sampling::Clamp => &self.clamp,
             Sampling::Mirror => &self.mirror,
+            Sampling::Nearest => &self.nearest,
         };
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("image quad"),

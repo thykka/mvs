@@ -3,9 +3,9 @@
 //!
 //! Drawing is allowed in `draw()` alone, so `update` can be re-simulated
 //! without drawing. Each call appends a [`DrawCmd`] with the shape in the
-//! script's coordinates and the transform that maps them to units (origin at
-//! the canvas center, y down); the renderer (`mvs_render::vector`) draws the
-//! list on the GPU.
+//! script's coordinates and the transform that maps them to buffer pixels
+//! (origin at the buffer's top-left, y down); the renderer
+//! (`mvs_render::vector`) draws the list into the buffer on the GPU.
 //!
 //! The pen (color, stroke, blend, transform stack) starts fresh in every
 //! `draw()`, so a frame never depends on what an earlier one left set.
@@ -57,7 +57,7 @@ pub enum Blend {
     Screen,
 }
 
-/// A 2D affine map from script coordinates to units:
+/// A 2D affine map from script coordinates to buffer pixels:
 /// `x' = a·x + b·y + tx`, `y' = c·x + d·y + ty`, as `[a, b, c, d, tx, ty]`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Xf(pub [f64; 6]);
@@ -127,7 +127,7 @@ pub enum Shape {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Draw {
     pub shape: Shape,
-    /// Script coordinates → units, as `[a, b, c, d, tx, ty]`.
+    /// Script coordinates → buffer pixels, as `[a, b, c, d, tx, ty]`.
     pub xf: [f32; 6],
     pub color: Rgba,
     pub blend: Blend,
@@ -257,8 +257,8 @@ impl Canvas {
     /// Starts a `draw()`: an empty list and a fresh pen. `size` is `W`, `H`.
     pub fn begin(&mut self, origin: Origin, size: [f64; 2]) {
         let base = match origin {
-            Origin::Center => Xf::IDENTITY,
-            Origin::TopLeft => Xf::translate(-size[0] / 2.0, -size[1] / 2.0),
+            Origin::TopLeft => Xf::IDENTITY,
+            Origin::Center => Xf::translate(size[0] / 2.0, size[1] / 2.0),
         };
         self.list.cmds.clear();
         self.pen = Pen::new(base);
@@ -593,7 +593,7 @@ mod tests {
     }
 
     fn drawn(body: &str) -> Vec<DrawCmd> {
-        drawn_with(Origin::Center, body).unwrap().cmds
+        drawn_with(Origin::TopLeft, body).unwrap().cmds
     }
 
     fn only(body: &str) -> Draw {
@@ -776,10 +776,10 @@ mod tests {
             DrawCmd::Draw(d) => Xf(d.xf.map(f64::from)),
             other => panic!("{other:?}"),
         };
-        assert_eq!(xf(&center).apply([0.0, 0.0]), [0.0, 0.0]);
-        // W = 200, H = 100: (0, 0) top-left is (−100, −50) from the center.
-        assert_eq!(xf(&topleft).apply([0.0, 0.0]), [-100.0, -50.0]);
-        assert_eq!(xf(&topleft).apply([100.0, 50.0]), [0.0, 0.0]);
+        assert_eq!(xf(&topleft).apply([0.0, 0.0]), [0.0, 0.0]);
+        // W = 200, H = 100: (0, 0) at the center is buffer pixel (100, 50).
+        assert_eq!(xf(&center).apply([0.0, 0.0]), [100.0, 50.0]);
+        assert_eq!(xf(&center).apply([-100.0, -50.0]), [0.0, 0.0]);
     }
 
     #[test]
@@ -791,7 +791,7 @@ mod tests {
             shared
                 .canvas
                 .borrow_mut()
-                .begin(Origin::Center, [10.0, 10.0]);
+                .begin(Origin::TopLeft, [10.0, 10.0]);
             shared.phase.set(Phase::Draw);
             lua.load(body).exec().unwrap();
             shared.canvas.borrow_mut().finish()

@@ -18,9 +18,12 @@ use mvs_script::draw::{Blend, DrawCmd, DrawList, Shape};
 use wgpu::util::DeviceExt;
 
 use crate::color;
-use crate::compositor::{clear, create_texture};
+use crate::compositor::clear;
 use crate::content::{DrawContext, FillVertex, LAYER_FORMAT, LayerContent, LayerTarget};
+use crate::fit::{Rect, fit_rect};
 use crate::geometry::Affine2;
+use crate::image_layer::{Quad, Sampling};
+use mvs_core::project::Fit;
 
 /// One shape quad, as the vertex shader reads it (`shaders/vector.wgsl`).
 #[repr(C)]
@@ -598,49 +601,149 @@ pub struct DrawId {
     pub serial: u64,
 }
 
-/// A `meta.persist` layer's canvas between frames. It keeps two textures:
-/// the canvas after the latest frame, and before it, so drawing the same
-/// frame again (the preview redraws after a parameter edit) replaces that
-/// frame's drawing instead of adding to it.
+/// A vector layer's buffer (`features/script-drawing.md` → The buffer),
+/// kept between renders. A draw is applied once: rendering again without a
+/// new draw shows the same texture.
+///
+/// With `meta.persist` it keeps two textures: the buffer after the latest
+/// frame, and before it, so drawing the same frame again (the preview
+/// redraws after a parameter edit) replaces that frame's drawing instead of
+/// adding to it. Without, one texture is cleared for every draw.
 #[derive(Default)]
-pub struct PersistCanvas {
-    textures: Option<([wgpu::Texture; 2], [u32; 2])>,
-    /// The texture holding the canvas after `last`.
+pub struct VectorCanvas {
+    textures: Vec<wgpu::Texture>,
+    /// What the textures were made for; a change starts from a clear
+    /// buffer.
+    shape: Option<CanvasShape>,
+    /// The texture holding the buffer after `last`.
     current: usize,
     last: Option<DrawId>,
 }
 
-/// A persisted layer's canvas and the draw to show on it.
-pub struct Persist {
-    pub canvas: Arc<Mutex<PersistCanvas>>,
-    pub id: DrawId,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CanvasShape {
+    size: [u32; 2],
+    mips: u32,
+    persist: bool,
+    linear_blending: bool,
 }
 
-/// A vector-mode script layer's content: its latest draw list.
+/// A vector-mode script layer's content: its latest draw list and where its
+/// buffer goes.
 pub struct Vector {
     pub list: Arc<DrawList>,
-    /// `Some` with `meta.persist`.
-    pub persist: Option<Persist>,
+    pub id: DrawId,
+    pub canvas: Arc<Mutex<VectorCanvas>>,
+    pub persist: bool,
+    /// `W`, `H`: the buffer in script pixels.
+    pub buffer: [u32; 2],
+    /// Render the buffer at the canvas's render size instead of `buffer`
+    /// (`meta.resolution` unset, so the preview scale applies).
+    pub follow_preview: bool,
+    pub fit: Fit,
+    pub smooth: bool,
+}
+
+/// The mip levels a `smooth` buffer of `size` texels needs when shown
+/// `shrink` times smaller: enough that the last is no larger than shown.
+fn mip_count(size: [u32; 2], shrink: f64, smooth: bool) -> u32 {
+    let full = 32 - size[0].max(size[1]).max(1).leading_zeros();
+    if !smooth || !shrink.is_finite() || shrink <= 1.0 {
+        return 1;
+    }
+    (1 + shrink.log2().ceil() as u32).min(full)
 }
 
 impl Vector {
-    fn build(&self, ctx: &DrawContext, target: &LayerTarget) -> Built {
-        let place = Affine2 {
-            a: target.unit,
+    /// The buffer texture's size in texels.
+    fn texture_size(&self, target: &LayerTarget) -> [u32; 2] {
+        if self.follow_preview {
+            target.canvas
+        } else {
+            self.buffer
+        }
+        .map(|v| v.max(1))
+    }
+
+    fn build(&self, ctx: &DrawContext, size: [u32; 2]) -> Built {
+        let [bw, bh] = self.buffer.map(|v| f64::from(v.max(1)));
+        let texel_from_buffer = Affine2 {
+            a: f64::from(size[0]) / bw,
             b: 0.0,
             c: 0.0,
-            d: target.unit,
+            d: f64::from(size[1]) / bh,
             tx: 0.0,
             ty: 0.0,
         };
-        let [ox, oy] = target.texel_from_units(0.0, 0.0);
-        let texel_from_units = Affine2::translate(ox, oy).then_after(&place);
-        build(
-            &self.list,
-            &texel_from_units,
-            target.space.size,
-            ctx.linear_blending,
-        )
+        build(&self.list, &texel_from_buffer, size, ctx.linear_blending)
+    }
+
+    /// Draws the list into the canvas unless it already holds this draw.
+    fn update(
+        &self,
+        ctx: &DrawContext,
+        encoder: &mut wgpu::CommandEncoder,
+        canvas: &mut VectorCanvas,
+        shape: CanvasShape,
+    ) {
+        if canvas.shape != Some(shape) {
+            let count = if shape.persist { 2 } else { 1 };
+            canvas.textures = (0..count)
+                .map(|_| buffer_texture(ctx.device, shape.size, shape.mips))
+                .collect();
+            canvas.shape = Some(shape);
+            canvas.current = 0;
+            canvas.last = None;
+        }
+        let id = self.id;
+        if canvas.last == Some(id) {
+            return;
+        }
+        // The texture the base comes from, if any; the draw goes to the
+        // other one (or the only one).
+        let base = match canvas.last {
+            _ if !shape.persist => None,
+            // The same frame again: start from the buffer before it.
+            Some(l) if l.epoch == id.epoch && l.frame == id.frame => Some(1 - canvas.current),
+            Some(l) if l.epoch == id.epoch => Some(canvas.current),
+            _ => None,
+        };
+        let dst = match (shape.persist, base) {
+            (false, _) => 0,
+            (true, Some(b)) => 1 - b,
+            (true, None) => 1 - canvas.current,
+        };
+        let level0 = mip_view(&canvas.textures[dst], 0);
+        match base {
+            Some(b) => copy(
+                encoder,
+                &canvas.textures[b],
+                &canvas.textures[dst],
+                shape.size,
+            ),
+            None => clear(encoder, &level0),
+        }
+        let built = self.build(ctx, shape.size);
+        ctx.vector.draw(ctx.device, encoder, &level0, &built);
+        for level in 1..shape.mips {
+            let view = mip_view(&canvas.textures[dst], level);
+            clear(encoder, &view);
+            ctx.image.quad(
+                ctx.device,
+                encoder,
+                &view,
+                Quad {
+                    src: &mip_view(&canvas.textures[dst], level - 1),
+                    sampler: Sampling::Clamp,
+                    straight: false,
+                    tint: [1.0; 4],
+                    ndc: [-1.0, 1.0, 1.0, -1.0],
+                    uv: Rect::UNIT,
+                },
+            );
+        }
+        canvas.current = dst;
+        canvas.last = Some(id);
     }
 }
 
@@ -651,56 +754,78 @@ impl LayerContent for Vector {
         encoder: &mut wgpu::CommandEncoder,
         target: &LayerTarget,
     ) {
-        let Some(persist) = &self.persist else {
-            let built = self.build(ctx, target);
-            ctx.vector.draw(ctx.device, encoder, target.view, &built);
-            return;
+        let units = target.canvas.map(|v| f64::from(v) / target.unit);
+        let placement = fit_rect(self.buffer, units, self.fit);
+        let corner0 = target.texel_from_units(placement.dst.x, placement.dst.y);
+        let corner1 = target.texel_from_units(
+            placement.dst.x + placement.dst.w,
+            placement.dst.y + placement.dst.h,
+        );
+        let size = self.texture_size(target);
+        // How many times smaller than its texture the buffer shows.
+        let shown = [
+            (corner1[0] - corner0[0]) / placement.uv.w,
+            (corner1[1] - corner0[1]) / placement.uv.h,
+        ];
+        let shrink = (f64::from(size[0]) / shown[0]).max(f64::from(size[1]) / shown[1]);
+        let shape = CanvasShape {
+            size,
+            mips: mip_count(size, shrink, self.smooth),
+            persist: self.persist,
+            linear_blending: ctx.linear_blending,
         };
-        let mut canvas = persist
-            .canvas
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let size = target.space.size;
-        if canvas.textures.as_ref().is_none_or(|(_, s)| *s != size) {
-            let textures =
-                [0, 1].map(|_| create_texture(ctx.device, "persist", size, LAYER_FORMAT));
-            canvas.textures = Some((textures, size));
-            canvas.last = None;
-        }
-        let id = persist.id;
-        if canvas.last != Some(id) {
-            let base = match canvas.last {
-                // The same frame again: start from the canvas before it.
-                Some(l) if l.epoch == id.epoch && l.frame == id.frame => Some(1 - canvas.current),
-                Some(l) if l.epoch == id.epoch => Some(canvas.current),
-                _ => None,
-            };
-            let dst = match base {
-                Some(b) => 1 - b,
-                None => 1 - canvas.current,
-            };
-            let built = self.build(ctx, target);
-            let Some((textures, _)) = &canvas.textures else {
-                return;
-            };
-            match base {
-                Some(b) => copy(encoder, &textures[b], &textures[dst], size),
-                None => clear(encoder, &textures[dst].create_view(&Default::default())),
-            }
-            let view = textures[dst].create_view(&Default::default());
-            ctx.vector.draw(ctx.device, encoder, &view, &built);
-            canvas.current = dst;
-            canvas.last = Some(id);
-        }
-        if let Some((textures, _)) = &canvas.textures {
-            copy(
-                encoder,
-                &textures[canvas.current],
-                target.view.texture(),
-                size,
-            );
-        }
+        let mut canvas = self.canvas.lock().unwrap_or_else(PoisonError::into_inner);
+        self.update(ctx, encoder, &mut canvas, shape);
+        let src = canvas.textures[canvas.current].create_view(&Default::default());
+        let [x0, y0] = target.ndc_from_texel(corner0);
+        let [x1, y1] = target.ndc_from_texel(corner1);
+        ctx.image.quad(
+            ctx.device,
+            encoder,
+            target.view,
+            Quad {
+                src: &src,
+                sampler: if self.smooth {
+                    Sampling::Clamp
+                } else {
+                    Sampling::Nearest
+                },
+                straight: false,
+                tint: [1.0; 4],
+                ndc: [x0, y0, x1, y1],
+                uv: placement.uv,
+            },
+        );
     }
+}
+
+/// A buffer texture with `mips` levels, drawable and sampleable.
+fn buffer_texture(device: &wgpu::Device, size: [u32; 2], mips: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("vector buffer"),
+        size: wgpu::Extent3d {
+            width: size[0],
+            height: size[1],
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: mips,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: LAYER_FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
+}
+
+fn mip_view(texture: &wgpu::Texture, level: u32) -> wgpu::TextureView {
+    texture.create_view(&wgpu::TextureViewDescriptor {
+        base_mip_level: level,
+        mip_level_count: Some(1),
+        ..Default::default()
+    })
 }
 
 fn copy(

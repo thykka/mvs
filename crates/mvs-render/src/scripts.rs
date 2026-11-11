@@ -18,13 +18,12 @@ use mvs_core::modulation::{AudioFeatures, ModulationState, Reading};
 use mvs_core::project::{Content, Layer, LayerId, Project, SeekChoice};
 use mvs_core::time::{frame_count, frame_time};
 use mvs_script::Options;
-use mvs_script::decl::{Info, Mode, ParamKind, ParamValue, SeekMode, resolve};
+use mvs_script::decl::{Info, ParamKind, ParamValue, SeekMode, resolve};
 use mvs_script::draw::DrawList;
 use mvs_script::script::{FrameInputs, ScriptError, TempoInputs};
 use mvs_script::worker::{Job, Outcome, PREVIEW_WATCHDOG, Reply, Worker};
 
 use crate::pipeline::Scene;
-use crate::units::{PreviewScale, RenderSize};
 use crate::vector::DrawId;
 
 /// Resimulation steps at most this many frames per [`ScriptLayers::step`],
@@ -623,19 +622,18 @@ pub fn script_reading(
     })
 }
 
-/// `W` and `H`: the canvas in units (vector mode), or the buffer size
-/// (pixel mode).
+/// `W` and `H`: the script's buffer in pixels, in both modes:
+/// `meta.resolution`, or the project's output size
+/// (`features/script-drawing.md` → The buffer).
 pub fn canvas_size(project: &Project, info: Option<&Info>) -> [f64; 2] {
-    let out = &project.output;
-    match info.map(|i| (&i.meta.mode, i.meta.resolution)) {
-        Some((Mode::Pixel, Some([w, h]))) => [f64::from(w), f64::from(h)],
-        Some((Mode::Pixel, None)) => [f64::from(out.width), f64::from(out.height)],
-        _ => {
-            let (w, h) =
-                RenderSize::scaled(out.width, out.height, PreviewScale::Full).size_in_units();
-            [w, h]
-        }
-    }
+    let [w, h] = buffer_size(project, info);
+    [f64::from(w), f64::from(h)]
+}
+
+/// The buffer size in pixels: `meta.resolution`, or the output size.
+pub fn buffer_size(project: &Project, info: Option<&Info>) -> [u32; 2] {
+    info.and_then(|i| i.meta.resolution)
+        .unwrap_or([project.output.width.max(1), project.output.height.max(1)])
 }
 
 /// Everything a lifecycle call sees at frame `n`.
