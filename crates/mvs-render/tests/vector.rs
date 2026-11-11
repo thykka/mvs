@@ -169,10 +169,30 @@ fn a_rect_from_the_top_left_to_w_h_minus_one_outlines_the_canvas() {
     for (x, y) in [(0, 0), (63, 0), (0, 35), (63, 35), (32, 0), (0, 18)] {
         assert_eq!(px(&f, x, y), [255, 0, 0, 255], "edge ({x}, {y})");
     }
-    // Inner corners get a little coverage from the shader's derivative-based
-    // edge width, so only pixels away from them are checked.
-    for (x, y) in [(32, 1), (1, 18), (62, 18), (32, 34), (2, 2), (32, 18)] {
+    for (x, y) in [
+        (1, 1),
+        (62, 1),
+        (1, 34),
+        (62, 34),
+        (32, 1),
+        (1, 18),
+        (32, 18),
+    ] {
         assert_eq!(px(&f, x, y)[0], 0, "inside ({x}, {y})");
+    }
+}
+
+#[test]
+fn a_line_thinner_than_a_pixel_shows_wherever_it_falls() {
+    // 10 units is a third of a pixel. Wherever it lands against the GPU's
+    // 2×2 pixel blocks, some of the column is covered (one sample per pixel
+    // overcounts a sliver, so not exactly a third).
+    for y in (300..360).step_by(5) {
+        let f = run(&format!("function draw() boxfill(0, {y}, W, 10) end"), 0);
+        let linear: f64 = (0..36)
+            .map(|row| (f64::from(px(&f, 32, row)[0]) / 255.0).powf(2.2))
+            .sum();
+        assert!((0.15..0.9).contains(&linear), "y = {y}: {linear}");
     }
 }
 

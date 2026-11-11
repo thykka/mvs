@@ -46,10 +46,31 @@ fn vs_main(@builtin(vertex_index) vi: u32, p: Prim) -> VertexOut {
     return out;
 }
 
-fn box_distance(p: vec2<f32>, lo: vec2<f32>, hi: vec2<f32>) -> f32 {
-    let c = (lo + hi) * 0.5;
-    let q = abs(p - c) - (hi - lo) * 0.5;
-    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0);
+// A distance and the direction it changes fastest in (up to sign), in local
+// coordinates.
+struct Dist {
+    d: f32,
+    dir: vec2<f32>,
+}
+
+// `v` as a unit vector, or any unit vector when `v` is zero (where the
+// direction doesn't matter: deep inside a shape).
+fn unit(v: vec2<f32>) -> vec2<f32> {
+    let l = length(v);
+    if (l > 0.0) { return v / l; }
+    return vec2<f32>(1.0, 0.0);
+}
+
+fn box_distance(p: vec2<f32>, lo: vec2<f32>, hi: vec2<f32>) -> Dist {
+    let w = p - (lo + hi) * 0.5;
+    let q = abs(w) - (hi - lo) * 0.5;
+    let outside = max(q, vec2<f32>(0.0));
+    if (outside.x > 0.0 || outside.y > 0.0) {
+        return Dist(length(outside), outside * sign(w) / length(outside));
+    }
+    // Inside: the nearest edge's axis.
+    if (q.x > q.y) { return Dist(q.x, vec2<f32>(1.0, 0.0)); }
+    return Dist(q.y, vec2<f32>(0.0, 1.0));
 }
 
 @fragment
@@ -58,12 +79,15 @@ fn fs_main(v: VertexOut) -> @location(0) vec4<f32> {
     let s = v.shape;
     let half_width = v.extra.x;
     let kind = u32(v.extra.y + 0.5);
-    var d: f32;
+    // Local units per pixel, exact everywhere because the map is affine.
+    let px = dpdx(p);
+    let py = dpdy(p);
+    var r: Dist;
     switch kind {
         // Filled circle: center, radius.
-        case 0u: { d = length(p - s.xy) - s.z; }
+        case 0u: { r = Dist(length(p - s.xy) - s.z, unit(p - s.xy)); }
         // Ring: center, radius; the stroke is centered on the radius.
-        case 1u: { d = abs(length(p - s.xy) - s.z) - half_width; }
+        case 1u: { r = Dist(abs(length(p - s.xy) - s.z) - half_width, unit(p - s.xy)); }
         // Line with round caps: from s.xy to s.zw.
         case 2u: {
             let pa = p - s.xy;
@@ -71,16 +95,25 @@ fn fs_main(v: VertexOut) -> @location(0) vec4<f32> {
             let len2 = dot(ba, ba);
             var h = 0.0;
             if (len2 > 0.0) { h = clamp(dot(pa, ba) / len2, 0.0, 1.0); }
-            d = length(pa - ba * h) - half_width;
+            let off = pa - ba * h;
+            var dir = unit(off);
+            // On the segment itself, across it.
+            if (dot(off, off) == 0.0 && len2 > 0.0) { dir = unit(vec2<f32>(-ba.y, ba.x)); }
+            r = Dist(length(off) - half_width, dir);
         }
         // Filled rectangle: min, max.
-        case 3u: { d = box_distance(p, s.xy, s.zw); }
+        case 3u: { r = box_distance(p, s.xy, s.zw); }
         // Rectangle outline, centered on the edges.
-        default: { d = abs(box_distance(p, s.xy, s.zw)) - half_width; }
+        default: {
+            let b = box_distance(p, s.xy, s.zw);
+            r = Dist(abs(b.d) - half_width, b.dir);
+        }
     }
-    // The distance's change per pixel, so the edge is one pixel wide at any
-    // transform.
-    let per_pixel = max(length(vec2<f32>(dpdx(d), dpdy(d))), 1e-6);
-    let coverage = clamp(0.5 - d / per_pixel, 0.0, 1.0);
+    // How fast the distance changes per pixel, from the shape's own gradient
+    // and the exact map, so the edge is one pixel wide at any transform. The
+    // GPU's dpdx(distance) would mix the 2×2 pixels it's computed over, which
+    // breaks wherever the gradient turns: thin shapes and inner corners.
+    let per_pixel = max(length(vec2<f32>(dot(r.dir, px), dot(r.dir, py))), 1e-6);
+    let coverage = clamp(0.5 - r.d / per_pixel, 0.0, 1.0);
     return v.color * coverage;
 }
