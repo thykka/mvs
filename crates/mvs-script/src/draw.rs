@@ -279,8 +279,13 @@ impl Canvas {
         Ok(())
     }
 
+    /// Appends a shape. A `col` given becomes the current color, as if
+    /// `color(col)` came first (sticky colors).
     fn shape(&mut self, shape: Shape, col: &Value) -> Result<()> {
-        let color = color::from_lua(col)?.unwrap_or(self.pen.color);
+        if let Some(c) = color::from_lua(col)? {
+            self.pen.color = c;
+        }
+        let color = self.pen.color;
         let draw = Draw {
             shape,
             xf: self.pen.xf.to_f32(),
@@ -679,6 +684,28 @@ mod tests {
                 DrawCmd::Fade(0.0),
             ]
         );
+    }
+
+    #[test]
+    fn colors_stick_except_for_cls() {
+        let colors: Vec<Rgba> = drawn(
+            "pset(0, 0) line(0, 0, 1, 1, '#ff0000') circfill(0, 0, 1) \
+             cls('#00ff00') rect(0, 0, 1, 1) boxfill(0, 0, 1, 1, 0x0000ff) box(0, 0, 1, 1) \
+             circ(0, 0, 1) poly({0, 0, 1, 0, 0, 1}, '#ffffff') polyfill({0, 0, 1, 0, 0, 1})",
+        )
+        .into_iter()
+        .filter_map(|c| match c {
+            DrawCmd::Draw(d) => Some(d.color),
+            _ => None,
+        })
+        .collect();
+        let blue = [0.0, 0.0, 1.0, 1.0];
+        assert_eq!(
+            colors,
+            [WHITE, RED, RED, RED, blue, blue, blue, WHITE, WHITE]
+        );
+        // The color stays for the rest of the draw, but the pen starts white
+        // in the next one (`pen_starts_fresh_each_draw`).
     }
 
     #[test]
