@@ -1,11 +1,13 @@
 //! Vector-mode script layers through the frame pipeline, on the GPU
 //! (`features/script-drawing.md` → The buffer, Vector mode): coordinates in
 //! buffer pixels, both origins, `rect` covering its corners, thin shapes,
-//! the buffer's size, fit, filter and preview scale, blending, and
-//! `meta.persist` with `fade`.
+//! the buffer's size, fit, filter and preview scale, blending,
+//! `meta.persist` with `fade`, and images (`load_image`, `image`, sprites
+//! and their hot reload).
 
 mod common;
 
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -24,13 +26,18 @@ static SILENT: AudioData = AudioData {
     decoded: None,
 };
 
-/// One script file, whose text a test can change (a hot reload).
+/// One script file, whose text a test can change (a hot reload), and
+/// optionally its folder.
 #[derive(Default)]
-struct ScriptFile(Mutex<Option<Arc<str>>>);
+struct ScriptFile(Mutex<Option<Arc<str>>>, Option<PathBuf>);
 
 impl ScriptFile {
     fn new(source: &str) -> Self {
-        Self(Mutex::new(Some(source.into())))
+        Self(Mutex::new(Some(source.into())), None)
+    }
+
+    fn in_dir(source: &str, dir: &Path) -> Self {
+        Self(Mutex::new(Some(source.into())), Some(dir.to_path_buf()))
     }
 
     fn save(&self, source: &str) {
@@ -47,6 +54,9 @@ impl MediaSource for ScriptFile {
     }
     fn script(&self, _: &str) -> Option<Arc<str>> {
         self.0.lock().unwrap().clone()
+    }
+    fn script_dir(&self, _: &str) -> Option<PathBuf> {
+        self.1.clone()
     }
 }
 
@@ -75,6 +85,7 @@ fn pipeline(gpu: &Gpu) -> FramePipeline {
     let options = Options {
         jit_off: true,
         cancel: Some(Arc::default()),
+        ..Options::default()
     };
     FramePipeline::new(gpu.device.clone(), gpu.queue.clone())
         .with_scripts(Duration::from_secs(5), options)
@@ -431,4 +442,140 @@ fn rendering_is_deterministic() {
     let a = run(source, 1);
     let b = run(source, 1);
     assert_eq!(hash_bytes(&a.pixels), hash_bytes(&b.pixels));
+}
+
+/// A fresh folder holding `a.png`: 4×2 pixels, the left half red and the
+/// right half blue.
+fn image_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("mvs-vector-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    save_png(&dir.join("a.png"), [255, 0, 0, 255], [0, 0, 255, 255]);
+    dir
+}
+
+/// A 4×2 PNG, `left` in the left half and `right` in the right.
+fn save_png(path: &Path, left: [u8; 4], right: [u8; 4]) {
+    let img = image::RgbaImage::from_fn(4, 2, |x, _| image::Rgba(if x < 2 { left } else { right }));
+    img.save(path).unwrap();
+}
+
+fn is(p: [u8; 4], rgba: [u8; 4]) -> bool {
+    p.iter().zip(rgba).all(|(a, b)| a.abs_diff(b) <= 2)
+}
+
+const RED: [u8; 4] = [255, 0, 0, 255];
+const BLUE: [u8; 4] = [0, 0, 255, 255];
+/// Nothing drawn: the output is composited over black.
+const CLEAR: [u8; 4] = [0, 0, 0, 255];
+
+#[test]
+fn images_draw_at_their_pixels_and_sprites_crop() {
+    let dir = image_dir("pixels");
+    let source = "meta = { filter = 'nearest' }\n\
+        local img = load_image('a.png')\n\
+        local spr = img:sprite(2, 0, 2, 2)\n\
+        function draw()\n\
+          image(img, 10, 5)\n\
+          image(spr, 30, 5)\n\
+          image(img, 40, 20, 8, 4)\n\
+          image(img, 24, 20, -4, 2)\n\
+        end";
+    let gpu = gpu();
+    let media = ScriptFile::in_dir(source, &dir);
+    let p = project();
+    let scene = Scene {
+        project: &p,
+        end: 10.0,
+        media: &media,
+        audio: &SILENT,
+    };
+    let mut pipeline = pipeline(&gpu);
+    pipeline.step(&scene, 0);
+    let f = render(&gpu, &mut pipeline, &scene, 0);
+    assert!(
+        pipeline.script_problems(&p).is_empty(),
+        "{:?}",
+        pipeline.script_problems(&p)
+    );
+    // At its size: 4×2 pixels from (10, 5).
+    for (x, y, want) in [
+        (9, 5, CLEAR),
+        (10, 5, RED),
+        (11, 6, RED),
+        (12, 5, BLUE),
+        (13, 6, BLUE),
+        (14, 5, CLEAR),
+        (10, 7, CLEAR),
+        // The sprite: the blue half alone.
+        (29, 5, CLEAR),
+        (30, 5, BLUE),
+        (31, 6, BLUE),
+        (32, 5, CLEAR),
+        // Stretched to 8×4: 2×2 blocks.
+        (40, 20, RED),
+        (43, 23, RED),
+        (44, 20, BLUE),
+        (47, 23, BLUE),
+        (48, 20, CLEAR),
+        // A negative width flips it, drawn from x = 20 to 24.
+        (20, 20, BLUE),
+        (23, 21, RED),
+        (24, 20, CLEAR),
+    ] {
+        assert!(is(px(&f, x, y), want), "({x}, {y}): {:?}", px(&f, x, y));
+    }
+    assert_eq!(
+        pipeline.script_assets().into_iter().collect::<Vec<_>>(),
+        [dir.join("a.png")]
+    );
+
+    // Saving the image reloads the script, which reads the new file.
+    save_png(&dir.join("a.png"), [0, 255, 0, 255], [0, 255, 0, 255]);
+    pipeline.script_assets_changed(&[dir.join("a.png")]);
+    pipeline.step(&scene, 0);
+    let f = render(&gpu, &mut pipeline, &scene, 0);
+    assert!(is(px(&f, 10, 5), [0, 255, 0, 255]), "{:?}", px(&f, 10, 5));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn images_follow_the_transform_and_blend() {
+    let dir = image_dir("transform");
+    let source = "local img = load_image('a.png')\n\
+        function draw()\n\
+          cls('#ff0000')\n\
+          translate(20, 10) scale(2) rotate(math.pi / 2)\n\
+          blend('add')\n\
+          image(img, 0, 0)\n\
+        end";
+    let gpu = gpu();
+    let media = ScriptFile::in_dir(source, &dir);
+    let p = project();
+    let scene = Scene {
+        project: &p,
+        end: 10.0,
+        media: &media,
+        audio: &SILENT,
+    };
+    let mut pipeline = pipeline(&gpu);
+    pipeline.step(&scene, 0);
+    let f = render(&gpu, &mut pipeline, &scene, 0);
+    assert!(
+        pipeline.script_problems(&p).is_empty(),
+        "{:?}",
+        pipeline.script_problems(&p)
+    );
+    // A quarter turn clockwise then doubled: image x runs down from (20, 10)
+    // and image y runs left, so the image covers x 16..20, y 10..18. Its red
+    // half (y 10..14) adds to the red background; its blue half becomes
+    // magenta.
+    assert!(is(px(&f, 18, 12), RED), "{:?}", px(&f, 18, 12));
+    assert!(
+        is(px(&f, 18, 16), [255, 0, 255, 255]),
+        "{:?}",
+        px(&f, 18, 16)
+    );
+    assert!(is(px(&f, 22, 16), RED), "{:?}", px(&f, 22, 16));
+    let _ = std::fs::remove_dir_all(dir);
 }

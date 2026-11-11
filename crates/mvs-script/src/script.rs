@@ -6,8 +6,9 @@
 //! thread.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use mlua::{Function, Lua, Table, Value};
@@ -142,6 +143,11 @@ pub struct Script {
     shared: Rc<Shared>,
     /// Printed by states replaced since the last [`Script::take_log`].
     log: Vec<String>,
+    /// The asset files the last good version loaded.
+    assets: BTreeSet<PathBuf>,
+    /// The asset files a failed version tried to load, so saving a missing
+    /// one reloads the script.
+    tried: BTreeSet<PathBuf>,
 }
 
 impl Script {
@@ -150,12 +156,43 @@ impl Script {
     pub fn new(seed: u64, options: Options) -> Self {
         Self {
             seed,
-            options,
             rt: None,
             good: None,
             info: Info::default(),
-            shared: Rc::new(Shared::default()),
+            shared: Rc::new(Shared {
+                draw: Rc::new(DrawShared {
+                    cache: options.assets.clone(),
+                    ..DrawShared::default()
+                }),
+                analyzer: RefCell::default(),
+            }),
+            options,
             log: Vec::new(),
+            assets: BTreeSet::new(),
+            tried: BTreeSet::new(),
+        }
+    }
+
+    /// Sets the script's folder, which `load_image` paths are relative to.
+    /// Takes effect at the next load.
+    pub fn set_dir(&mut self, dir: Option<&Path>) {
+        *self.shared.draw.dir.borrow_mut() = dir.map(Path::to_path_buf);
+    }
+
+    /// The asset files the script loads: the running version's, plus any a
+    /// failed newer version tried. The app watches them for hot reload.
+    pub fn assets(&self) -> BTreeSet<PathBuf> {
+        self.assets.union(&self.tried).cloned().collect()
+    }
+
+    /// Records what a chunk run loaded.
+    fn loaded(&mut self, ok: bool) {
+        let loaded = std::mem::take(&mut *self.shared.draw.loaded.borrow_mut());
+        if ok {
+            self.assets = loaded;
+            self.tried.clear();
+        } else {
+            self.tried = loaded;
         }
     }
 
@@ -183,7 +220,9 @@ impl Script {
             .as_ref()
             .or(self.rt.as_ref())
             .expect("either running or just created");
-        let info = run_chunk(rt, &self.shared, name, source)?;
+        let info = run_chunk(rt, &self.shared, name, source);
+        self.loaded(info.is_ok());
+        let info = info?;
         if let Some(rt) = created {
             self.rt = Some(rt);
         }
@@ -202,6 +241,7 @@ impl Script {
             .ok_or_else(|| ScriptError::new("the script hasn't loaded"))?;
         let rt = self.fresh_state()?;
         let info = run_chunk(&rt, &self.shared, &name, &source);
+        self.loaded(info.is_ok());
         if let Some(old) = self.rt.replace(rt) {
             self.log.extend(old.take_log());
         }
@@ -293,6 +333,7 @@ fn run_chunk(
         .into_function()
         .map_err(|e| ScriptError::from_lua(&e))?;
     shared.draw.phase.set(Phase::Load);
+    shared.draw.loaded.borrow_mut().clear();
     chunk
         .call::<()>(())
         .map_err(|e| ScriptError::from_lua(&e))?;
@@ -417,7 +458,7 @@ fn audio_table(lua: &Lua, shared: &Rc<Shared>, inputs: &FrameInputs) -> mlua::Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::draw::DrawCmd;
+    use crate::draw::{DrawCmd, Shape};
 
     fn inputs(frame: u64) -> FrameInputs {
         FrameInputs {
@@ -571,6 +612,137 @@ mod tests {
         i.tempo.beat_phase = 0.5;
         s.update(&i).unwrap();
         assert_eq!(s.take_log(), ["0\t128\t1024\t1024\t0\t120\t0.5"]);
+    }
+
+    /// A script in a fresh folder holding `sheet.png` (8×4) and `sub/a.png`
+    /// (2×2).
+    fn with_images(name: &str, source: &str) -> (Script, PathBuf) {
+        let dir = crate::assets::temp_dir(name);
+        std::fs::write(dir.join("sheet.png"), crate::assets::png([8, 4], [255; 4])).unwrap();
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("sub/a.png"), crate::assets::png([2, 2], [255; 4])).unwrap();
+        let mut s = Script::new(1, Options::default());
+        s.set_dir(Some(&dir));
+        s.load("test.lua", source).unwrap();
+        (s, dir)
+    }
+
+    #[test]
+    fn images_load_at_the_top_level_and_draw() {
+        let (mut s, dir) = with_images(
+            "script-images",
+            "local img = load_image('sheet.png')\n\
+             local spr = img:sprite(4, 0, 4, 2)\n\
+             local tiny = spr:sprite(1, 1, 2, 1)\n\
+             local a = load_image('sub/a.png')\n\
+             print(img.w, img.h, spr.w, spr.h, tiny.w, tostring(a))\n\
+             function draw() image(img, 1, 2) image(tiny, 0, 0, -4, 8) end",
+        );
+        assert_eq!(
+            s.take_log()[0],
+            format!(
+                "8\t4\t4\t2\t2\timage {} (2x2)",
+                dir.join("sub/a.png").display()
+            )
+        );
+        assert_eq!(
+            s.assets(),
+            BTreeSet::from([dir.join("sheet.png"), dir.join("sub/a.png")])
+        );
+        let list = s.draw(&inputs(0)).unwrap();
+        let shapes: Vec<_> = list
+            .cmds
+            .iter()
+            .map(|c| match c {
+                DrawCmd::Draw(d) => match &d.shape {
+                    Shape::Image { src, at, size, .. } => (*src, *at, *size),
+                    other => panic!("{other:?}"),
+                },
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            shapes,
+            [
+                ([0.0, 0.0, 8.0, 4.0], [1.0, 2.0], [8.0, 4.0]),
+                ([5.0, 1.0, 2.0, 1.0], [0.0, 0.0], [-4.0, 8.0]),
+            ]
+        );
+        // A fresh state shares the decode.
+        let cache = s.shared.draw.cache.clone();
+        let decodes = cache.decodes();
+        s.restart().unwrap();
+        assert_eq!(cache.decodes(), decodes);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn image_errors() {
+        let (mut s, dir) = with_images(
+            "script-image-errors",
+            "img = load_image('sheet.png')\n\
+             function init() load_image('sheet.png') end\n\
+             function update() img:sprite(6, 0, 4, 1) end\n\
+             function draw() image(img, 0, 0, 5) end",
+        );
+        for (e, says) in [
+            (
+                s.init(&inputs(0)).unwrap_err(),
+                "test.lua:2: load_image() only works at the script's top level, not in init()",
+            ),
+            (
+                s.update(&inputs(0)).unwrap_err(),
+                "test.lua:3: sprite(6, 0, 4, 1) must lie inside the 8x4 image",
+            ),
+            (
+                s.draw(&inputs(0)).unwrap_err(),
+                "test.lua:4: image() needs both w and h",
+            ),
+        ] {
+            assert!(e.message.starts_with(says), "{e:?}");
+        }
+        for (source, says) in [
+            (
+                "load_image('../x.png')",
+                "test.lua:1: couldn't load image ../x.png: the path can't leave",
+            ),
+            (
+                "load_image('/x.png')",
+                "test.lua:1: couldn't load image /x.png: the path must be relative",
+            ),
+            (
+                "load_image('missing.png')",
+                "test.lua:1: couldn't load image missing.png: ",
+            ),
+            ("function draw() image({}, 0, 0) end", ""),
+        ] {
+            let r = s.load("test.lua", source);
+            if says.is_empty() {
+                let e = s.draw(&inputs(0)).unwrap_err();
+                assert!(
+                    e.message.contains("needs an image from load_image()"),
+                    "{e:?}"
+                );
+            } else {
+                let e = r.unwrap_err();
+                assert!(e.message.starts_with(says), "{source}: {e:?}");
+            }
+        }
+        // The failed version's files are watched too, so saving a missing
+        // one reloads.
+        s.load(
+            "test.lua",
+            "load_image('sheet.png') load_image('missing.png')",
+        )
+        .unwrap_err();
+        assert_eq!(
+            s.assets(),
+            BTreeSet::from([dir.join("sheet.png"), dir.join("missing.png")])
+        );
+        let mut no_dir = Script::new(1, Options::default());
+        let e = no_dir.load("x.lua", "load_image('a.png')").unwrap_err();
+        assert!(e.message.contains("the script has no folder"), "{e:?}");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

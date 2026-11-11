@@ -9,6 +9,8 @@
 //! keeps burning a core until it returns on its own (or the app exits);
 //! [`abandoned`] counts them.
 
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -36,8 +38,13 @@ pub fn abandoned() -> usize {
 /// Work for a worker.
 #[derive(Debug)]
 pub enum Job {
-    /// Loads or hot-reloads a version of the script.
-    Load { name: String, source: String },
+    /// Loads or hot-reloads a version of the script. `dir` is its folder,
+    /// which `load_image` paths are relative to.
+    Load {
+        name: String,
+        source: String,
+        dir: Option<PathBuf>,
+    },
     /// Optionally starts fresh from the last good version and calls
     /// `init()`, then calls `update` for each frame in order. Stops at the
     /// first error.
@@ -63,6 +70,9 @@ pub enum Outcome {
 pub struct Reply {
     pub result: Result<Outcome, ScriptError>,
     pub log: Vec<String>,
+    /// The asset files the script loads ([`Script::assets`]); set after a
+    /// load.
+    pub assets: Option<BTreeSet<PathBuf>>,
 }
 
 /// The call didn't return within the watchdog time.
@@ -156,6 +166,7 @@ impl Worker {
                     return Ok(Reply {
                         result: Err(ScriptError::new("the script's thread stopped")),
                         log: Vec::new(),
+                        assets: None,
                     });
                 }
             }
@@ -192,8 +203,14 @@ impl Drop for Worker {
 fn run(seed: u64, options: Options, jobs: &Receiver<Job>, msgs: &Sender<Msg>) {
     let mut script = Script::new(seed, options);
     while let Ok(job) = jobs.recv() {
+        let mut assets = None;
         let result = match job {
-            Job::Load { name, source } => script.load(&name, &source).cloned().map(Outcome::Loaded),
+            Job::Load { name, source, dir } => {
+                script.set_dir(dir.as_deref());
+                let loaded = script.load(&name, &source).cloned().map(Outcome::Loaded);
+                assets = Some(script.assets());
+                loaded
+            }
             Job::Run {
                 restart,
                 init,
@@ -202,7 +219,12 @@ fn run(seed: u64, options: Options, jobs: &Receiver<Job>, msgs: &Sender<Msg>) {
             Job::Draw(inputs) => script.draw(&inputs).map(Outcome::Drew),
         };
         let log = script.take_log();
-        if msgs.send(Msg::Done(Reply { result, log })).is_err() {
+        let reply = Reply {
+            result,
+            log,
+            assets,
+        };
+        if msgs.send(Msg::Done(reply)).is_err() {
             return;
         }
     }
@@ -249,6 +271,7 @@ mod tests {
         Options {
             jit_off: true,
             cancel: Some(Arc::default()),
+            ..Options::default()
         }
     }
 
@@ -256,6 +279,7 @@ mod tests {
         let job = Job::Load {
             name: "w.lua".into(),
             source: source.into(),
+            dir: None,
         };
         w.call(job, SHORT).unwrap().result
     }

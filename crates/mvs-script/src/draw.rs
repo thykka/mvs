@@ -11,10 +11,14 @@
 //! `draw()`, so a frame never depends on what an earlier one left set.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use mlua::{FromLuaMulti, Lua, Result, Table, Value};
 
+use crate::assets::{AssetCache, ImageAsset, ImageHandle};
 use crate::color::{self, Rgba};
 use crate::decl::Origin;
 
@@ -121,6 +125,14 @@ pub enum Shape {
     Poly { points: Vec<[f32; 2]> },
     /// `poly`: the closed outline.
     PolyLine { points: Vec<[f32; 2]>, width: f32 },
+    /// `image`: the part `src` (`x, y, w, h` in the image's pixels) drawn
+    /// from `at` to `at + size`. A negative size flips it.
+    Image {
+        image: Arc<ImageAsset>,
+        src: [f32; 4],
+        at: [f32; 2],
+        size: [f32; 2],
+    },
 }
 
 /// One shape with its pen.
@@ -207,6 +219,20 @@ impl DrawList {
                             out.push(6);
                             points(out, p);
                             floats(out, &[*width]);
+                        }
+                        Shape::Image {
+                            image,
+                            src,
+                            at,
+                            size,
+                        } => {
+                            out.push(7);
+                            out.extend_from_slice(&image.hash.to_le_bytes());
+                            for v in image.size() {
+                                out.extend_from_slice(&v.to_le_bytes());
+                            }
+                            floats(out, src);
+                            floats(out, &[at[0], at[1], size[0], size[1]]);
                         }
                     }
                 }
@@ -327,11 +353,18 @@ impl Canvas {
     }
 }
 
-/// The phase and the canvas, shared by the drawing functions and the script.
+/// The phase, the canvas and asset loading, shared by the drawing functions
+/// and the script.
 #[derive(Debug, Default)]
 pub struct DrawShared {
     pub phase: Cell<Phase>,
     pub canvas: RefCell<Canvas>,
+    /// The script's folder, which asset paths are relative to; `None` when
+    /// the script has no file (assets can't load).
+    pub dir: RefCell<Option<PathBuf>>,
+    /// The asset files the running chunk tried to load.
+    pub loaded: RefCell<BTreeSet<PathBuf>>,
+    pub cache: AssetCache,
 }
 
 fn pt(x: f64, y: f64) -> [f32; 2] {
@@ -579,7 +612,42 @@ pub fn install(lua: &Lua, shared: &Rc<DrawShared>) -> Result<()> {
         let points = points("polyfill", &t)?;
         c.shape(Shape::Poly { points }, &col)
     })?;
-    Ok(())
+    register(
+        lua,
+        shared,
+        "image",
+        |c, (img, x, y, w, h): (Value, f64, f64, Option<f64>, Option<f64>)| {
+            let handle = match &img {
+                Value::UserData(ud) => ud.borrow::<ImageHandle>().ok(),
+                _ => None,
+            }
+            .ok_or_else(|| {
+                mlua::Error::runtime(format!(
+                    "image() needs an image from load_image(), got a {}",
+                    img.type_name()
+                ))
+            })?;
+            let [sx, sy, sw, sh] = handle.src;
+            let (w, h) = match (w, h) {
+                (None, None) => (sw, sh),
+                (Some(w), Some(h)) => (w, h),
+                _ => {
+                    return Err(mlua::Error::runtime(
+                        "image() needs both w and h, or neither",
+                    ));
+                }
+            };
+            let shape = Shape::Image {
+                image: handle.asset.clone(),
+                src: [sx, sy, sw, sh].map(|v| v as f32),
+                at: pt(x, y),
+                size: pt(w, h),
+            };
+            // Images don't use the color, so they don't set it either.
+            c.shape(shape, &Value::Nil)
+        },
+    )?;
+    crate::assets::install(lua, shared)
 }
 
 #[cfg(test)]

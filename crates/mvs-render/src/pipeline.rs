@@ -9,7 +9,8 @@
 //! and draws every frame in order; the preview steps the frames its tick
 //! plan asks for and draws the last.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -40,6 +41,12 @@ pub trait MediaSource {
     /// A script file's text. A new `Arc` with different text is a new
     /// version: the layer hot-reloads it.
     fn script(&self, stored_path: &str) -> Option<Arc<str>> {
+        let _ = stored_path;
+        None
+    }
+    /// The folder of a script file, which its `load_image` paths are
+    /// relative to. `None`: the script can't load files.
+    fn script_dir(&self, stored_path: &str) -> Option<PathBuf> {
         let _ = stored_path;
         None
     }
@@ -149,6 +156,17 @@ impl FramePipeline {
     /// as a hot reload: the preview draws again.
     pub fn scripts_version(&self) -> u64 {
         self.scripts.version()
+    }
+
+    /// Every asset file a script layer loads, for the app to watch.
+    pub fn script_assets(&self) -> BTreeSet<PathBuf> {
+        self.scripts.assets()
+    }
+
+    /// Asset files changed on disk: the scripts that load them reload in
+    /// place, as when their own file is saved.
+    pub fn script_assets_changed(&mut self, changed: &[PathBuf]) {
+        self.scripts.assets_changed(changed);
     }
 
     /// Every script layer's error, hang or unreadable file, as

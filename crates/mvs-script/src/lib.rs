@@ -6,9 +6,11 @@
 //!   reload, the per-frame globals and errors.
 //! - [`worker`]: a script on its own thread, with the watchdog.
 
+pub mod assets;
 pub mod color;
 pub mod decl;
 pub mod draw;
+pub mod image;
 pub mod sandbox;
 pub mod script;
 pub mod worker;

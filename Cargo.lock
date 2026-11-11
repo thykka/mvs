@@ -1647,6 +1647,7 @@ dependencies = [
 name = "mvs-script"
 version = "0.1.0"
 dependencies = [
+ "image",
  "mlua",
  "mvs-audio",
  "mvs-core",

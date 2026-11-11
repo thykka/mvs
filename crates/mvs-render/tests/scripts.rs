@@ -69,6 +69,7 @@ fn scripts() -> ScriptLayers {
     let options = Options {
         jit_off: true,
         cancel: Some(Arc::default()),
+        ..Options::default()
     };
     ScriptLayers::new(Duration::from_millis(500), options)
 }

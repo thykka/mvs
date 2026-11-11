@@ -7,7 +7,8 @@
 //! the results in layer order, so the workers run in parallel and the order
 //! can't affect the output.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -93,8 +94,11 @@ struct ScriptLayer {
     worker: Option<Worker>,
     seed: u64,
     path: String,
-    /// The version last sent to the worker.
-    sent: Option<Arc<str>>,
+    /// The version last sent to the worker, and the folder it was sent
+    /// with.
+    sent: Option<(Arc<str>, Option<PathBuf>)>,
+    /// The asset files the script loads, as the worker last reported.
+    assets: BTreeSet<PathBuf>,
     view: ScriptView,
     /// The last frame updated; `None` when the next visible frame starts
     /// fresh, per the seek mode.
@@ -118,6 +122,7 @@ impl ScriptLayer {
             seed: layer.seed,
             path: path.to_string(),
             sent: None,
+            assets: BTreeSet::new(),
             view: ScriptView::default(),
             last: None,
             start_as: None,
@@ -236,6 +241,30 @@ impl ScriptLayers {
         any
     }
 
+    /// Every asset file any layer's script loads.
+    pub fn assets(&self) -> BTreeSet<PathBuf> {
+        self.layers
+            .values()
+            .flat_map(|l| l.assets.iter().cloned())
+            .collect()
+    }
+
+    /// Asset files changed on disk: drops them from the cache, and every
+    /// layer that loads one reloads its script in place on the next sync,
+    /// so its top-level loads read the new files
+    /// (`features/script-drawing.md` → Text and images).
+    pub fn assets_changed(&mut self, changed: &[PathBuf]) {
+        if changed.is_empty() {
+            return;
+        }
+        self.options.assets.forget(changed);
+        for l in self.layers.values_mut() {
+            if changed.iter().any(|p| l.assets.contains(p)) {
+                l.sent = None;
+            }
+        }
+    }
+
     /// Starts every layer fresh at its next visible frame, per its seek mode.
     pub fn reset(&mut self) {
         for l in self.layers.values_mut() {
@@ -310,10 +339,10 @@ impl ScriptLayers {
             let Some(source) = source else {
                 continue;
             };
-            let changed = s
-                .sent
-                .as_ref()
-                .is_none_or(|sent| !Arc::ptr_eq(sent, &source) && **sent != *source);
+            let dir = scene.media.script_dir(&content.path);
+            let changed = s.sent.as_ref().is_none_or(|(sent, sent_dir)| {
+                (!Arc::ptr_eq(sent, &source) && **sent != *source) || *sent_dir != dir
+            });
             if !changed {
                 // Includes a hung layer: it waits for a new version.
                 continue;
@@ -333,10 +362,11 @@ impl ScriptLayers {
                 self.serial += 1;
                 s.epoch = self.serial;
             }
-            s.sent = Some(source.clone());
+            s.sent = Some((source.clone(), dir.clone()));
             let job = Job::Load {
                 name: content.path.clone(),
                 source: source.to_string(),
+                dir,
             };
             if let Some(w) = &mut s.worker {
                 w.submit(job);
@@ -347,8 +377,15 @@ impl ScriptLayers {
             let s = self.layers.get_mut(&id).expect("just synced");
             let reply = s.worker.as_mut().map(|w| w.wait(self.watchdog));
             match reply {
-                Some(Ok(Reply { result, log })) => {
+                Some(Ok(Reply {
+                    result,
+                    log,
+                    assets,
+                })) => {
                     s.push_log(log);
+                    if let Some(assets) = assets {
+                        s.assets = assets;
+                    }
                     match result {
                         Ok(Outcome::Loaded(info)) => {
                             s.view.info = Some(info);
@@ -430,7 +467,7 @@ impl ScriptLayers {
             let s = self.layers.get_mut(&id).expect("just stepped");
             let reply = s.worker.as_mut().map(|w| w.wait(self.watchdog));
             match reply {
-                Some(Ok(Reply { result, log })) => {
+                Some(Ok(Reply { result, log, .. })) => {
                     s.push_log(log);
                     match result {
                         Ok(_) => match &mut s.resim {
@@ -488,7 +525,7 @@ impl ScriptLayers {
             let s = self.layers.get_mut(&id).expect("just drawn");
             let reply = s.worker.as_mut().map(|w| w.wait(self.watchdog));
             match reply {
-                Some(Ok(Reply { result, log })) => {
+                Some(Ok(Reply { result, log, .. })) => {
                     s.push_log(log);
                     match result {
                         Ok(Outcome::Drew(list)) => {

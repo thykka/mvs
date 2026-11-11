@@ -4,7 +4,10 @@
 //! Font and script files are small, so they're read on the UI thread when a
 //! layer starts using one. Script files are watched: saving one reads it
 //! again, and the pipeline hot-reloads the new text
-//! (`features/script-runtime.md` → Hot reload).
+//! (`features/script-runtime.md` → Hot reload). So are the files scripts
+//! load (`load_image`), which their workers read themselves: saving one is
+//! reported to the pipeline, which reloads the scripts that use it
+//! (`features/script-drawing.md` → Text and images).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -129,8 +132,12 @@ pub struct ScriptFiles {
     /// The folders watched: editors often save by replacing the file, which
     /// a watch on the file itself would lose.
     watched: BTreeSet<PathBuf>,
-    /// Any change in a watched folder.
-    events: Option<Receiver<()>>,
+    /// The paths of each change in a watched folder.
+    events: Option<Receiver<Vec<PathBuf>>>,
+    /// The files scripts load, as the pipeline reports them.
+    assets: BTreeSet<PathBuf>,
+    /// Those of them changed since the last [`ScriptFiles::take_changed_assets`].
+    changed_assets: BTreeSet<PathBuf>,
 }
 
 impl ScriptFiles {
@@ -140,8 +147,10 @@ impl ScriptFiles {
         let (tx, rx) = channel();
         let watcher = ctx.and_then(|ctx| {
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                if event.is_ok_and(|e| !e.kind.is_access()) {
-                    let _ = tx.send(());
+                if let Ok(e) = event
+                    && !e.kind.is_access()
+                {
+                    let _ = tx.send(e.paths);
                     ctx.request_repaint();
                 }
             })
@@ -154,22 +163,49 @@ impl ScriptFiles {
             events: watcher.as_ref().map(|_| rx),
             watcher,
             watched: BTreeSet::new(),
+            assets: BTreeSet::new(),
+            changed_assets: BTreeSet::new(),
         }
     }
 
     /// Reads the script files `project` uses (and, after a change in a
     /// watched folder, reads them all again) and drops the ones it no longer
-    /// uses. Returns an error message per file that couldn't be read.
-    pub fn sync(&mut self, project: &Project, base_dir: &Path) -> Vec<String> {
-        let changed = self
+    /// uses. `assets` are the files the scripts load: their folders are
+    /// watched too, and their changes kept for
+    /// [`ScriptFiles::take_changed_assets`]. Returns an error message per
+    /// file that couldn't be read.
+    pub fn sync(
+        &mut self,
+        project: &Project,
+        base_dir: &Path,
+        assets: BTreeSet<PathBuf>,
+    ) -> Vec<String> {
+        let events: Vec<PathBuf> = self
             .events
             .as_ref()
-            .is_some_and(|rx| rx.try_iter().count() > 0);
+            .map(|rx| rx.try_iter().flatten().collect())
+            .unwrap_or_default();
+        let changed = !events.is_empty();
+        self.note_changes(assets, &events);
         let errors = self.sync_with(project, base_dir, changed, |path| {
             std::fs::read_to_string(path).map_err(|e| e.to_string())
         });
         self.watch();
         errors
+    }
+
+    /// Keeps the changed paths that are assets.
+    fn note_changes(&mut self, assets: BTreeSet<PathBuf>, changed: &[PathBuf]) {
+        self.assets = assets;
+        let hits = changed.iter().filter(|p| self.assets.contains(*p));
+        self.changed_assets.extend(hits.cloned());
+    }
+
+    /// The asset files changed since the last call.
+    pub fn take_changed_assets(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.changed_assets)
+            .into_iter()
+            .collect()
     }
 
     fn sync_with(
@@ -218,7 +254,7 @@ impl ScriptFiles {
         errors
     }
 
-    /// Watches the folder of every script in use, and only those.
+    /// Watches the folder of every script and asset in use, and only those.
     fn watch(&mut self) {
         let Some(watcher) = &mut self.watcher else {
             return;
@@ -226,7 +262,9 @@ impl ScriptFiles {
         let dirs: BTreeSet<PathBuf> = self
             .entries
             .keys()
-            .filter_map(|p| Path::new(p).parent().map(Path::to_path_buf))
+            .map(Path::new)
+            .chain(self.assets.iter().map(PathBuf::as_path))
+            .filter_map(|p| p.parent().map(Path::to_path_buf))
             .collect();
         for gone in self.watched.difference(&dirs) {
             let _ = watcher.unwatch(gone);
@@ -251,6 +289,15 @@ impl ScriptFiles {
 
     pub fn script(&self, stored: &str) -> Option<Arc<str>> {
         self.entry(stored)?.as_ref().ok().cloned()
+    }
+
+    /// A script's folder, which its `load_image` paths are relative to.
+    pub fn dir(&self, stored: &str) -> Option<PathBuf> {
+        if stored.is_empty() {
+            return None;
+        }
+        let path = media_path::resolve(&self.base_dir, stored);
+        Path::new(&path).parent().map(Path::to_path_buf)
     }
 
     /// Why a script file couldn't be read.
@@ -285,6 +332,10 @@ impl MediaSource for Media<'_> {
 
     fn script(&self, stored_path: &str) -> Option<Arc<str>> {
         self.scripts.script(stored_path)
+    }
+
+    fn script_dir(&self, stored_path: &str) -> Option<PathBuf> {
+        self.scripts.dir(stored_path)
     }
 }
 
@@ -345,6 +396,21 @@ mod tests {
         // Dropped when no layer uses it.
         s.sync_with(&scripts(&["b.lua"]), dir, false, read);
         assert!(s.script("a.lua").is_none());
+        assert_eq!(s.dir("sub/b.lua"), Some(PathBuf::from("/proj/sub")));
+    }
+
+    #[test]
+    fn changed_assets_are_kept_until_taken() {
+        let mut s = ScriptFiles::new(None);
+        let (a, b) = (PathBuf::from("/proj/a.png"), PathBuf::from("/proj/b.png"));
+        let assets = BTreeSet::from([a.clone(), b.clone()]);
+        s.note_changes(assets.clone(), &[a.clone(), PathBuf::from("/proj/x.lua")]);
+        s.note_changes(assets, std::slice::from_ref(&a));
+        assert_eq!(s.take_changed_assets(), [a]);
+        assert!(s.take_changed_assets().is_empty());
+        // No longer an asset: not reported.
+        s.note_changes(BTreeSet::new(), &[b]);
+        assert!(s.take_changed_assets().is_empty());
     }
 
     fn project(fonts: &[&str]) -> Project {

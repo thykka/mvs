@@ -15,6 +15,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use mlua::{FromLuaMulti, HookTriggers, IntoLuaMulti, Lua, LuaOptions, StdLib, Value, VmState};
 use mvs_core::rng::SeededRng;
 
+use crate::assets::AssetCache;
 use crate::{Error, Result};
 
 /// How a [`ScriptRuntime`] is built.
@@ -27,6 +28,9 @@ pub struct Options {
     /// error. Checked every [`CANCEL_CHECK_INSTRUCTIONS`] instructions of
     /// interpreted code only: a hot loop compiled by the JIT doesn't see it.
     pub cancel: Option<Arc<AtomicBool>>,
+    /// Decoded `load_image` files, shared by every state built with a clone
+    /// of these options.
+    pub assets: AssetCache,
 }
 
 /// How often the cancel hook runs, in VM instructions.
@@ -324,6 +328,7 @@ mod tests {
         let options = Options {
             jit_off: true,
             cancel: Some(cancel),
+            ..Options::default()
         };
         let rt = ScriptRuntime::with_options(1, &options).unwrap();
         let err = rt.load("t", "while true do end").unwrap_err();

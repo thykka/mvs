@@ -117,3 +117,62 @@ fn fs_main(v: VertexOut) -> @location(0) vec4<f32> {
     let coverage = clamp(0.5 - r.d / per_pixel, 0.0, 1.0);
     return v.color * coverage;
 }
+
+// Images (`vector::ImagePrim`): a textured quad in the image's local
+// coordinates, anti-aliased at its edges with the same coverage as shapes.
+
+@group(0) @binding(0) var image_texture: texture_2d<f32>;
+@group(0) @binding(1) var image_sampler: sampler;
+
+struct ImagePrim {
+    // [a, b, tx, 0]
+    @location(0) m0: vec4<f32>,
+    // [c, d, ty, 0]
+    @location(1) m1: vec4<f32>,
+    // The quad in local coordinates, with the margin: x0, y0, x1, y1.
+    @location(2) rect: vec4<f32>,
+    // Where the image's corners go: x0, y0, x1, y1 (flipped when x1 < x0).
+    @location(3) dst: vec4<f32>,
+    // The part of the texture shown: u0, v0, u1, v1.
+    @location(4) uv: vec4<f32>,
+}
+
+struct ImageOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) local: vec2<f32>,
+    @location(1) @interpolate(flat) dst: vec4<f32>,
+    @location(2) @interpolate(flat) uv: vec4<f32>,
+}
+
+@vertex
+fn vs_image(@builtin(vertex_index) vi: u32, p: ImagePrim) -> ImageOut {
+    var corners = array<vec2<f32>, 6>(
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 0.0), vec2<f32>(1.0, 1.0),
+        vec2<f32>(0.0, 0.0), vec2<f32>(1.0, 1.0), vec2<f32>(0.0, 1.0),
+    );
+    let local = mix(p.rect.xy, p.rect.zw, corners[vi]);
+    var out: ImageOut;
+    out.pos = vec4<f32>(
+        p.m0.x * local.x + p.m0.y * local.y + p.m0.z,
+        p.m1.x * local.x + p.m1.y * local.y + p.m1.z,
+        0.0,
+        1.0,
+    );
+    out.local = local;
+    out.dst = p.dst;
+    out.uv = p.uv;
+    return out;
+}
+
+@fragment
+fn fs_image(v: ImageOut) -> @location(0) vec4<f32> {
+    let p = v.local;
+    // The margin repeats the edge texels; coverage fades them out.
+    let t = clamp((p - v.dst.xy) / (v.dst.zw - v.dst.xy), vec2<f32>(0.0), vec2<f32>(1.0));
+    // Straight alpha, sRGB-decoded or not by the view (as image layers).
+    let c = textureSample(image_texture, image_sampler, mix(v.uv.xy, v.uv.zw, t));
+    let r = box_distance(p, min(v.dst.xy, v.dst.zw), max(v.dst.xy, v.dst.zw));
+    let per_pixel = max(length(vec2<f32>(dot(r.dir, dpdx(p)), dot(r.dir, dpdy(p)))), 1e-6);
+    let coverage = clamp(0.5 - r.d / per_pixel, 0.0, 1.0);
+    return vec4<f32>(c.rgb * c.a, c.a) * coverage;
+}

@@ -6,24 +6,7 @@
 //! is on, unchanged otherwise, and then premultiplied, which is what the layer
 //! textures hold.
 
-/// The sRGB transfer function, decoded: sRGB-encoded `[0, 1]` → linear.
-pub fn srgb_to_linear(c: f32) -> f32 {
-    if c <= 0.04045 {
-        c / 12.92
-    } else {
-        ((c + 0.055) / 1.055).powf(2.4)
-    }
-}
-
-/// The sRGB transfer function, encoded: linear `[0, 1]` → sRGB-encoded.
-/// Must match `linear_to_srgb` in `shaders/output.wgsl`.
-pub fn linear_to_srgb(c: f32) -> f32 {
-    if c <= 0.003_130_8 {
-        c * 12.92
-    } else {
-        1.055 * c.powf(1.0 / 2.4) - 0.055
-    }
-}
+pub use mvs_core::color::{linear_to_srgb, srgb_to_linear};
 
 /// An sRGB color with straight alpha → the premultiplied value content
 /// writes into a layer texture: linear if `linear_blending`, sRGB-encoded

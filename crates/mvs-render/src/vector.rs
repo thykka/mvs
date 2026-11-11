@@ -5,24 +5,29 @@
 //! GPU, so its math is unit-tested: circles, lines and rectangles become
 //! instanced quads with signed-distance anti-aliasing ([`Prim`]), filled
 //! polygons are tessellated with `lyon`, and `cls` and `fade` become
-//! full-target triangles. Consecutive commands that draw the same way share a
-//! [`Batch`]. [`VectorPipeline`] draws the batches in one pass, in order.
+//! full-target triangles, and images become textured quads ([`ImagePrim`]),
+//! anti-aliased at their edges like shapes. Consecutive commands that draw
+//! the same way (for images, the same image) share a [`Batch`].
+//! [`VectorPipeline`] draws the batches in one pass, in order, and keeps the
+//! images' textures while a draw list holds them.
 //!
 //! [`Vector`] is the layer content. With `meta.persist`, a layer's canvas
 //! lives in a [`PersistCanvas`] between frames.
 
 use std::ops::Range;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
+use mvs_script::assets::ImageAsset;
 use mvs_script::draw::{Blend, DrawCmd, DrawList, Shape};
 use wgpu::util::DeviceExt;
 
 use crate::color;
 use crate::compositor::clear;
+use crate::compositor::texture_entry;
 use crate::content::{DrawContext, FillVertex, LAYER_FORMAT, LayerContent, LayerTarget};
 use crate::fit::{Rect, fit_rect};
 use crate::geometry::Affine2;
-use crate::image_layer::{Quad, Sampling};
+use crate::image_layer::{ImageTexture, Quad, Sampling};
 use mvs_core::project::Fit;
 
 /// One shape quad, as the vertex shader reads it (`shaders/vector.wgsl`).
@@ -62,6 +67,24 @@ impl Prim {
     }
 }
 
+/// One image quad, as `vs_image` reads it (`shaders/vector.wgsl`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ImagePrim {
+    /// `[a, b, tx, 0]` of the local → clip-space map.
+    pub m0: [f32; 4],
+    /// `[c, d, ty, 0]`.
+    pub m1: [f32; 4],
+    /// The quad in local coordinates, with the anti-aliasing margin:
+    /// `x0, y0, x1, y1`.
+    pub rect: [f32; 4],
+    /// Where the image's corners go, in local coordinates: `x0, y0` gets
+    /// `uv`'s first corner, `x1, y1` its second. Flipped when `x1 < x0`.
+    pub dst: [f32; 4],
+    /// The part of the texture shown: `u0, v0, u1, v1`.
+    pub uv: [f32; 4],
+}
+
 /// How a triangle batch blends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TriBlend {
@@ -79,6 +102,20 @@ pub enum BatchKind {
     Shapes(Blend),
     /// Vertices of [`Built::vertices`] (a triangle list).
     Triangles(TriBlend),
+    /// Instances of [`Built::image_prims`], all showing
+    /// `Built::images[image]`.
+    Images { blend: Blend, image: u32 },
+}
+
+impl BatchKind {
+    /// Which of [`Built`]'s buffers the batch's range is in.
+    fn buffer(self) -> u8 {
+        match self {
+            BatchKind::Shapes(_) => 0,
+            BatchKind::Triangles(_) => 1,
+            BatchKind::Images { .. } => 2,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -92,6 +129,9 @@ pub struct Batch {
 pub struct Built {
     pub prims: Vec<Prim>,
     pub vertices: Vec<FillVertex>,
+    pub image_prims: Vec<ImagePrim>,
+    /// The images drawn, each once, in order of first use.
+    pub images: Vec<Arc<ImageAsset>>,
     pub batches: Vec<Batch>,
 }
 
@@ -100,6 +140,7 @@ impl Built {
         let end = match kind {
             BatchKind::Shapes(_) => self.prims.len(),
             BatchKind::Triangles(_) => self.vertices.len(),
+            BatchKind::Images { .. } => self.image_prims.len(),
         } as u32;
         if let Some(last) = self.batches.last_mut()
             && last.kind == kind
@@ -112,13 +153,7 @@ impl Built {
             .batches
             .iter()
             .rev()
-            .find(|b| {
-                matches!(
-                    (b.kind, kind),
-                    (BatchKind::Shapes(_), BatchKind::Shapes(_))
-                        | (BatchKind::Triangles(_), BatchKind::Triangles(_))
-                )
-            })
+            .find(|b| b.kind.buffer() == kind.buffer())
             .map_or(0, |b| b.range.end);
         self.batches.push(Batch {
             kind,
@@ -129,6 +164,21 @@ impl Built {
     fn prim(&mut self, blend: Blend, prim: Prim) {
         self.prims.push(prim);
         self.batch(BatchKind::Shapes(blend));
+    }
+
+    fn image(&mut self, blend: Blend, image: &Arc<ImageAsset>, prim: ImagePrim) {
+        let index = match self.images.iter().position(|i| Arc::ptr_eq(i, image)) {
+            Some(i) => i,
+            None => {
+                self.images.push(image.clone());
+                self.images.len() - 1
+            }
+        };
+        self.image_prims.push(prim);
+        self.batch(BatchKind::Images {
+            blend,
+            image: index as u32,
+        });
     }
 
     fn triangles(&mut self, blend: TriBlend, vertices: impl IntoIterator<Item = FillVertex>) {
@@ -219,7 +269,8 @@ pub fn build(
                 }
                 let clip_from_local = clip_from_texel.then_after(&texel_from_local);
                 let color = color::prepare(d.color.map(|v| v.clamp(0.0, 1.0)), linear_blending);
-                if color[3] <= 0.0 {
+                // Images don't use the color.
+                if color[3] <= 0.0 && !matches!(d.shape, Shape::Image { .. }) {
                     continue;
                 }
                 let shape = Shaper {
@@ -314,6 +365,46 @@ impl Shaper<'_> {
                 }
             }
             Shape::Poly { points } => self.polygon(points),
+            Shape::Image {
+                image,
+                src,
+                at,
+                size,
+            } => self.image(image, *src, *at, *size),
+        }
+    }
+
+    /// An image quad: the part `src` of `image` (in its pixels) from `at`
+    /// to `at + size`, with a texel's margin for the anti-aliased edge.
+    fn image(self, image: &Arc<ImageAsset>, src: [f32; 4], at: [f32; 2], size: [f32; 2]) {
+        let [iw, ih] = image.size().map(|v| v as f32);
+        let dst = [at[0], at[1], at[0] + size[0], at[1] + size[1]];
+        let uv = [
+            src[0] / iw,
+            src[1] / ih,
+            (src[0] + src[2]) / iw,
+            (src[1] + src[3]) / ih,
+        ];
+        if size[0] == 0.0 || size[1] == 0.0 || !(finite(&dst) && finite(&uv)) {
+            return;
+        }
+        let p = self.pixel;
+        let rect = [
+            dst[0].min(dst[2]) - p,
+            dst[1].min(dst[3]) - p,
+            dst[0].max(dst[2]) + p,
+            dst[1].max(dst[3]) + p,
+        ];
+        let m = &self.m;
+        let prim = ImagePrim {
+            m0: [m.a as f32, m.b as f32, m.tx as f32, 0.0],
+            m1: [m.c as f32, m.d as f32, m.ty as f32, 0.0],
+            rect,
+            dst,
+            uv,
+        };
+        if finite(&rect) && finite(&prim.m0) && finite(&prim.m1) {
+            self.out.image(self.blend, image, prim);
         }
     }
 
@@ -464,6 +555,14 @@ const TRI_BLENDS: [TriBlend; 5] = [
 pub struct VectorPipeline {
     shapes: [wgpu::RenderPipeline; 3],
     triangles: [wgpu::RenderPipeline; 5],
+    images: [wgpu::RenderPipeline; 3],
+    image_layout: wgpu::BindGroupLayout,
+    /// Linear with mipmaps, for `meta.filter = "smooth"`.
+    smooth: wgpu::Sampler,
+    /// The full-size level's nearest texel, for `"nearest"`.
+    nearest: wgpu::Sampler,
+    /// Uploaded script images, while a draw list holds them.
+    textures: Mutex<Vec<(Weak<ImageAsset>, Arc<ImageTexture>)>>,
 }
 
 impl VectorPipeline {
@@ -473,18 +572,41 @@ impl VectorPipeline {
             bind_group_layouts: &[],
             immediate_size: 0,
         });
+        let image_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("vector image"),
+            entries: &[
+                texture_entry(0),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+            ],
+        });
+        let with_image = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("vector images"),
+            bind_group_layouts: &[Some(&image_layout)],
+            immediate_size: 0,
+        });
         let vector = device.create_shader_module(wgpu::include_wgsl!("shaders/vector.wgsl"));
         let fill = device.create_shader_module(wgpu::include_wgsl!("shaders/fill.wgsl"));
         let pipeline = |label: &str,
                         shader: &wgpu::ShaderModule,
                         buffer: wgpu::VertexBufferLayout,
-                        blend: Option<wgpu::BlendState>| {
+                        blend: Option<wgpu::BlendState>,
+                        image: bool| {
+            let (vs, fs) = if image {
+                ("vs_image", "fs_image")
+            } else {
+                ("vs_main", "fs_main")
+            };
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
-                layout: Some(&layout),
+                layout: Some(if image { &with_image } else { &layout }),
                 vertex: wgpu::VertexState {
                     module: shader,
-                    entry_point: Some("vs_main"),
+                    entry_point: Some(vs),
                     compilation_options: Default::default(),
                     buffers: &[Some(buffer)],
                 },
@@ -493,7 +615,7 @@ impl VectorPipeline {
                 multisample: wgpu::MultisampleState::default(),
                 fragment: Some(wgpu::FragmentState {
                     module: shader,
-                    entry_point: Some("fs_main"),
+                    entry_point: Some(fs),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: LAYER_FORMAT,
@@ -521,6 +643,7 @@ impl VectorPipeline {
                     &vector,
                     buffer,
                     blend_state(TriBlend::Shape(b)),
+                    false,
                 )
             }),
             triangles: TRI_BLENDS.map(|b| {
@@ -529,18 +652,73 @@ impl VectorPipeline {
                     step_mode: wgpu::VertexStepMode::Vertex,
                     attributes: &fill_attrs,
                 };
-                pipeline("vector triangles", &fill, buffer, blend_state(b))
+                pipeline("vector triangles", &fill, buffer, blend_state(b), false)
             }),
+            images: BLENDS.map(|b| {
+                let buffer = wgpu::VertexBufferLayout {
+                    array_stride: std::mem::size_of::<ImagePrim>() as u64,
+                    step_mode: wgpu::VertexStepMode::Instance,
+                    attributes: &prim_attrs,
+                };
+                pipeline(
+                    "vector images",
+                    &vector,
+                    buffer,
+                    blend_state(TriBlend::Shape(b)),
+                    true,
+                )
+            }),
+            image_layout,
+            smooth: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("vector image smooth"),
+                mag_filter: wgpu::FilterMode::Linear,
+                min_filter: wgpu::FilterMode::Linear,
+                mipmap_filter: wgpu::MipmapFilterMode::Linear,
+                ..Default::default()
+            }),
+            nearest: device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("vector image nearest"),
+                lod_max_clamp: 0.0,
+                ..Default::default()
+            }),
+            textures: Mutex::default(),
         }
     }
 
-    /// Draws `built` over what `view` holds, batch by batch.
+    /// `image`'s texture, uploaded on first use. Textures no draw list holds
+    /// any more are dropped.
+    fn texture(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        image: &Arc<ImageAsset>,
+    ) -> Arc<ImageTexture> {
+        let mut textures = self.textures.lock().unwrap_or_else(PoisonError::into_inner);
+        // Dead entries go first, so a reused address can't match.
+        textures.retain(|(w, _)| w.strong_count() > 0);
+        if let Some((_, t)) = textures
+            .iter()
+            .find(|(w, _)| std::ptr::eq(w.as_ptr(), Arc::as_ptr(image)))
+        {
+            return t.clone();
+        }
+        let t = Arc::new(ImageTexture::new(device, queue, &image.data));
+        textures.push((Arc::downgrade(image), t.clone()));
+        t
+    }
+
+    /// Draws `built` over what `view` holds, batch by batch. Images sample
+    /// smoothly with mipmaps if `smooth`, else the nearest full-size texel.
+    #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
         built: &Built,
+        smooth: bool,
+        linear_blending: bool,
     ) {
         if built.batches.is_empty() {
             return;
@@ -556,6 +734,31 @@ impl VectorPipeline {
         };
         let prims = buffer("vector shapes", bytemuck::cast_slice(&built.prims));
         let vertices = buffer("vector triangles", bytemuck::cast_slice(&built.vertices));
+        let image_prims = buffer("vector images", bytemuck::cast_slice(&built.image_prims));
+        let sampler = if smooth { &self.smooth } else { &self.nearest };
+        let image_groups: Vec<wgpu::BindGroup> = built
+            .images
+            .iter()
+            .map(|image| {
+                let texture = self.texture(device, queue, image);
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("vector image"),
+                    layout: &self.image_layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(
+                                texture.view(linear_blending),
+                            ),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(sampler),
+                        },
+                    ],
+                })
+            })
+            .collect();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("vector"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -582,6 +785,18 @@ impl VectorPipeline {
                     pass.set_pipeline(&self.triangles[i]);
                     pass.set_vertex_buffer(0, vertices.slice(..));
                     pass.draw(batch.range.clone(), 0..1);
+                }
+                (BatchKind::Images { blend, image }, _, _) => {
+                    let (Some(prims), Some(group)) =
+                        (&image_prims, image_groups.get(image as usize))
+                    else {
+                        continue;
+                    };
+                    let i = BLENDS.iter().position(|x| *x == blend).unwrap_or(0);
+                    pass.set_pipeline(&self.images[i]);
+                    pass.set_bind_group(0, group, &[]);
+                    pass.set_vertex_buffer(0, prims.slice(..));
+                    pass.draw(0..6, batch.range.clone());
                 }
                 _ => {}
             }
@@ -724,7 +939,15 @@ impl Vector {
             None => clear(encoder, &level0),
         }
         let built = self.build(ctx, shape.size);
-        ctx.vector.draw(ctx.device, encoder, &level0, &built);
+        ctx.vector.draw(
+            ctx.device,
+            ctx.queue,
+            encoder,
+            &level0,
+            &built,
+            self.smooth,
+            ctx.linear_blending,
+        );
         for level in 1..shape.mips {
             let view = mip_view(&canvas.textures[dst], level);
             clear(encoder, &view);
@@ -873,6 +1096,70 @@ mod tests {
 
     fn built(cmds: Vec<DrawCmd>) -> Built {
         build(&DrawList { cmds }, &place(), SIZE, false)
+    }
+
+    fn asset(name: &str) -> Arc<ImageAsset> {
+        Arc::new(ImageAsset {
+            path: name.into(),
+            data: crate::image::ImageData::new([4, 2], vec![255; 32]).unwrap(),
+            hash: 0,
+        })
+    }
+
+    fn image(image: &Arc<ImageAsset>, src: [f32; 4], at: [f32; 2], size: [f32; 2]) -> Shape {
+        Shape::Image {
+            image: image.clone(),
+            src,
+            at,
+            size,
+        }
+    }
+
+    #[test]
+    fn images_batch_by_image_and_map_their_part() {
+        let (a, b) = (asset("a"), asset("b"));
+        let whole = [0.0, 0.0, 4.0, 2.0];
+        let mut transparent = draw(image(&a, whole, [0.0, 0.0], [4.0, 2.0]), Blend::Normal);
+        if let DrawCmd::Draw(d) = &mut transparent {
+            d.color = [0.0; 4];
+        }
+        let out = built(vec![
+            // The pen's color doesn't matter to an image.
+            transparent,
+            draw(
+                image(&a, [2.0, 0.0, 2.0, 1.0], [10.0, 0.0], [-4.0, 2.0]),
+                Blend::Normal,
+            ),
+            draw(image(&b, whole, [0.0, 0.0], [4.0, 2.0]), Blend::Normal),
+            draw(image(&a, whole, [0.0, 0.0], [4.0, 2.0]), Blend::Add),
+            draw(circle(1.0), Blend::Normal),
+            // Nothing to draw.
+            draw(image(&a, whole, [0.0, 0.0], [0.0, 2.0]), Blend::Normal),
+            draw(image(&a, whole, [f32::NAN, 0.0], [4.0, 2.0]), Blend::Normal),
+        ]);
+        assert_eq!(out.images.len(), 2);
+        assert!(Arc::ptr_eq(&out.images[0], &a) && Arc::ptr_eq(&out.images[1], &b));
+        let kinds: Vec<_> = out
+            .batches
+            .iter()
+            .map(|b| (b.kind, b.range.clone()))
+            .collect();
+        let images = |blend, image| BatchKind::Images { blend, image };
+        assert_eq!(
+            kinds,
+            [
+                (images(Blend::Normal, 0), 0..2),
+                (images(Blend::Normal, 1), 2..3),
+                (images(Blend::Add, 0), 3..4),
+                (BatchKind::Shapes(Blend::Normal), 0..1),
+            ]
+        );
+        // The sprite: the right half's top row, flipped from x = 10 to 6,
+        // with a texel's margin around it.
+        let p = out.image_prims[1];
+        assert_eq!(p.uv, [0.5, 0.0, 1.0, 0.5]);
+        assert_eq!(p.dst, [10.0, 0.0, 6.0, 2.0]);
+        assert_eq!(p.rect, [5.0, -1.0, 11.0, 3.0]);
     }
 
     #[test]

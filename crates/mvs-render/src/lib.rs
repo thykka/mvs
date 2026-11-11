@@ -17,7 +17,6 @@ pub mod fit;
 pub mod frame;
 pub mod geometry;
 pub mod gpu;
-pub mod image;
 pub mod image_layer;
 pub mod pipeline;
 pub mod readback;
@@ -26,6 +25,9 @@ pub mod text;
 pub mod text_layer;
 pub mod units;
 pub mod vector;
+
+/// Image decoding and mips, shared with script workers.
+pub use mvs_script::image;
 
 pub use compositor::{Compositor, FrameSettings, LayerInput};
 pub use pipeline::{FramePipeline, MediaSource, Scene};

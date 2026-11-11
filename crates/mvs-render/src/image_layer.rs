@@ -79,7 +79,7 @@ impl ImageTexture {
         }
     }
 
-    fn view(&self, linear_blending: bool) -> &wgpu::TextureView {
+    pub(crate) fn view(&self, linear_blending: bool) -> &wgpu::TextureView {
         if linear_blending {
             &self.srgb
         } else {

@@ -375,8 +375,17 @@ impl App {
     fn sync_media(&mut self, rs: Option<&RenderState>) {
         let errors = self.fonts.sync(self.doc.project(), &self.base_dir);
         self.messages.extend(errors);
-        let errors = self.scripts.sync(self.doc.project(), &self.base_dir);
+        let assets = self.preview.as_ref().map(|p| p.pipeline.script_assets());
+        let errors = self.scripts.sync(
+            self.doc.project(),
+            &self.base_dir,
+            assets.unwrap_or_default(),
+        );
         self.messages.extend(errors);
+        let changed = self.scripts.take_changed_assets();
+        if let Some(preview) = &mut self.preview {
+            preview.pipeline.script_assets_changed(&changed);
+        }
         self.images.sync(self.doc.project(), &self.base_dir);
         if let Some(rs) = rs {
             let errors = self.images.poll(&rs.device, &rs.queue);

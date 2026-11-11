@@ -12,6 +12,25 @@ pub fn parse_hex(s: &str) -> Option<[f32; 4]> {
     Some([byte(0)?, byte(2)?, byte(4)?, a].map(|b| f32::from(b) / 255.0))
 }
 
+/// The sRGB transfer function, decoded: sRGB-encoded `[0, 1]` → linear.
+pub fn srgb_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// The sRGB transfer function, encoded: linear `[0, 1]` → sRGB-encoded.
+/// Must match `linear_to_srgb` in `mvs-render`'s `shaders/output.wgsl`.
+pub fn linear_to_srgb(c: f32) -> f32 {
+    if c <= 0.003_130_8 {
+        c * 12.92
+    } else {
+        1.055 * c.powf(1.0 / 2.4) - 0.055
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

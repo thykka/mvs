@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::ops::Range;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use mvs_core::media_path;
@@ -29,6 +29,9 @@ pub struct LoadedMedia {
     images: BTreeMap<String, Arc<ImageTexture>>,
     fonts: BTreeMap<String, Arc<Vec<u8>>>,
     scripts: BTreeMap<String, Arc<str>>,
+    /// Each script's folder: its workers load its assets from there
+    /// themselves, as it runs.
+    script_dirs: BTreeMap<String, PathBuf>,
 }
 
 impl LoadedMedia {
@@ -46,6 +49,7 @@ impl LoadedMedia {
         let mut images = BTreeMap::new();
         let mut fonts = BTreeMap::new();
         let mut scripts = BTreeMap::new();
+        let mut script_dirs = BTreeMap::new();
         for layer in &project.layers {
             match &layer.content {
                 Content::Image(img) if !img.path.is_empty() && !images.contains_key(&img.path) => {
@@ -68,6 +72,9 @@ impl LoadedMedia {
                     let text = std::fs::read_to_string(&file)
                         .map_err(|e| format!("couldn't read the script {file}: {e}"))?;
                     scripts.insert(s.path.clone(), Arc::from(text));
+                    if let Some(dir) = Path::new(&file).parent() {
+                        script_dirs.insert(s.path.clone(), dir.to_path_buf());
+                    }
                 }
                 _ => {}
             }
@@ -75,6 +82,7 @@ impl LoadedMedia {
         let mut media = Self::from_data(device, queue, images);
         media.fonts = fonts;
         media.scripts = scripts;
+        media.script_dirs = script_dirs;
         Ok(media)
     }
 
@@ -92,6 +100,7 @@ impl LoadedMedia {
             images,
             fonts: BTreeMap::new(),
             scripts: BTreeMap::new(),
+            script_dirs: BTreeMap::new(),
         }
     }
 
@@ -112,6 +121,10 @@ impl MediaSource for LoadedMedia {
 
     fn script(&self, stored_path: &str) -> Option<Arc<str>> {
         self.scripts.get(stored_path).cloned()
+    }
+
+    fn script_dir(&self, stored_path: &str) -> Option<PathBuf> {
+        self.script_dirs.get(stored_path).cloned()
     }
 }
 

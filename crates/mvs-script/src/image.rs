@@ -1,12 +1,13 @@
 //! Image data on the CPU (`features/compositor.md` → Image layer): decoding
 //! PNG and JPEG and building the mip chain. Decoding is slow for big images,
-//! so the app does it on a background thread and uploads the result with
-//! [`crate::image_layer::ImageTexture`].
+//! so the app does it on a background thread for image layers, and a script's
+//! worker does it for `load_image` (`crate::assets`). The renderer uploads
+//! the result with `mvs_render::image_layer::ImageTexture`.
 
 use std::path::Path;
 use std::sync::OnceLock;
 
-use crate::color::{linear_to_srgb, srgb_to_linear};
+use mvs_core::color::{linear_to_srgb, srgb_to_linear};
 
 /// An RGBA8 image (sRGB-encoded, straight alpha) with its full mip chain.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,6 +58,19 @@ impl ImageData {
 pub fn decode(path: &Path) -> Result<ImageData, String> {
     let img = ::image::ImageReader::open(path)
         .map_err(|e| e.to_string())?
+        .with_guessed_format()
+        .map_err(|e| e.to_string())?
+        .decode()
+        .map_err(|e| e.to_string())?
+        .into_rgba8();
+    let size = [img.width(), img.height()];
+    ImageData::new(size, img.into_raw()).ok_or_else(|| "the image is empty".to_string())
+}
+
+/// Decodes a PNG or JPEG file already read into memory, and builds its mip
+/// chain.
+pub fn decode_bytes(bytes: &[u8]) -> Result<ImageData, String> {
+    let img = ::image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(|e| e.to_string())?
         .decode()
