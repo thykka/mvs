@@ -8,8 +8,6 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
-- Text in scripts on Windows: `load_font("Arial")` finding the installed family, and a font file saved in an editor reloading the layer (checked on Linux only, where the cloud box has few installed fonts).
-- Script text's look at large sizes and under rotation in the app (the GPU tests check placement and size, not appearance).
 - Images in scripts on Windows: a script's `load_image` file saved in an editor reloads the layer (the folder watch and event paths were only exercised on Linux, in tests without a watcher).
 
 ## In progress
@@ -23,6 +21,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Known issues
 
+- Script text: `load_font(family, {weight = …})` with a weight the installed family doesn't have can draw in Inter instead of the family's nearest weight (seen on Windows, 2026-11-11; cause not yet found). Fine for the MVP.
 - Pixel mode isn't built (Next up), but `meta.mode = "pixel"` is accepted and draws through vector mode's buffer: the same pixel coordinates, but anti-aliased, without `pget`, `peek`, `poke`, `pal` or edges, and nearest-filtered by default.
 - Script runtime: the preview waits for every script each tick, so a slow script slows the UI (`script-runtime.md` → Implementation notes, Workers). Fine for the MVP unless it shows in practice.
 
