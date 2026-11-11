@@ -18,7 +18,7 @@ meta = {
   mode = "pixel",                    -- "vector" (default) | "pixel"
   resolution = {480, 270},           -- the buffer in pixels, both modes; default = project size
   fit = "stretch",                   -- buffer on the canvas: "stretch" (default) | "contain" | "cover"
-  filter = "nearest",                -- buffer scaling, both modes: "nearest" (default) | "smooth"
+  filter = "nearest",                -- buffer scaling, both modes: "nearest" | "smooth" (default: smooth in vector mode, nearest in pixel mode)
   seek = "reset",                    -- "reset" (default) | "resimulate"
   origin = "topleft",                -- "topleft" (default) | "center"
   edges = "wrap",                    -- pixel mode: "wrap" (default) | "clip"

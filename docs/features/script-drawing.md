@@ -16,11 +16,14 @@ A small drawing API in the spirit of PICO-8, where the same calls work in both m
 - **Coordinates are the buffer's pixels, 1:1.** `W`, `H` = `meta.resolution`. Stroke widths, font sizes and image sizes are in buffer pixels too. Script coordinates never depend on canvas units (`compositor.md`).
 - **The buffer is then placed on the canvas** like an image layer's image (`compositor.md` → Image layer), in the layer texture, before the layer transform:
   - **`meta.fit`** (default `"stretch"`), with the image layer's meaning: `"stretch"` fills the canvas exactly, ignoring the aspect ratio; `"contain"` shows the whole buffer with transparent bars; `"cover"` fills the canvas and crops the overflow.
-  - **`meta.filter`** (default `"nearest"`) scales it, in both modes: `"nearest"` keeps buffer pixels as sharp blocks, `"smooth"` interpolates.
+  - **`meta.filter`** scales it, in both modes: `"nearest"` keeps buffer pixels as sharp blocks, `"smooth"` interpolates. The default is `"smooth"` in vector mode, whose shapes are already anti-aliased, and `"nearest"` in pixel mode, whose point is crisp pixels. A buffer shrunk with `"smooth"` uses mipmaps, like image layers.
+  - The filter applies only to this step, buffer → layer texture. Compositing the layer under its transform always samples smoothly (`compositor.md`), whatever the filter.
   - With `meta.resolution` unset, the buffer matches the canvas, so fit and filter change nothing.
 - **Small buffers are cheap.** A 320×180 buffer costs a 320×180 texture or array, however large the project is.
 - **Sprites:** a script drawn at its own pixel size on a larger canvas uses `contain` and a layer scale, the same as an image layer added at its native size (`layer-list-inspector.md`).
-- **Preview scale doesn't change the buffer**, so the preview shows what export renders. _(Open: with `meta.resolution` unset, a vector buffer could follow the preview size instead, which keeps Half and Quarter previews cheap at a slightly different look. Pixel mode always keeps its size, because its contents are script state.)_
+- **Preview scale:** with `meta.resolution` unset, a **vector** buffer renders at the preview size (Half preview: half the width and height), so the GPU shades fewer pixels. The script doesn't see it: `W`, `H` and all coordinates stay in project pixels, and the draw list is mapped onto the smaller texture. The Lua side costs the same at any preview scale. A change of preview scale clears a `meta.persist` buffer, because its texture changes size.
+  - An explicit `meta.resolution` keeps its size at every preview scale, so a low-resolution look shows the same in preview and export.
+  - Pixel mode always keeps its size, because its contents are script state.
 - **Content outside the buffer is never drawn.** Turning the layer's clip toggle off keeps what's in the buffer whole under the layer transform, but nothing outside the buffer exists. Before this change, vector shapes past the canvas edge showed with clipping off.
 
 ### Coordinates and colors
