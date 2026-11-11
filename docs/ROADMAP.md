@@ -75,6 +75,8 @@ Unscheduled ideas, roughly from least to most effort:
 - Text layer letter spacing that can be changed and animated
 - UI for project-wide settings (decided so far: [spec](features/layer-list-inspector.md#later-project-settings))
 - Multi-select in the layer list, with batch editing of the selected layers' parameters; picking layers on the canvas
+- A tile fit mode for image and script layers, like a repeating CSS background: copies fill the visible area, with their scale set separately from the layer transform (which today would shrink the whole tiled field). Open: whether the tiled area can be limited instead of always covering the canvas
+- A sprite model for image and script layers: today a sprite is `contain`-fitted into a canvas-sized layer texture and scaled back down to its own size, so a small sprite costs a full layer texture, and `blur_extend` and `mirror_extend` fill out to the canvas's aspect ratio, which means nothing for a sprite. Decide too whether fill-the-frame modes should fill the visible frame after the layer transform rather than the layer texture
 - Effect layers: apply one or more effects to everything composited below, like an adjustment layer in Photoshop
 - Animated text (typewriter, per-letter motion)
 - Envelopes drawn over time: a curve on the timeline for a modulator's amount, and for the other modulatable parameters. The user wants to refine a spec before it's built; it overlaps Phase 3's keyframed parameters
