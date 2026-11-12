@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-11-11_
+_Last updated: 2026-11-12_
 
 ## Done
 
@@ -9,6 +9,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 ## Not yet checked
 
 - Images in scripts on Windows: a script's `load_image` file saved in an editor reloads the layer (the folder watch and event paths were only exercised on Linux, in tests without a watcher).
+- Pixel mode on Windows and the target PC: a 480×270 particle and feedback sketch at 60 fps, and that the JIT now being on (`script-drawing.md` → Implementation notes) changes nothing visible in existing scripts.
 
 ## In progress
 
@@ -16,15 +17,14 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-1. MVP implementation in ROADMAP order. Next is the pixel mode API, whose drawing goes in the `TODO(script)` spot in `mvs_render::pipeline::FramePipeline::content_for`.
+1. MVP implementation in ROADMAP order. Next is the script library folder (`script-runtime.md`).
 2. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, the layer panel's width and split, and the loop scrub toggle and length) and the unsaved-changes prompt on close (also before Open replaces a dirty project). The `*` in the title is done.
 
 ## Known issues
 
 - Script text: `load_font(family, {weight = …})` with a weight the installed family doesn't have can draw in Inter instead of the family's nearest weight (seen on Windows, 2026-11-11; cause not yet found). Fine for the MVP.
-- Pixel mode isn't built (Next up), but `meta.mode = "pixel"` is accepted and draws through vector mode's buffer: the same pixel coordinates, but anti-aliased, without `pget`, `peek`, `poke`, `pal` or edges, and nearest-filtered by default.
 - Script runtime: the preview waits for every script each tick, so a slow script slows the UI (`script-runtime.md` → Implementation notes, Workers). Fine for the MVP unless it shows in practice.
 
 ## Open questions
 
-- None.
+- The preview doesn't set the watchdog's count hook, because it measured 65 % slower on compiled loops (`script-runtime.md` → Workers, 2026-11-10). That was measured while the JIT was in fact off. With it on, pixel-mode loops ran at about the same speed with and without the hook (2026-11-12). Worth measuring again before deciding whether the preview should use it, so a hung interpreted loop could stop.

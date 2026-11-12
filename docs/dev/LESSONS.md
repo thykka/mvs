@@ -176,3 +176,15 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-11 (`script/text-images-design`)
 - What happened: pushing a branch whose only commit changed `.md` files ran the full Tier 1 (the pre-commit hook had skipped correctly). `xtask ci --skip-if-docs-only` finds the branch's changes with `git merge-base HEAD origin/main`, but `origin/main` was the container's stale 7867e9c (its reflog: the clone's `fetch --depth 50`), while the branch had been cut from a newer `main` (ecf8818). In the shallow clone the two shared no history, so `git merge-base` failed, `branch_changes` returned `None`, and the skip fell through to running the tier. Same root as the "stale local `main` in a shallow clone" entry, in a different place: the hook, not the merge flow.
 - Status: open
+
+### workflow: assumed a library default without checking it
+- Count: 1
+- Seen: 2026-11-12 (`script/pixel-mode`)
+- What happened: the sandbox was written assuming LuaJIT compiles by default, and opened the `jit` library only to turn the compiler off in tests. But LuaJIT only turns its compiler on when that library is opened, so every script ran in the interpreter from the start, and the speed figures and the count-hook measurement in the docs were taken that way. It showed up when a pixel-mode loop ran 30–50× slower than expected. The fix opens `jit` and then removes it, and a test checks the compiler is on.
+- Status: open
+
+### workflow: restored files kept old timestamps, so cargo ran a stale build
+- Count: 1
+- Seen: 2026-11-12 (`script/pixel-mode`)
+- What happened: to commit in scoped steps, the agent saved the finished files with `tar`, stashed, and extracted them back between commits. `tar` restores modification times, so `xtask/src/main.rs` (edited at 23:54) looked older than the xtask binary the previous commit's hook had built (00:09). Cargo judged the binary fresh and the hook ran the old guardrail #17 without the new allowlist entry, refusing the commit. Touching the extracted files fixed it. Restore files with `cp` (which sets a new time), or `touch` them after `tar xf`. The agent also ran `cargo xtask check` by hand while diagnosing, then the hook ran it again with no code change in between.
+- Status: open
