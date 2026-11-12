@@ -41,6 +41,8 @@ pub struct ScriptRuntime {
     pub(crate) lua: Lua,
     log: Rc<RefCell<Vec<String>>>,
     rng: Rc<RefCell<SeededRng>>,
+    /// LuaJIT's compiler is on.
+    jit_on: bool,
 }
 
 impl ScriptRuntime {
@@ -49,15 +51,16 @@ impl ScriptRuntime {
     }
 
     pub fn with_options(seed: u64, options: &Options) -> Result<Self> {
-        let mut libs = StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::BIT;
-        if options.jit_off {
-            libs |= StdLib::JIT;
-        }
+        // Opening `jit` is what turns LuaJIT's compiler on; without it,
+        // everything runs in the interpreter. The module itself is then
+        // removed.
+        let libs = StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::BIT | StdLib::JIT;
         let lua = Lua::new_with(libs, LuaOptions::default())?;
         if options.jit_off {
             lua.load("jit.off(); jit.flush()").exec()?;
-            lua.globals().set("jit", Value::Nil)?;
         }
+        let jit_on: bool = lua.load("return (jit.status())").eval()?;
+        lua.globals().set("jit", Value::Nil)?;
         if let Some(cancel) = &options.cancel {
             let cancel = cancel.clone();
             let every = HookTriggers::new().every_nth_instruction(CANCEL_CHECK_INSTRUCTIONS);
@@ -72,7 +75,12 @@ impl ScriptRuntime {
         let log = Rc::new(RefCell::new(Vec::new()));
         let rng = Rc::new(RefCell::new(SeededRng::new(seed)));
         install_sandbox(&lua, rng.clone(), log.clone())?;
-        Ok(Self { lua, log, rng })
+        Ok(Self {
+            lua,
+            log,
+            rng,
+            jit_on,
+        })
     }
 
     /// Runs a script chunk. `name` appears in error messages.
@@ -99,6 +107,11 @@ impl ScriptRuntime {
     /// Restarts `math.random` and `rnd` from `seed`.
     pub fn reseed(&self, seed: u64) {
         *self.rng.borrow_mut() = SeededRng::new(seed);
+    }
+
+    /// Whether LuaJIT's compiler is on ([`Options::jit_off`] turns it off).
+    pub fn jit_on(&self) -> bool {
+        self.jit_on
     }
 
     /// Takes the lines printed by the script since the last call.
@@ -241,6 +254,16 @@ mod tests {
                 assert_eq!(ty, "nil", "{name} should be unavailable");
             }
         }
+    }
+
+    #[test]
+    fn the_jit_compiles_unless_turned_off() {
+        assert!(ScriptRuntime::new(1).unwrap().jit_on());
+        let off = Options {
+            jit_off: true,
+            ..Options::default()
+        };
+        assert!(!ScriptRuntime::with_options(1, &off).unwrap().jit_on());
     }
 
     #[test]
