@@ -27,7 +27,7 @@ local pixel = false -- a pixel-mode draw() is running
 local buf -- uint32_t*: the colors, or the palette in palette mode
 local idx -- uint8_t*: the indices, in palette mode
 local W, H, N = 1, 1, 1
-local wrap = true
+local wrap = false
 local palette = false
 local ox, oy = 0, 0
 local cur = 0 -- the current color: packed 0xAARRGGBB, or an index
@@ -316,24 +316,30 @@ function api.pset(x, y, c)
   put(x, y, col(c))
 end
 
-function api.pget(x, y)
+-- The color as 0xrrggbb, or with `alpha`, as rgb() returns it (so it
+-- round-trips through pset); the index in palette mode. Outside the buffer
+-- (clip): 0, or transparent.
+function api.pget(x, y, alpha)
   if not pixel then
-    return V.pget(x, y)
+    return V.pget(x, y, alpha)
   end
   x, y = cx(x, "pget", 1), cy(y, "pget", 2)
   if wrap then
     x, y = x % W, y % H
   end
-  if not (x >= 0 and x < W and y >= 0 and y < H) then
-    return palette and 0 or TAG
-  end
-  local i = y * W + x
+  local inside = x >= 0 and x < W and y >= 0 and y < H
   if palette then
-    return idx[i]
+    return inside and idx[y * W + x] or 0
   end
-  local v = buf[i]
+  if not inside then
+    return alpha and TAG or 0
+  end
+  local v = buf[y * W + x]
   local rgb = v % 16777216
-  return TAG + rgb * 256 + (v - rgb) / 16777216
+  if alpha then
+    return TAG + rgb * 256 + (v - rgb) / 16777216
+  end
+  return rgb
 end
 
 function api.peek(i)

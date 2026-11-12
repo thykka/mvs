@@ -89,19 +89,23 @@ fn pset_lights_one_pixel_in_each_color_form() {
 }
 
 #[test]
-fn pget_returns_a_color_that_round_trips() {
+fn pget_returns_rgb_or_with_alpha_a_color_that_round_trips() {
     let mut s = script(
-        "edges = 'clip'",
+        "",
         "function draw()
            pset(1, 1, rgb(0.2, 0.4, 0.6, 0.8))
-           local c = pget(1, 1)
+           local c = pget(1, 1, true)
            pset(2, 1, c)
-           print(c == rgb(0.2, 0.4, 0.6, 0.8), pget(-1, 0) == rgb(0, 0, 0, 0), pget(5, 5))
+           pset(3, 1, pget(1, 1))
+           print(c == rgb(0.2, 0.4, 0.6, 0.8), pget(1, 1) == 0x336699, pget(-1, 0), pget(-1, 0, true) == rgb(0, 0, 0, 0))
          end",
     );
     let p = draw(&mut s, 0).unwrap();
     assert_eq!(at(&p, 1, 1), at(&p, 2, 1));
-    assert_eq!(s.take_log(), [format!("true\ttrue\t{}", 4_294_967_296u64)]);
+    assert_eq!(at(&p, 1, 1), 0xcc33_6699);
+    // Without alpha, the copy is opaque.
+    assert_eq!(at(&p, 3, 1), 0xff33_6699);
+    assert_eq!(s.take_log(), ["true\ttrue\t0\ttrue"]);
 }
 
 #[test]
@@ -199,7 +203,10 @@ fn polygons_fill_pixel_centers() {
 
 #[test]
 fn wrap_reappears_on_the_opposite_side_and_clip_cuts_off() {
-    let wrapped = frame("", "rectfill(14, 6, 17, 9) pset(-1, -1, '#ff0000')");
+    let wrapped = frame(
+        "edges = 'wrap'",
+        "rectfill(14, 6, 17, 9) pset(-1, -1, '#ff0000')",
+    );
     assert_eq!(
         ascii(&wrapped),
         [
@@ -214,10 +221,11 @@ fn wrap_reappears_on_the_opposite_side_and_clip_cuts_off() {
         ]
     );
     assert_eq!(at(&wrapped, 15, 7), RED);
-    let clipped = frame("edges = 'clip'", "rectfill(14, 6, 17, 9) pset(-1, -1)");
+    // Clip is the default.
+    let clipped = frame("", "rectfill(14, 6, 17, 9) pset(-1, -1)");
     assert_eq!(lit(&clipped), 4);
     // A circle across the right edge.
-    let p = frame("", "circfill(15, 4, 2)");
+    let p = frame("edges = 'wrap'", "circfill(15, 4, 2)");
     assert_eq!(at(&p, 1, 4), WHITE);
     assert_eq!(at(&p, 0, 4), WHITE);
     let p = frame("edges = 'clip'", "circfill(15, 4, 2)");
@@ -275,7 +283,7 @@ fn any_coordinates_are_safe_and_quick() {
 #[test]
 fn peek_and_poke_count_rows_from_the_top_left() {
     let mut s = script(
-        "origin = 'center'",
+        "origin = 'center', edges = 'wrap'",
         "function draw()
            poke(W + 2, 0xff00ff00)
            poke(-1, 0xffff0000)
@@ -483,7 +491,7 @@ fn images_copy_their_pixels() {
     s.load(
         "t.lua",
         &format!(
-            "meta = {{ mode = 'pixel', resolution = {{{W}, {H}}} }}
+            "meta = {{ mode = 'pixel', resolution = {{{W}, {H}}}, edges = 'wrap' }}
              local img = load_image('i.png')
              function draw()
                if frame == 0 then image(img, 1, 1) end
@@ -526,4 +534,21 @@ fn the_frame_is_hashed() {
     };
     assert_ne!(bytes(&a), bytes(&b));
     assert_eq!(bytes(&a).len(), 1 + 8 + (W * H * 4) as usize);
+}
+
+#[test]
+fn poke_of_peek_changes_nothing() {
+    for (meta, col) in [("", "rgb(0.2, 0.4, 0.6, 0.5)"), ("palette = true", "9")] {
+        let mut s = script(
+            meta,
+            &format!(
+                "function draw()
+                   if frame == 0 then pset(1, 1, {col})
+                   else for i = 0, W * H - 1 do poke(i, peek(i)) end end
+                 end"
+            ),
+        );
+        let before = draw(&mut s, 0).unwrap();
+        assert_eq!(draw(&mut s, 1).unwrap(), before, "{meta}");
+    }
 }

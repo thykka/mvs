@@ -56,8 +56,8 @@ pub enum Fit {
 /// `meta.edges`: pixel-mode access outside the buffer.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Edges {
-    #[default]
     Wrap,
+    #[default]
     Clip,
 }
 
@@ -286,8 +286,8 @@ pub fn parse_meta(value: Value) -> Result<Meta, String> {
             }
             "edges" => {
                 meta.edges = match word(&["wrap", "clip"])?.as_str() {
-                    "clip" => Edges::Clip,
-                    _ => Edges::Wrap,
+                    "wrap" => Edges::Wrap,
+                    _ => Edges::Clip,
                 }
             }
             "persist" => meta.persist = flag()?,
@@ -579,7 +579,7 @@ mod tests {
     fn meta_fields() {
         let i = info(
             r#"meta = { name = "P", mode = "pixel", resolution = {480, 270}, filter = "smooth",
-                fit = "cover", seek = "resimulate", origin = "center", edges = "clip", persist = true,
+                fit = "cover", seek = "resimulate", origin = "center", edges = "wrap", persist = true,
                 palette = true }"#,
         )
         .unwrap();
@@ -593,7 +593,7 @@ mod tests {
                 fit: Fit::Cover,
                 seek: SeekMode::Resimulate,
                 origin: Origin::Center,
-                edges: Edges::Clip,
+                edges: Edges::Wrap,
                 persist: true,
                 palette: true,
             }
