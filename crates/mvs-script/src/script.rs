@@ -931,6 +931,7 @@ mod tests {
         let e = no_dir.load("x.lua", "load_font('/a.ttf')").unwrap_err();
         assert!(e.message.contains("must be relative"), "{e:?}");
         no_dir.load("x.lua", "load_font('Inter Variable')").unwrap();
+        no_dir.load("x.lua", "load_font('Inter')").unwrap();
         assert!(no_dir.take_log().is_empty());
         let _ = std::fs::remove_dir_all(dir);
     }

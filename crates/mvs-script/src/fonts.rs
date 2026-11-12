@@ -373,12 +373,17 @@ impl Shaper {
     }
 
     /// The base database's name for the family `name`, if it has it
-    /// ([`PIXEL_FAMILY`] included).
+    /// ([`PIXEL_FAMILY`] included). `"Inter"` is the bundled Inter, whose
+    /// family is named "Inter Variable", unless a family is named exactly
+    /// that.
     pub fn family(&self, name: &str) -> Option<String> {
         if name.eq_ignore_ascii_case(PIXEL_FAMILY) {
             return Some(PIXEL_FAMILY.into());
         }
-        find_family(self.base_db(), name)
+        find_family(self.base_db(), name).or_else(|| {
+            name.eq_ignore_ascii_case("Inter")
+                .then(|| INTER_FAMILY.into())
+        })
     }
 
     fn system(&mut self, font: &ScriptFont) -> &mut System {
@@ -600,6 +605,7 @@ mod tests {
             shaper.family("quanta strike mono").as_deref(),
             Some(PIXEL_FAMILY)
         );
+        assert_eq!(shaper.family("inter").as_deref(), Some(INTER_FAMILY));
     }
 
     #[test]
