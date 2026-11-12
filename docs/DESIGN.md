@@ -79,8 +79,8 @@ The model leaves room for later layer types (video clips) and keyframed paramete
   - **Vector mode** draws GPU-batched, instanced primitives: lines, shapes, polylines, sprites, images, text, blend modes and transforms. It stays fast at full resolution.
   - **Pixel mode** draws into a CPU framebuffer, PICO-8 style:
     - `pget`/`pset`, plus `peek`/`poke` by buffer index
-    - an edge mode for out-of-range access: wrap (default) or clip. Out-of-range access is never an error.
-    - software-drawn primitives (`line`, `circfill`, `rectfill`, `image`…), and TTF text without smoothing
+    - an edge mode for out-of-range access: clip (default) or wrap. Out-of-range access is never an error.
+    - software-drawn primitives (`line`, `circfill`, `rectfill`, `image`…), and TTF text without smoothing, in a bundled pixel font (Quanta Strike Mono) by default
     - a per-layer resolution, scaled up with nearest or smooth filtering
     - an optional palette (indexed colors with palette swapping)
     - read access to the previous frame

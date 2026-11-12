@@ -123,7 +123,7 @@ _Designed 2026-11-11. Built in both modes (pixel mode's text and images under Pi
 
 ### Pixel mode
 
-- The buffer is a LuaJIT FFI array (`uint32_t[W*H]`, or `uint8_t` in palette mode) held privately by the runtime.
+- The buffer is a block of memory Rust owns (`uint32_t` colors, or `uint8_t` indices and a palette in palette mode), which the pixel API's Lua code writes through LuaJIT's FFI, held privately by the runtime.
 - All pixel-mode calls (`pset`, `line`, `circfill`, `peek`…) are written **in Lua** on top of the buffer, with the edge mode applied, so LuaJIT compiles them along with user code, which is fast.
 - The **`ffi` module itself is not exposed**, and neither is the buffer object (sandbox #4 still holds).
 - **The buffer persists between frames.** `cls()` clears it, so "previous frame" access is simply not clearing.
@@ -152,7 +152,7 @@ _Designed 2026-11-11. Built in both modes (pixel mode's text and images under Pi
 ## Guardrails and tests
 
 Implement these before the feature code:
-- **#17 Contained unsafe:** `cargo xtask check` fails if `#[allow(unsafe_code)]` appears anywhere outside an allowlist in `xtask` (initially only the pixel-buffer module).
+- **#17 Contained unsafe:** `cargo xtask check` fails if `#[allow(unsafe_code)]` appears anywhere outside an allowlist in `xtask` (only the pixel-buffer module, `crates/mvs-script/src/pixel_buffer.rs`).
 - **#6 Example scripts** cover both modes. Draw lists and pixel buffers are hashed for determinism.
 - **Unit tests (our code only):**
   - Lua rasterizers (line endpoints and pixel counts, `circfill` symmetry)
