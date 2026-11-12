@@ -65,6 +65,7 @@ Each phase begins with a short design interview, and its results are written int
 ## Future ideas
 
 Unscheduled ideas, roughly from least to most effort:
+- A vector line font for scripts, from the user's PICO-8 line font (gist.github.com/thykka/6fba27b1eafa36c8ecda9cd529a0bf37): glyphs drawn as strokes, neat at many sizes but without every glyph. It would get its own calls rather than `load_font`, `font` and `text`
 - Color helpers for scripts: `r, g, b, a = to_rgb(col)`, `h, s, v, a = to_hsv(col)`, and adjustments such as `brightness(col, factor)`, `saturation(col, factor)` and `hue(col, shift)`
 - Document the implemented features in README.md, with sections on keyboard shortcuts and command-line arguments
 - Optional nearest-neighbour filtering per layer (for pixel art)
