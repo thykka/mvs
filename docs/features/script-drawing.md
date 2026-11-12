@@ -4,7 +4,7 @@ _Roadmap: Phase 1 / `script`: vector mode API, pixel mode API (palette, previous
 
 ## Goal
 
-A small drawing API in the spirit of PICO-8, where the same calls work in both modes. Vector mode is fast and anti-aliased at full resolution. Pixel mode gives direct pixel access. No script can crash the app.
+A small drawing API in the spirit of PICO-8, where the same calls work in both modes. Vector mode is fast and anti-aliased at full resolution. Pixel mode gives direct pixel access. No script can crash the app. The scripting reference, `docs/scripting/API.md`, gathers this spec's calls with `script-runtime.md`'s declarations and globals; a change to the API updates it too.
 
 ## Behavior
 

@@ -174,8 +174,8 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Then: CLAUDE.md rule "In desktop sessions, run `git fetch`, `git rebase` and `git push` as separate plain commands…", approved by the user 2026-11-12.
 
 ### environment: desktop sandbox refuses writes to `.git/config`
-- Count: 1
-- Seen: 2026-11-12 (merging `docs/roadmap-post-mvp`)
+- Count: 2
+- Seen: 2026-11-12 (merging `docs/roadmap-post-mvp`, then `docs/lessons-desktop-merge`)
 - What happened: `git branch -D docs/roadmap-post-mvp` deleted the branch but printed "could not lock config file .git/config" and "update of config-file failed". Branch deletion also removes a `branch.<name>` section from the config. The branch had no such section (`grep` found none afterwards), so nothing was left behind. The cause is likely the Bash sandbox denying writes to `.git/config`, though the repo folder is writable (not confirmed). Git commands that write the config (`branch -D`, `branch -m`, `push -u`, `config`) may fail or warn the same way in desktop sessions.
 - Status: open
 

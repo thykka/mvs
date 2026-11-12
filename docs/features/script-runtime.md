@@ -4,7 +4,7 @@ _Roadmap: Phase 1 / `script`: Lua runtime; Phase 4: library and per-project copi
 
 ## Goal
 
-Lua scripts are the main creative tool. They're quick to iterate on (hot reload, clear errors), safe to run (a hang or error never takes down the app), and deterministic. The drawing API is in `script-drawing.md`.
+Lua scripts are the main creative tool. They're quick to iterate on (hot reload, clear errors), safe to run (a hang or error never takes down the app), and deterministic. The drawing API is in `script-drawing.md`. For scripting, `docs/scripting/API.md` gathers both into one reference; a change to the API here or there updates it too.
 
 ## Behavior
 

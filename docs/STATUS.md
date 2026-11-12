@@ -8,6 +8,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
+- The Lua API reference, `docs/scripting/API.md` (gathered 2026-11-12): the user's review and edits.
 - Images in scripts on Windows: a script's `load_image` file saved in an editor reloads the layer (the folder watch and event paths were only exercised on Linux, in tests without a watcher).
 - Pixel mode on the target PC: a 480×270 particle and feedback sketch at 60 fps. Tried on Windows and Mac by the user (2026-11-12): drawing, `pget`/`peek`/`poke` and existing scripts work.
 - Pixel mode's default font (Quanta Strike Mono at 10) and the strike choice by size, on Windows.
@@ -18,7 +19,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-1. MVP implementation in ROADMAP order. Next is the Lua API reference, `docs/scripting/API.md`. The script library, LuaLS definitions and example scripts moved out of the MVP (2026-11-12).
+1. MVP implementation in ROADMAP order. Next is copy and paste in the UI. The script library, LuaLS definitions and example scripts moved out of the MVP (2026-11-12).
 2. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, the layer panel's width and split, and the loop scrub toggle and length) and the unsaved-changes prompt on close (also before Open replaces a dirty project). The `*` in the title is done.
 
 ## Known issues
