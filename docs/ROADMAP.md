@@ -37,9 +37,7 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `script`: sticky colors, script asset loading (shared cache, top-level loads, asset hot reload) and images in scripts (`load_image`, `image`, `img:sprite`), vector mode ([spec](features/script-drawing.md#text-and-images))
 - [x] `script`: text in scripts (`load_font`, `font`, `text`, `text_size`), vector mode, on the previous item's loading and textured quads ([spec](features/script-drawing.md#text-and-images))
 - [x] `script`: pixel mode API (palette, previous frame) ([spec](features/script-drawing.md))
-- [ ] `script`: library folder, per-project copies, "update from library" ([spec](features/script-runtime.md))
-- [ ] `script`: generated LuaLS definitions and `docs/scripting/API.md` ([spec](features/script-runtime.md))
-- [ ] `script`: example scripts (spectrum bars, oscilloscope, pixel-mode particles and feedback)
+- [ ] `script`: one Lua API reference, `docs/scripting/API.md`, so scripting needs one doc instead of `script-runtime.md` and `script-drawing.md` side by side. Gathered from the two specs: the script's top-level declarations (`meta`, params), lifecycle and globals, then the API calls, with separate sections for what only applies in vector mode or only in pixel mode. The user then reviews and edits it
 - [ ] `ui`: copy and paste: select and copy error and log messages, and copy and paste in text fields
 - [x] `layers`: separate Scale X and Scale Y in the layer transform, with a toggle that links them (scale Y follows scale X), so images can be flipped and scale animated without keeping the aspect ratio
 - [x] `audio`: keep working when another app takes the audio device (opening OBS Studio while mvs runs stops the preview updating or the playhead moving; see STATUS → Known issues)
@@ -58,6 +56,9 @@ Each phase begins with a short design interview, and its results are written int
 
 ## Phase 4: Later
 
+- [ ] `script`: script library and per-project copies. Moved out of the MVP (2026-11-12): projects work without it, so the design waits until the MVP has been used on real projects. The draft in `script-runtime.md` → Library and project copies needs redesign first. Open questions: what the library is for (your own reusable sketches, starters shipped with mvs, or both); where a project lives (today a new project saves next to its audio, with no save dialog, so the "project dir" is the music folder); and what one script is, since its assets must sit in its own folder (`script-drawing.md` → Text and images), which a flat `<project>/scripts/` doesn't allow
+- [ ] `script`: generated LuaLS definitions (`scripting/mvs.d.lua`) and the generated reference section of `docs/scripting/API.md` ([spec](features/script-runtime.md))
+- [ ] `script`: example scripts (spectrum bars, oscilloscope, pixel-mode particles and feedback)
 - [ ] Adaptive preview resolution
 - [ ] Tempo map (BPM changes over time)
 - [ ] Beat detection (for DJ mixes)

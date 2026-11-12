@@ -1,6 +1,6 @@
 # Script runtime
 
-_Roadmap: Phase 1 / `script`: Lua runtime, library and per-project copies, generated LuaLS definitions and API.md_
+_Roadmap: Phase 1 / `script`: Lua runtime; Phase 4: library and per-project copies, generated LuaLS definitions_
 
 ## Goal
 
@@ -95,6 +95,8 @@ function draw() end        -- drawing only
 
 ### Library and project copies
 
+_Post-MVP draft (ROADMAP Phase 4, 2026-11-12); needs redesign before it's built. A flat `scripts/` folder conflicts with assets living in the script's own folder._
+
 - The **library folder** is set in app settings, defaulting to `Documents/mvs/library`.
 - Adding a script layer from the library **copies** the file into `<project dir>/scripts/<name>.lua` (with a unique name). The layer references the copy, and records the library source path plus the content hash at copy time.
 - Hot reload watches the **project copy**, which is the file you edit.
@@ -102,6 +104,8 @@ function draw() end        -- drawing only
 - **"Save to library"** copies the project version back into the library, asking before overwriting.
 
 ### Generated API definitions and docs
+
+_Post-MVP (ROADMAP Phase 4, 2026-11-12). The MVP has a `docs/scripting/API.md` gathered from this spec and `script-drawing.md` instead._
 
 - Every Rust function exposed to Lua is registered with metadata: name, parameters, return values and a doc string.
 - `cargo xtask gen-api` generates:
