@@ -171,6 +171,7 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Then the pre-push hook's Tier 1 failed: the GPU tests (`mvs-export --test determinism`) found no adapter ("metal found no adapters"). The app itself runs on this Mac, so the sandbox likely hides the GPU from wgpu (not confirmed: running the test outside the sandbox was refused by auto mode). So in a sandboxed macOS desktop session, the agent can't push; the user pushes from their own terminal.
 - Status: resolved → `sandbox.excludedCommands: ["git push *"]` in the user's `.claude/settings.local.json` on the Mac (gitignored), added with the user's approval 2026-11-11: a plain `git push …` and its pre-push hook run outside the sandbox, still through the permission flow. Don't chain it with `cd` or redirects, or it stays sandboxed.
 - Second time: the merge flow ran as one command, `cd … && git fetch origin main && git rebase origin/main && git push origin <branch>:main`, so the exclusion didn't apply and the fetch failed with the same 403. Re-running it with `github.com` in `allowed_domains` worked (a docs-only push skips Tier 1, so the missing GPU didn't matter). Run fetch, rebase and push as separate plain commands, with no `cd`.
+- Then: CLAUDE.md rule "In desktop sessions, run `git fetch`, `git rebase` and `git push` as separate plain commands…", approved by the user 2026-11-12.
 
 ### environment: desktop sandbox refuses writes to `.git/config`
 - Count: 1
