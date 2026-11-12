@@ -174,10 +174,11 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Then: CLAUDE.md rule "In desktop sessions, run `git fetch`, `git rebase` and `git push` as separate plain commands…", approved by the user 2026-11-12.
 
 ### environment: desktop sandbox refuses writes to `.git/config`
-- Count: 2
-- Seen: 2026-11-12 (merging `docs/roadmap-post-mvp`, then `docs/lessons-desktop-merge`)
+- Count: 3
+- Seen: 2026-11-12 (merging `docs/roadmap-post-mvp`, `docs/lessons-desktop-merge`, then `docs/lua-api-reference`)
 - What happened: `git branch -D docs/roadmap-post-mvp` deleted the branch but printed "could not lock config file .git/config" and "update of config-file failed". Branch deletion also removes a `branch.<name>` section from the config. The branch had no such section (`grep` found none afterwards), so nothing was left behind. The cause is likely the Bash sandbox denying writes to `.git/config`, though the repo folder is writable (not confirmed). Git commands that write the config (`branch -D`, `branch -m`, `push -u`, `config`) may fail or warn the same way in desktop sessions.
-- Status: open
+- Third time, a correction: the agent again reported "nothing left behind" without checking. `git config --local --get-regexp '^branch\.'` afterwards showed `branch.docs/lua-api-reference.vscode-merge-base origin/main`, a setting VS Code adds to branches it sees, so the section stayed in the config after the branch was gone. Harmless, but stale; the user removes it with `git config --local --remove-section branch.<name>`, since the sandbox can't write the file. Any branch with an upstream or VS Code setting leaves a section this way. After `git branch -D` in a desktop session, check that command's output before saying nothing was left behind, and give the user the removal command if a section is there.
+- Status: open; a WORKFLOW note was proposed (2026-11-12) and not yet answered.
 
 ### guardrails: docs-only push ran Tier 1 in a shallow clone
 - Count: 1
