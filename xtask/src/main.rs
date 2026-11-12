@@ -10,9 +10,12 @@ use std::time::{Duration, Instant};
 
 /// Guardrail #17: the only files allowed to contain `#[allow(unsafe_code)]`,
 /// relative to the workspace root, with `/` separators. Each entry needs a
-/// `// SAFETY:` comment at its unsafe code. The pixel-buffer module goes here
-/// when it's written (features/script-drawing.md).
-const UNSAFE_ALLOWLIST: &[&str] = &[];
+/// `// SAFETY:` comment at its unsafe code.
+const UNSAFE_ALLOWLIST: &[&str] = &[
+    // Pixel mode's buffer and the `ffi`-enabled Lua state
+    // (features/script-drawing.md → Pixel mode).
+    "crates/mvs-script/src/pixel_buffer.rs",
+];
 
 /// Guardrail #11: test execution time budgets. Compilation is excluded.
 const TIER0_TEST_BUDGET: Duration = Duration::from_secs(30);

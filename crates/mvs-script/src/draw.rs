@@ -165,10 +165,27 @@ pub enum DrawCmd {
     Draw(Draw),
 }
 
+/// A pixel-mode buffer as drawn: straight-alpha sRGB, `B, G, R, A` bytes per
+/// pixel, rows top to bottom.
+#[derive(Clone, PartialEq)]
+pub struct Pixels {
+    pub size: [u32; 2],
+    pub bgra: Vec<u8>,
+}
+
+impl std::fmt::Debug for Pixels {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Pixels({}×{})", self.size[0], self.size[1])
+    }
+}
+
 /// What one `draw()` call drew.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DrawList {
     pub cmds: Vec<DrawCmd>,
+    /// In pixel mode, the buffer after the draw; it replaces the whole
+    /// canvas, and `cmds` is empty.
+    pub pixels: Option<Arc<Pixels>>,
 }
 
 impl DrawList {
@@ -183,6 +200,13 @@ impl DrawList {
             out.extend_from_slice(&(p.len() as u64).to_le_bytes());
             p.iter().for_each(|p| floats(out, p));
         };
+        if let Some(p) = &self.pixels {
+            out.push(9);
+            for v in p.size {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            out.extend_from_slice(&p.bgra);
+        }
         for cmd in &self.cmds {
             match cmd {
                 DrawCmd::Clear(c) => {
@@ -407,6 +431,8 @@ pub struct DrawShared {
     pub cache: AssetCache,
     /// Lays out text, for the worker's life.
     pub shaper: RefCell<Shaper>,
+    /// Pixel mode's buffer (`crate::pixel`).
+    pub pixels: RefCell<crate::pixel::PixelState>,
 }
 
 impl DrawShared {
@@ -424,7 +450,11 @@ impl DrawShared {
 
     /// Lays out `text` in the pen's font and size: the current pen's in
     /// `draw()`, a fresh pen's (Inter, 16) elsewhere.
-    fn layout(&self, name: &str, text: &mlua::LuaString) -> Result<crate::fonts::Layout> {
+    pub(crate) fn layout_text(
+        &self,
+        name: &str,
+        text: &mlua::LuaString,
+    ) -> Result<crate::fonts::Layout> {
         let bytes = text.as_bytes();
         if bytes.len() > MAX_TEXT_BYTES {
             return Err(mlua::Error::runtime(format!(
@@ -440,6 +470,11 @@ impl DrawShared {
             (ScriptFont::default(), DEFAULT_FONT_SIZE)
         };
         Ok(self.shaper.borrow_mut().layout(&font, size as f32, &text))
+    }
+
+    /// The pen's font size, in buffer pixels.
+    pub(crate) fn pen_size(&self) -> f64 {
+        self.canvas.borrow().pen.size
     }
 }
 
@@ -608,11 +643,17 @@ pub fn install(lua: &Lua, shared: &Rc<DrawShared>) -> Result<()> {
         let (min, max) = inclusive(x, y, x, y);
         c.fill_box(min, max, &col)
     })?;
-    register(lua, shared, "pget", |_, _: mlua::MultiValue| {
-        Err::<(), _>(mlua::Error::runtime(
-            "pget() reads pixels, so it only works in pixel mode",
-        ))
-    })?;
+    for (name, what) in [
+        ("pget", "pget() reads pixels"),
+        ("peek", "peek() reads the pixel buffer"),
+        ("poke", "poke() writes the pixel buffer"),
+        ("pal", "pal() sets the palette"),
+    ] {
+        let message = format!("{what}, so it only works in pixel mode");
+        register(lua, shared, name, move |_, _: mlua::MultiValue| {
+            Err::<(), _>(mlua::Error::runtime(message.clone()))
+        })?;
+    }
     register(
         lua,
         shared,
@@ -772,7 +813,7 @@ fn install_text(lua: &Lua, shared: &Rc<DrawShared>) -> Result<()> {
     let text = lua.create_function(
         move |_, (text, x, y, col): (mlua::LuaString, f64, f64, Value)| {
             s.check_draw("text")?;
-            let layout = s.layout("text", &text)?;
+            let layout = s.layout_text("text", &text)?;
             let mut c = s.canvas.borrow_mut();
             let size = c.pen.size as f32;
             let [w, h] = layout.size;
@@ -795,7 +836,7 @@ fn install_text(lua: &Lua, shared: &Rc<DrawShared>) -> Result<()> {
     lua.globals().set("text", text)?;
     let s = shared.clone();
     let text_size = lua.create_function(move |_, text: mlua::LuaString| {
-        let [w, h] = s.layout("text_size", &text)?.size;
+        let [w, h] = s.layout_text("text_size", &text)?.size;
         Ok((f64::from(w), f64::from(h)))
     })?;
     lua.globals().set("text_size", text_size)

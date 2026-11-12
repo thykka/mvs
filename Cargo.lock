@@ -1653,6 +1653,7 @@ dependencies = [
  "mvs-audio",
  "mvs-core",
  "serde_json",
+ "swash",
  "wuff",
 ]
 

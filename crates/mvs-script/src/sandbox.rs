@@ -1,7 +1,9 @@
 //! The Lua sandbox (guardrail #4), which makes scripts deterministic by
 //! construction:
 //! - Libraries that can see the outside world aren't loaded: `os`, `io`,
-//!   `package`/`require`, `debug`, `ffi`, `jit`.
+//!   `package`/`require`, `debug`, `jit`. `ffi` is loaded but taken out of
+//!   the globals at once; only the pixel API's chunk gets it, from the
+//!   registry ([`FFI_KEY`]).
 //! - `dofile` and `loadfile` are removed; `load` and `loadstring` accept
 //!   source text only, and `string.dump` is removed, so no bytecode gets in.
 //! - `math.random`, `math.randomseed` and `rnd` use a per-state seeded RNG.
@@ -12,7 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use mlua::{FromLuaMulti, HookTriggers, IntoLuaMulti, Lua, LuaOptions, StdLib, Value, VmState};
+use mlua::{FromLuaMulti, HookTriggers, IntoLuaMulti, Lua, StdLib, Value, VmState};
 use mvs_core::rng::SeededRng;
 
 use crate::assets::AssetCache;
@@ -32,6 +34,9 @@ pub struct Options {
     /// of these options.
     pub assets: AssetCache,
 }
+
+/// Where the `ffi` module is kept, out of scripts' reach.
+pub(crate) const FFI_KEY: &str = "mvs.ffi";
 
 /// How often the cancel hook runs, in VM instructions.
 pub const CANCEL_CHECK_INSTRUCTIONS: u32 = 100_000;
@@ -55,7 +60,10 @@ impl ScriptRuntime {
         // everything runs in the interpreter. The module itself is then
         // removed.
         let libs = StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::BIT | StdLib::JIT;
-        let lua = Lua::new_with(libs, LuaOptions::default())?;
+        let lua = crate::pixel_buffer::lua_with_ffi(libs);
+        let ffi: Value = lua.globals().get("ffi")?;
+        lua.globals().set("ffi", Value::Nil)?;
+        lua.set_named_registry_value(FFI_KEY, ffi)?;
         if options.jit_off {
             lua.load("jit.off(); jit.flush()").exec()?;
         }

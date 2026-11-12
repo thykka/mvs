@@ -10,13 +10,9 @@
 use std::collections::BTreeMap;
 
 use mvs_script::fonts::Face;
-use swash::scale::image::Content;
-use swash::scale::{Render, ScaleContext, Source, StrikeWith};
-use swash::zeno::{Angle, Format, Transform};
+pub use mvs_script::fonts::{GlyphBitmap, GlyphKey, MAX_GLYPH_PX, rasterize};
+use swash::scale::ScaleContext;
 
-/// The largest raster size, in pixels per em. Text drawn larger is
-/// rasterized at this size and its quads scaled up.
-pub const MAX_GLYPH_PX: u32 = 1024;
 /// The atlas's first and largest size, in texels per side.
 const ATLAS_START: u32 = 1024;
 const ATLAS_MAX: u32 = 4096;
@@ -27,17 +23,6 @@ const ATLAS_MAX: u32 = 4096;
 pub fn raster_px(size: f32, ratio: f64) -> Option<u32> {
     let px = (f64::from(size) * ratio).round();
     (px.is_finite() && px >= 1.0).then(|| (px as u32).min(MAX_GLYPH_PX))
-}
-
-/// One glyph at one raster size.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct GlyphKey {
-    /// The face's key (`Face::key`).
-    pub face: u64,
-    pub glyph: u16,
-    pub px: u32,
-    pub weight: u16,
-    pub fake_italic: bool,
 }
 
 /// A glyph quad before its place in the atlas is known.
@@ -68,63 +53,6 @@ pub struct GlyphPrim {
     pub uv: [f32; 4],
     /// Premultiplied.
     pub color: [f32; 4],
-}
-
-/// A rasterized glyph: coverage, `w × h`, its top-left `left` pixels right
-/// of and `top` pixels above the origin.
-#[derive(Clone, Debug, PartialEq)]
-pub struct GlyphBitmap {
-    pub w: u32,
-    pub h: u32,
-    pub left: i32,
-    pub top: i32,
-    pub coverage: Vec<u8>,
-}
-
-/// Draws a glyph's coverage at `key.px` pixels per em, unhinted, at the
-/// weight a variable font asks for. `None` for a glyph with no ink (a
-/// space) or one swash can't draw.
-pub fn rasterize(context: &mut ScaleContext, face: &Face, key: &GlyphKey) -> Option<GlyphBitmap> {
-    let font = face.font.as_swash();
-    let mut builder = context.builder(font).size(key.px as f32).hint(false);
-    let wght = swash::Tag::from_be_bytes(*b"wght");
-    if let Some(axis) = font.variations().find_by_tag(wght) {
-        let w = f32::from(key.weight).clamp(axis.min_value(), axis.max_value());
-        builder = builder.normalized_coords(font.variations().normalized_coords([(wght, w)]));
-    }
-    let mut scaler = builder.build();
-    let image = Render::new(&[
-        Source::ColorOutline(0),
-        Source::ColorBitmap(StrikeWith::BestFit),
-        Source::Outline,
-    ])
-    .format(Format::Alpha)
-    .transform(
-        key.fake_italic
-            .then(|| Transform::skew(Angle::from_degrees(14.0), Angle::from_degrees(0.0))),
-    )
-    .render(&mut scaler, key.glyph)?;
-    let (w, h) = (image.placement.width, image.placement.height);
-    let n = (w * h) as usize;
-    let coverage: Vec<u8> = match image.content {
-        Content::Mask => image.data,
-        Content::Color => image.data.chunks_exact(4).map(|p| p[3]).collect(),
-        Content::SubpixelMask => image
-            .data
-            .chunks_exact(4)
-            .map(|p| p[0].max(p[1]).max(p[2]))
-            .collect(),
-    };
-    if n == 0 || coverage.len() < n || coverage[..n].iter().all(|c| *c == 0) {
-        return None;
-    }
-    Some(GlyphBitmap {
-        w,
-        h,
-        left: image.placement.left,
-        top: image.placement.top,
-        coverage: coverage[..n].to_vec(),
-    })
 }
 
 /// Packs rectangles into a square in rows ("shelves").

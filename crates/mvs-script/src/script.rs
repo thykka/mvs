@@ -10,13 +10,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use mlua::{Function, Lua, Table, Value};
 use mvs_audio::analysis::Analyzer;
 use mvs_audio::data::AudioData;
 
-use crate::decl::{self, Info, ParamValue};
+use crate::decl::{self, Info, Mode, ParamValue};
 use crate::draw::{self, DrawList, DrawShared, Phase};
+use crate::pixel;
 use crate::sandbox::{Options, ScriptRuntime};
 
 /// The tempo at a frame, as scripts read it from `tempo`.
@@ -119,7 +121,7 @@ fn short_traceback(tb: &str) -> String {
         .lines()
         .map(str::trim)
         .filter(|l| !l.is_empty() && !l.starts_with("[C]") && !l.starts_with("stack traceback"))
-        .filter(|l| !l.contains("__mlua") && !l.starts_with("[string"))
+        .filter(|l| !l.contains("__mlua") && !l.starts_with("[string") && !l.starts_with("[mvs]"))
         .take(6)
         .collect();
     lines.join("\n")
@@ -260,12 +262,45 @@ impl Script {
     pub fn draw(&mut self, inputs: &FrameInputs) -> Result<DrawList, ScriptError> {
         let draw = self.shared.draw.clone();
         let canvas = &draw.canvas;
-        canvas
-            .borrow_mut()
-            .begin(self.info.meta.origin, inputs.size);
+        let meta = &self.info.meta;
+        canvas.borrow_mut().begin(meta.origin, inputs.size);
+        let pixel = meta.mode == Mode::Pixel;
+        if pixel {
+            let how = pixel::Begin {
+                size: inputs.size.map(|v| v.round().max(1.0) as u32),
+                palette: meta.palette,
+                edges: meta.edges,
+                origin: meta.origin,
+            };
+            self.pixels(|lua, shared| pixel::begin(lua, shared, &how))?;
+        }
         let result = self.call(Phase::Draw, "draw", inputs, false);
-        let list = canvas.borrow_mut().finish();
+        let mut list = canvas.borrow_mut().finish();
+        if pixel {
+            self.pixels(pixel::finish)?;
+            list.pixels = draw.pixels.borrow().frame().map(Arc::new);
+        }
         result.map(|()| list)
+    }
+
+    /// Runs a pixel API control call (`begin`, `finish`). If it fails, the
+    /// state may hold a pointer to a buffer that's gone, so it's dropped:
+    /// nothing runs in it again, and Reset or a new version starts fresh.
+    fn pixels(
+        &mut self,
+        f: impl FnOnce(&Lua, &DrawShared) -> mlua::Result<()>,
+    ) -> Result<(), ScriptError> {
+        let rt = self
+            .rt
+            .as_ref()
+            .ok_or_else(|| ScriptError::new("the script hasn't loaded"))?;
+        let result = f(&rt.lua, &self.shared.draw);
+        result.map_err(|e| {
+            if let Some(old) = self.rt.take() {
+                self.log.extend(old.take_log());
+            }
+            ScriptError::from_lua(&e)
+        })
     }
 
     /// The lines printed since the last call.
@@ -277,7 +312,9 @@ impl Script {
         log
     }
 
+    /// A new state with the API installed. The pixel buffer starts clear.
     fn fresh_state(&self) -> Result<ScriptRuntime, ScriptError> {
+        self.shared.draw.pixels.borrow_mut().clear();
         let rt = ScriptRuntime::with_options(self.seed, &self.options)
             .map_err(|e| ScriptError::from_lua(&e))?;
         install_api(&rt.lua, &self.shared).map_err(|e| ScriptError::from_lua(&e))?;
@@ -342,7 +379,8 @@ fn run_chunk(
 
 /// The functions every script can call.
 fn install_api(lua: &Lua, shared: &Rc<Shared>) -> mlua::Result<()> {
-    draw::install(lua, &shared.draw)
+    draw::install(lua, &shared.draw)?;
+    crate::pixel::install(lua, &shared.draw)
 }
 
 /// Sets `t`, `frame`, `fps`, `dt`, `W`, `H`, `params`, `audio` and `tempo`.

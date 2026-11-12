@@ -1229,7 +1229,15 @@ mod tests {
     }
 
     fn built(cmds: Vec<DrawCmd>) -> Built {
-        build(&DrawList { cmds }, &place(), SIZE, false)
+        build(
+            &DrawList {
+                cmds,
+                ..DrawList::default()
+            },
+            &place(),
+            SIZE,
+            false,
+        )
     }
 
     fn asset(name: &str) -> Arc<ImageAsset> {
@@ -1371,6 +1379,7 @@ mod tests {
                     [3.0, 0.0, 0.0, 3.0, 0.0, 0.0],
                 ),
             ],
+            pixels: None,
         };
         let out = build(&list, &half, SIZE, false);
         assert_eq!(out.glyphs[0].key.px, 8, "15 × ½, rounded");
@@ -1589,6 +1598,7 @@ mod tests {
         let b = build(
             &DrawList {
                 cmds: vec![DrawCmd::Clear([1.0, 1.0, 1.0, 0.5]), DrawCmd::Fade(0.25)],
+                pixels: None,
             },
             &place(),
             SIZE,
