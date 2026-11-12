@@ -40,6 +40,7 @@ Each phase begins with a short design interview, and its results are written int
 - [ ] `script`: library folder, per-project copies, "update from library" ([spec](features/script-runtime.md))
 - [ ] `script`: generated LuaLS definitions and `docs/scripting/API.md` ([spec](features/script-runtime.md))
 - [ ] `script`: example scripts (spectrum bars, oscilloscope, pixel-mode particles and feedback)
+- [ ] `ui`: copy and paste: select and copy error and log messages, and copy and paste in text fields
 - [x] `layers`: separate Scale X and Scale Y in the layer transform, with a toggle that links them (scale Y follows scale X), so images can be flipped and scale animated without keeping the aspect ratio
 - [x] `audio`: keep working when another app takes the audio device (opening OBS Studio while mvs runs stops the preview updating or the playhead moving; see STATUS → Known issues)
 
@@ -64,6 +65,7 @@ Each phase begins with a short design interview, and its results are written int
 ## Future ideas
 
 Unscheduled ideas, roughly from least to most effort:
+- Color helpers for scripts: `r, g, b, a = to_rgb(col)`, `h, s, v, a = to_hsv(col)`, and adjustments such as `brightness(col, factor)`, `saturation(col, factor)` and `hue(col, shift)`
 - Document the implemented features in README.md, with sections on keyboard shortcuts and command-line arguments
 - Optional nearest-neighbour filtering per layer (for pixel art)
 - Publish the project under a copyleft license (GPL-3.0 or similar): check what that needs, such as dependency license compatibility (e.g. via `cargo deny`), a LICENSE file, headers and attribution for bundled assets

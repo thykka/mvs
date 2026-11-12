@@ -188,3 +188,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-12 (`script/pixel-mode`)
 - What happened: to commit in scoped steps, the agent saved the finished files with `tar`, stashed, and extracted them back between commits. `tar` restores modification times, so `xtask/src/main.rs` (edited at 23:54) looked older than the xtask binary the previous commit's hook had built (00:09). Cargo judged the binary fresh and the hook ran the old guardrail #17 without the new allowlist entry, refusing the commit. Touching the extracted files fixed it. Restore files with `cp` (which sets a new time), or `touch` them after `tar xf`. The agent also ran `cargo xtask check` by hand while diagnosing, then the hook ran it again with no code change in between.
 - Status: open
+
+### workflow: local toolchain older than CI's
+- Count: 1
+- Seen: 2026-11-12 (`script/pixel-mode`, reported by the user)
+- What happened: the cloud box had Rust 1.97 and CI installs the latest stable (1.99 via `dtolnay/rust-toolchain@stable`). Clippy 1.99's new `chunks_exact_to_as_chunks` lint failed CI on code the local hooks had passed. `rustup update stable` brought the box to 1.99.1. A `rust-toolchain.toml` pinning one version for local, cloud and CI would prevent it, at the cost of bumping it by hand.
+- Status: open

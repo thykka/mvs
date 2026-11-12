@@ -21,7 +21,7 @@ meta = {
   filter = "nearest",                -- buffer scaling, both modes: "nearest" | "smooth" (default: smooth in vector mode, nearest in pixel mode)
   seek = "reset",                    -- "reset" (default) | "resimulate"
   origin = "topleft",                -- "topleft" (default) | "center"
-  edges = "wrap",                    -- pixel mode: "wrap" (default) | "clip"
+  edges = "clip",                    -- pixel mode: "clip" (default) | "wrap"
   persist = false,                   -- vector mode: keep the canvas between frames
   palette = false,                   -- pixel mode: indexed colors
 }
