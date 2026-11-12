@@ -165,11 +165,18 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Again on 2026-11-11 (`script/drawing-api-updates`): a Python edit to a test that rustfmt had just reflowed. The script followed the rule's second half and stopped with "substring not found", so nothing was lost; the redo used the Edit tool. The rule works as a net; preferring the Edit tool for single edits would have avoided the retry.
 
 ### environment: local desktop sandbox blocks pushes to GitHub
-- Count: 1
-- Seen: 2026-11-11 (`ui/async-file-dialogs`, macOS desktop session)
+- Count: 2
+- Seen: 2026-11-11 (`ui/async-file-dialogs`, macOS desktop session), 2026-11-12 (merging `docs/roadmap-post-mvp`)
 - What happened: `git push` from the Claude desktop app's Bash sandbox failed with "CONNECT tunnel failed, response 403"; the sandbox report said `github.com:443` wasn't in the command's allowed domains. Unlike the cloud proxy's 403 on branch deletion, this one is lifted per command: re-run the push with `github.com` in `allowed_domains`.
 - Then the pre-push hook's Tier 1 failed: the GPU tests (`mvs-export --test determinism`) found no adapter ("metal found no adapters"). The app itself runs on this Mac, so the sandbox likely hides the GPU from wgpu (not confirmed: running the test outside the sandbox was refused by auto mode). So in a sandboxed macOS desktop session, the agent can't push; the user pushes from their own terminal.
 - Status: resolved → `sandbox.excludedCommands: ["git push *"]` in the user's `.claude/settings.local.json` on the Mac (gitignored), added with the user's approval 2026-11-11: a plain `git push …` and its pre-push hook run outside the sandbox, still through the permission flow. Don't chain it with `cd` or redirects, or it stays sandboxed.
+- Second time: the merge flow ran as one command, `cd … && git fetch origin main && git rebase origin/main && git push origin <branch>:main`, so the exclusion didn't apply and the fetch failed with the same 403. Re-running it with `github.com` in `allowed_domains` worked (a docs-only push skips Tier 1, so the missing GPU didn't matter). Run fetch, rebase and push as separate plain commands, with no `cd`.
+
+### environment: desktop sandbox refuses writes to `.git/config`
+- Count: 1
+- Seen: 2026-11-12 (merging `docs/roadmap-post-mvp`)
+- What happened: `git branch -D docs/roadmap-post-mvp` deleted the branch but printed "could not lock config file .git/config" and "update of config-file failed". Branch deletion also removes a `branch.<name>` section from the config. The branch had no such section (`grep` found none afterwards), so nothing was left behind. The cause is likely the Bash sandbox denying writes to `.git/config`, though the repo folder is writable (not confirmed). Git commands that write the config (`branch -D`, `branch -m`, `push -u`, `config`) may fail or warn the same way in desktop sessions.
+- Status: open
 
 ### guardrails: docs-only push ran Tier 1 in a shallow clone
 - Count: 1
