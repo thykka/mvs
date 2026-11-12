@@ -9,7 +9,8 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 ## Not yet checked
 
 - Images in scripts on Windows: a script's `load_image` file saved in an editor reloads the layer (the folder watch and event paths were only exercised on Linux, in tests without a watcher).
-- Pixel mode on Windows and the target PC: a 480×270 particle and feedback sketch at 60 fps, and that the JIT now being on (`script-drawing.md` → Implementation notes) changes nothing visible in existing scripts.
+- Pixel mode on the target PC: a 480×270 particle and feedback sketch at 60 fps. Tried on Windows and Mac by the user (2026-11-12): drawing, `pget`/`peek`/`poke` and existing scripts work.
+- Pixel mode's default font (Quanta Strike Mono at 10) and the strike choice by size, on Windows.
 
 ## In progress
 
