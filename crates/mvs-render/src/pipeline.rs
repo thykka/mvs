@@ -19,7 +19,7 @@ use mvs_core::modulation::ModulationState;
 use mvs_core::project::{Content, Fit, Layer, LayerId, Project};
 use mvs_core::time::frame_time;
 use mvs_script::Options;
-use mvs_script::decl::{Filter, Fit as ScriptFit};
+use mvs_script::decl::{Filter, Fit as ScriptFit, Mode};
 use mvs_script::draw::DrawList;
 
 use crate::compositor::{Compositor, FrameSettings, LayerInput};
@@ -258,11 +258,13 @@ impl FramePipeline {
                         })?;
                 Some(Box::new(Text::new(texture, text)))
             }
-            // TODO(script): pixel mode draws its buffer instead.
+            // Both modes draw through the vector buffer: pixel mode's draw
+            // list carries its whole buffer (`Vector` uploads it).
             Content::Script(_) => {
                 let drawn = self.scripts.drawn(layer.id)?;
                 let info = self.scripts.view(layer.id).and_then(|v| v.info.as_ref());
                 let meta = info.map(|i| i.meta.clone()).unwrap_or_default();
+                let pixel = meta.mode == Mode::Pixel;
                 let fit = match meta.fit {
                     ScriptFit::Stretch => Fit::Stretch,
                     ScriptFit::Contain => Fit::Contain,
@@ -272,9 +274,13 @@ impl FramePipeline {
                     list: drawn.list.clone(),
                     id: drawn.id,
                     canvas: self.persisted.entry(layer.id).or_default().clone(),
-                    persist: meta.persist,
+                    // A pixel buffer persists in the script; each draw
+                    // replaces the whole canvas.
+                    persist: meta.persist && !pixel,
                     buffer: buffer_size(project, info),
-                    follow_preview: meta.resolution.is_none(),
+                    // Pixel mode keeps its size: its contents are script
+                    // state.
+                    follow_preview: meta.resolution.is_none() && !pixel,
                     fit,
                     smooth: meta.filter() == Filter::Smooth,
                 }))

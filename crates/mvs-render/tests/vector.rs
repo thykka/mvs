@@ -3,7 +3,8 @@
 //! buffer pixels, both origins, `rect` covering its corners, thin shapes,
 //! the buffer's size, fit, filter and preview scale, blending,
 //! `meta.persist` with `fade`, images (`load_image`, `image`, sprites
-//! and their hot reload) and text.
+//! and their hot reload) and text. Pixel mode draws through the same
+//! buffer: its tests are at the end.
 
 mod common;
 
@@ -674,4 +675,84 @@ fn fonts_and_scale_change_the_text() {
     );
     assert!(scaled > regular / 2);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+// Pixel mode (`features/script-drawing.md` → Pixel mode).
+
+#[test]
+fn pixel_mode_coordinates_are_output_pixels_and_crisp() {
+    let f = run(
+        "meta = { mode = 'pixel' }\n\
+         function draw() cls() pset(0, 0, '#00ffff') pset(63, 35, '#00ffff') \
+         rect(0, 0, W - 1, H - 1, '#ff0000') circfill(32, 18, 8, '#ffffff') end",
+        0,
+    );
+    assert_eq!(px(&f, 0, 0), [255, 0, 0, 255]);
+    assert_eq!(px(&f, 63, 35), [255, 0, 0, 255]);
+    assert_eq!(lit(&f, 0, 0).len(), 64);
+    assert_eq!(lit(&f, 1, 0), [0, 63]);
+    // No anti-aliasing: every pixel of the circle is fully covered or not.
+    for y in 9..28 {
+        for x in 23..42 {
+            let v = px(&f, x, y)[1];
+            assert!(v == 0 || v == 255, "({x}, {y}) {v}");
+        }
+    }
+    assert_eq!(px(&f, 32, 18), [255, 255, 255, 255]);
+    // The same calls in vector mode are smooth.
+    let v = run("function draw() circfill(32, 18, 8) end", 0);
+    let row: Vec<u8> = (0..64).map(|x| px(&v, x, 18)[0]).collect();
+    assert!(row.iter().any(|v| *v > 0 && *v < 255), "{row:?}");
+}
+
+#[test]
+fn a_small_pixel_buffer_shows_as_nearest_blocks_at_any_preview_scale() {
+    // 16×9 on 64×36: each buffer pixel is a 4×4 block.
+    let source = "meta = { mode = 'pixel', resolution = {16, 9} }\n\
+                  function draw() pset(1, 1, '#ffffff') end";
+    let f = run(source, 0);
+    for (x, y) in [(4, 4), (7, 4), (4, 7), (7, 7)] {
+        assert_eq!(px(&f, x, y), [255, 255, 255, 255], "({x}, {y})");
+    }
+    for (x, y) in [(3, 4), (8, 4), (4, 3), (4, 8)] {
+        assert_eq!(px(&f, x, y)[0], 0, "({x}, {y})");
+    }
+    // Half preview: the same block, at half the size.
+    let half = run_on(&project(), PreviewScale::Half, source, 0);
+    assert_eq!(px(&half, 2, 2), [255, 255, 255, 255]);
+    assert_eq!(px(&half, 3, 3), [255, 255, 255, 255]);
+    assert_eq!(px(&half, 1, 2)[0], 0);
+    assert_eq!(px(&half, 4, 2)[0], 0);
+}
+
+#[test]
+fn the_pixel_buffer_persists_and_the_palette_swaps() {
+    // Never cleared: every frame's pixel stays.
+    let f = run(
+        "meta = { mode = 'pixel' }\nfunction draw() pset(frame * 2, 3, '#ff0000') end",
+        3,
+    );
+    assert_eq!(lit(&f, 3, 0), [0, 2, 4, 6]);
+    let f = run(
+        "meta = { mode = 'pixel', palette = true }\n\
+         function draw() if frame == 0 then cls(1) end pal(1, frame == 2 and '#00ff00' or '#0000ff') end",
+        2,
+    );
+    assert_eq!(px(&f, 10, 10), [0, 255, 0, 255]);
+    assert_eq!(px(&f, 63, 35), [0, 255, 0, 255]);
+}
+
+#[test]
+fn pixel_rendering_is_deterministic() {
+    let source = "meta = { mode = 'pixel', resolution = {32, 18}, origin = 'center' }\n\
+      function draw()\n\
+        for i = 1, 60 do\n\
+          local a = i * 0.7 + frame\n\
+          circ(math.cos(a) * i * 0.3, math.sin(a) * i * 0.2, i % 5, hsv(i / 60, 1, 1))\n\
+        end\n\
+        line(-16, -9, 15, 8) text('Hi', -10, -6, '#ffffff')\n\
+      end";
+    let a = run(source, 2);
+    let b = run(source, 2);
+    assert_eq!(hash_bytes(&a.pixels), hash_bytes(&b.pixels));
 }

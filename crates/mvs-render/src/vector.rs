@@ -18,7 +18,7 @@ use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use mvs_script::assets::ImageAsset;
-use mvs_script::draw::{Blend, DrawCmd, DrawList, Shape};
+use mvs_script::draw::{Blend, DrawCmd, DrawList, Pixels, Shape};
 use mvs_script::fonts::GlyphRun;
 use wgpu::util::DeviceExt;
 
@@ -967,6 +967,51 @@ pub struct VectorCanvas {
     /// The texture holding the buffer after `last`.
     current: usize,
     last: Option<DrawId>,
+    /// Pixel mode's upload texture, while the layer is in pixel mode.
+    pixels: Option<PixelTexture>,
+}
+
+/// Where a pixel-mode buffer is uploaded before it's drawn into the canvas:
+/// sRGB-encoded BGRA8, straight alpha, as `mvs_script::draw::Pixels` holds
+/// it.
+struct PixelTexture {
+    texture: wgpu::Texture,
+    size: [u32; 2],
+    /// Decodes sRGB to linear when sampled, for linear blending.
+    srgb: wgpu::TextureView,
+    /// The stored numbers, for linear blending off.
+    raw: wgpu::TextureView,
+}
+
+impl PixelTexture {
+    fn new(device: &wgpu::Device, size: [u32; 2]) -> Self {
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("pixel buffer"),
+            size: wgpu::Extent3d {
+                width: size[0],
+                height: size[1],
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[wgpu::TextureFormat::Bgra8Unorm],
+        });
+        let view = |format| {
+            texture.create_view(&wgpu::TextureViewDescriptor {
+                format: Some(format),
+                ..Default::default()
+            })
+        };
+        Self {
+            srgb: view(wgpu::TextureFormat::Bgra8UnormSrgb),
+            raw: view(wgpu::TextureFormat::Bgra8Unorm),
+            texture,
+            size,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1072,16 +1117,22 @@ impl Vector {
             ),
             None => clear(encoder, &level0),
         }
-        let built = self.build(ctx, shape.size);
-        ctx.vector.draw(
-            ctx.device,
-            ctx.queue,
-            encoder,
-            &level0,
-            &built,
-            self.smooth,
-            ctx.linear_blending,
-        );
+        match &self.list.pixels {
+            Some(pixels) => draw_pixels(ctx, encoder, canvas, pixels, &level0),
+            None => {
+                canvas.pixels = None;
+                let built = self.build(ctx, shape.size);
+                ctx.vector.draw(
+                    ctx.device,
+                    ctx.queue,
+                    encoder,
+                    &level0,
+                    &built,
+                    self.smooth,
+                    ctx.linear_blending,
+                );
+            }
+        }
         for level in 1..shape.mips {
             let view = mip_view(&canvas.textures[dst], level);
             clear(encoder, &view);
@@ -1154,6 +1205,56 @@ impl LayerContent for Vector {
             },
         );
     }
+}
+
+/// Pixel mode: uploads the buffer and draws it over the whole (cleared)
+/// canvas level `view`, texel for texel when the sizes match.
+fn draw_pixels(
+    ctx: &DrawContext,
+    encoder: &mut wgpu::CommandEncoder,
+    canvas: &mut VectorCanvas,
+    pixels: &Pixels,
+    view: &wgpu::TextureView,
+) {
+    let [w, h] = pixels.size;
+    if w == 0 || h == 0 || pixels.bgra.len() as u64 != u64::from(w) * u64::from(h) * 4 {
+        return;
+    }
+    if canvas.pixels.as_ref().map(|p| p.size) != Some(pixels.size) {
+        canvas.pixels = Some(PixelTexture::new(ctx.device, pixels.size));
+    }
+    let upload = canvas.pixels.as_ref().expect("just made");
+    ctx.queue.write_texture(
+        upload.texture.as_image_copy(),
+        &pixels.bgra,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(w * 4),
+            rows_per_image: Some(h),
+        },
+        wgpu::Extent3d {
+            width: w,
+            height: h,
+            depth_or_array_layers: 1,
+        },
+    );
+    ctx.image.quad(
+        ctx.device,
+        encoder,
+        view,
+        Quad {
+            src: if ctx.linear_blending {
+                &upload.srgb
+            } else {
+                &upload.raw
+            },
+            sampler: Sampling::Nearest,
+            straight: true,
+            tint: [1.0; 4],
+            ndc: [-1.0, 1.0, 1.0, -1.0],
+            uv: Rect::UNIT,
+        },
+    );
 }
 
 /// A buffer texture with `mips` levels, drawable and sampleable.
