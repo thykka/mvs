@@ -27,6 +27,57 @@ pub const INTER_ITALIC: &[u8] = include_bytes!("../fonts/InterVariable-Italic.tt
 /// Inter's family name.
 pub use mvs_core::project::DEFAULT_FAMILY as INTER_FAMILY;
 
+/// The bundled pixel font, Quanta Strike Mono (SIL Open Font License,
+/// `fonts/`), as one family: it ships as "strikes", each drawn by hand for
+/// one size in pixels and crisp only at it (or a whole multiple). Text in
+/// this family uses the strike for its size ([`strike_for`]). Pixel mode's
+/// default font.
+pub const PIXEL_FAMILY: &str = "Quanta Strike Mono";
+
+/// The strikes' sizes, smallest first. Each is the family
+/// [`strike_family`]`(size)`.
+pub const STRIKE_SIZES: [u32; 7] = [6, 10, 12, 14, 16, 18, 20];
+
+const STRIKES: [&[u8]; 8] = [
+    include_bytes!("../fonts/quanta-strike-6-mono-regular.ttf"),
+    include_bytes!("../fonts/quanta-strike-10-mono-regular.ttf"),
+    include_bytes!("../fonts/quanta-strike-12-mono-regular.ttf"),
+    include_bytes!("../fonts/quanta-strike-12-mono-bold.ttf"),
+    include_bytes!("../fonts/quanta-strike-14-mono-regular.ttf"),
+    include_bytes!("../fonts/quanta-strike-16-mono-regular.ttf"),
+    include_bytes!("../fonts/quanta-strike-18-mono-regular.ttf"),
+    include_bytes!("../fonts/quanta-strike-20-mono-regular.ttf"),
+];
+
+/// The family of the strike drawn for `size` pixels.
+pub fn strike_family(size: u32) -> String {
+    format!("quanta-strike-{size}-mono")
+}
+
+/// The strike and the size [`PIXEL_FAMILY`] text asked to be `size` pixels
+/// is drawn at, so it's never blurred: the strike of that size; else the
+/// largest strike the size is a whole multiple of (24 is the 12 strike
+/// doubled); else the largest strike below the size, at its own size (8
+/// draws the 6 strike). Below 6, the 6 strike.
+pub fn strike_for(size: f32) -> (u32, f32) {
+    let s = size.round();
+    let smallest = STRIKE_SIZES[0];
+    if s.is_nan() || s < smallest as f32 {
+        return (smallest, smallest as f32);
+    }
+    let s = s.min(10_000.0) as u32;
+    if let Some(k) = STRIKE_SIZES.iter().rev().find(|k| s.is_multiple_of(**k)) {
+        return (*k, s as f32);
+    }
+    let k = STRIKE_SIZES
+        .iter()
+        .rev()
+        .find(|k| **k <= s)
+        .copied()
+        .unwrap_or(smallest);
+    (k, k as f32)
+}
+
 /// A fixed locale, so font fallback doesn't depend on the machine's language.
 pub const LOCALE: &str = "en-US";
 
@@ -67,6 +118,9 @@ pub fn bundled_db() -> Database {
     let mut db = Database::new();
     db.load_font_data(INTER.to_vec());
     db.load_font_data(INTER_ITALIC.to_vec());
+    for strike in STRIKES {
+        db.load_font_data(strike.to_vec());
+    }
     db
 }
 
@@ -158,6 +212,16 @@ pub struct ScriptFont {
     pub italic: bool,
 }
 
+impl ScriptFont {
+    /// [`PIXEL_FAMILY`], regular: pixel mode's default.
+    pub fn pixel() -> Self {
+        Self {
+            family: PIXEL_FAMILY.into(),
+            ..Self::default()
+        }
+    }
+}
+
 impl Default for ScriptFont {
     /// Inter, regular.
     fn default() -> Self {
@@ -216,6 +280,9 @@ pub struct GlyphRun {
 pub struct Layout {
     pub runs: Vec<GlyphRun>,
     pub size: [f32; 2],
+    /// The font size laid out at, in pixels: the size asked for, except in
+    /// [`PIXEL_FAMILY`] ([`strike_for`]).
+    pub font_size: f32,
 }
 
 /// A font system and the keys of the faces it has used.
@@ -305,8 +372,12 @@ impl Shaper {
         self.base.as_mut().expect("just built")
     }
 
-    /// The base database's name for the family `name`, if it has it.
+    /// The base database's name for the family `name`, if it has it
+    /// ([`PIXEL_FAMILY`] included).
     pub fn family(&self, name: &str) -> Option<String> {
+        if name.eq_ignore_ascii_case(PIXEL_FAMILY) {
+            return Some(PIXEL_FAMILY.into());
+        }
         find_family(self.base_db(), name)
     }
 
@@ -337,6 +408,12 @@ impl Shaper {
         if !(size > 0.0 && size.is_finite()) || text.is_empty() {
             return Layout::default();
         }
+        let (family, size) = if font.file.is_none() && font.family == PIXEL_FAMILY {
+            let (strike, size) = strike_for(size);
+            (strike_family(strike), size)
+        } else {
+            (font.family.clone(), size)
+        };
         let line = size * LINE_HEIGHT;
         let system = self.system(font);
         let fonts = &mut system.fonts;
@@ -344,7 +421,7 @@ impl Shaper {
         buffer.set_size(None, None);
         buffer.set_wrap(Wrap::None);
         let attrs = Attrs::new()
-            .family(Family::Name(&font.family))
+            .family(Family::Name(&family))
             .weight(Weight(font.weight))
             .style(if font.italic {
                 Style::Italic
@@ -397,6 +474,7 @@ impl Shaper {
         Layout {
             runs,
             size: [width, height],
+            font_size: size,
         }
     }
 }
@@ -491,9 +569,48 @@ mod tests {
     }
 
     #[test]
+    fn pixel_text_uses_the_strike_for_its_size() {
+        for (asked, strike, drawn) in [
+            (6.0, 6, 6.0),
+            (12.0, 12, 12.0),
+            (12.4, 12, 12.0),
+            (24.0, 12, 24.0),
+            (30.0, 10, 30.0),
+            (32.0, 16, 32.0),
+            (8.0, 6, 6.0),
+            (11.0, 10, 10.0),
+            (13.0, 12, 12.0),
+            (23.0, 20, 20.0),
+            (3.0, 6, 6.0),
+            (f32::NAN, 6, 6.0),
+        ] {
+            assert_eq!(strike_for(asked), (strike, drawn), "{asked}");
+        }
+        let mut shaper = Shaper::new(Some(bundled_db()));
+        let font = ScriptFont::pixel();
+        for (size, drawn) in [(6.0, 6.0), (8.0, 6.0), (24.0, 24.0)] {
+            let layout = shaper.layout(&font, size, "Hi");
+            assert_eq!(layout.font_size, drawn);
+            assert!(!layout.runs.is_empty(), "{size}");
+            // Monospaced: the glyphs' origins are whole pixels apart.
+            let g = &layout.runs[0].glyphs;
+            assert_eq!((g[1].x - g[0].x).fract(), 0.0, "{size}");
+        }
+        assert_eq!(
+            shaper.family("quanta strike mono").as_deref(),
+            Some(PIXEL_FAMILY)
+        );
+    }
+
+    #[test]
     fn family_list_is_sorted_and_deduplicated() {
-        // Upright and italic share the family: listed once.
-        assert_eq!(families_of(&bundled_db()), [INTER_FAMILY]);
+        // Upright and italic share the family, and so do the 12 strike's
+        // weights: listed once.
+        let mut expected = vec![INTER_FAMILY.to_string()];
+        let mut strikes: Vec<String> = STRIKE_SIZES.iter().map(|k| strike_family(*k)).collect();
+        strikes.sort_by_key(|f| f.to_lowercase());
+        expected.extend(strikes);
+        assert_eq!(families_of(&bundled_db()), expected);
         assert_eq!(
             find_family(&bundled_db(), "inter variable").as_deref(),
             Some(INTER_FAMILY)

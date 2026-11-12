@@ -372,7 +372,7 @@ fn draw_text(
 ) -> mlua::Result<(f64, f64)> {
     let layout = s.layout_text("text", text)?;
     let [w, h] = layout.size.map(f64::from);
-    let size = s.pen_size();
+    let size = f64::from(layout.font_size);
     let px = size.round();
     if !(x.is_finite() && y.is_finite() && px >= 1.0) {
         return Ok((w, h));

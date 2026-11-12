@@ -229,7 +229,7 @@ impl Script {
             self.rt = Some(rt);
         }
         self.good = Some((name.to_string(), source.to_string()));
-        self.info = info;
+        self.set_info(info);
         Ok(&self.info)
     }
 
@@ -247,8 +247,14 @@ impl Script {
         if let Some(old) = self.rt.replace(rt) {
             self.log.extend(old.take_log());
         }
-        self.info = info?;
+        self.set_info(info?);
         Ok(())
+    }
+
+    fn set_info(&mut self, info: Info) {
+        let pixel = info.meta.mode == Mode::Pixel;
+        self.shared.draw.pixel_mode.set(pixel);
+        self.info = info;
     }
 
     pub fn init(&mut self, inputs: &FrameInputs) -> Result<(), ScriptError> {
@@ -263,8 +269,8 @@ impl Script {
         let draw = self.shared.draw.clone();
         let canvas = &draw.canvas;
         let meta = &self.info.meta;
-        canvas.borrow_mut().begin(meta.origin, inputs.size);
         let pixel = meta.mode == Mode::Pixel;
+        canvas.borrow_mut().begin(meta.origin, inputs.size, pixel);
         if pixel {
             let how = pixel::Begin {
                 size: inputs.size.map(|v| v.round().max(1.0) as u32),

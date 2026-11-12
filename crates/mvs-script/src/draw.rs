@@ -288,8 +288,20 @@ impl DrawList {
     }
 }
 
-/// The pen's font size when a `draw()` starts.
+/// The pen's font size when a `draw()` starts, in vector mode.
 pub const DEFAULT_FONT_SIZE: f64 = 16.0;
+/// The pen's font size when a pixel-mode `draw()` starts, in
+/// [`crate::fonts::PIXEL_FAMILY`].
+pub const DEFAULT_PIXEL_FONT_SIZE: f64 = 10.0;
+
+/// The pen's font and size when a `draw()` starts.
+pub fn default_font(pixel: bool) -> (ScriptFont, f64) {
+    if pixel {
+        (ScriptFont::pixel(), DEFAULT_PIXEL_FONT_SIZE)
+    } else {
+        (ScriptFont::default(), DEFAULT_FONT_SIZE)
+    }
+}
 
 /// The current color, stroke, blend, font and transform.
 #[derive(Clone, Debug)]
@@ -311,13 +323,14 @@ struct Pen {
 }
 
 impl Pen {
-    fn new(origin: [f64; 2]) -> Self {
+    fn new(origin: [f64; 2], pixel: bool) -> Self {
         let base = Xf::translate(origin[0], origin[1]);
+        let (font, size) = default_font(pixel);
         Self {
             color: [1.0; 4],
             stroke: 1.0,
-            font: ScriptFont::default(),
-            size: DEFAULT_FONT_SIZE,
+            font,
+            size,
             blend: Blend::Normal,
             xf: base,
             stack: Vec::new(),
@@ -338,20 +351,21 @@ impl Default for Canvas {
     fn default() -> Self {
         Self {
             list: DrawList::default(),
-            pen: Pen::new([0.0, 0.0]),
+            pen: Pen::new([0.0, 0.0], false),
         }
     }
 }
 
 impl Canvas {
-    /// Starts a `draw()`: an empty list and a fresh pen. `size` is `W`, `H`.
-    pub fn begin(&mut self, origin: Origin, size: [f64; 2]) {
+    /// Starts a `draw()`: an empty list and a fresh pen (pixel mode's, if
+    /// `pixel`). `size` is `W`, `H`.
+    pub fn begin(&mut self, origin: Origin, size: [f64; 2], pixel: bool) {
         let origin = match origin {
             Origin::TopLeft => [0.0, 0.0],
             Origin::Center => [size[0] / 2.0, size[1] / 2.0],
         };
         self.list.cmds.clear();
-        self.pen = Pen::new(origin);
+        self.pen = Pen::new(origin, pixel);
     }
 
     /// Ends a `draw()`, returning what it drew.
@@ -433,6 +447,8 @@ pub struct DrawShared {
     pub shaper: RefCell<Shaper>,
     /// Pixel mode's buffer (`crate::pixel`).
     pub pixels: RefCell<crate::pixel::PixelState>,
+    /// The script is in pixel mode (its pen's default font differs).
+    pub pixel_mode: Cell<bool>,
 }
 
 impl DrawShared {
@@ -467,14 +483,9 @@ impl DrawShared {
             let c = self.canvas.borrow();
             (c.pen.font.clone(), c.pen.size)
         } else {
-            (ScriptFont::default(), DEFAULT_FONT_SIZE)
+            default_font(self.pixel_mode.get())
         };
         Ok(self.shaper.borrow_mut().layout(&font, size as f32, &text))
-    }
-
-    /// The pen's font size, in buffer pixels.
-    pub(crate) fn pen_size(&self) -> f64 {
-        self.canvas.borrow().pen.size
     }
 }
 
@@ -815,7 +826,7 @@ fn install_text(lua: &Lua, shared: &Rc<DrawShared>) -> Result<()> {
             s.check_draw("text")?;
             let layout = s.layout_text("text", &text)?;
             let mut c = s.canvas.borrow_mut();
-            let size = c.pen.size as f32;
+            let size = layout.font_size;
             let [w, h] = layout.size;
             if layout.runs.is_empty() {
                 // Nothing to draw, but the color still sticks.
@@ -851,7 +862,10 @@ mod tests {
         let lua = Lua::new();
         let shared = Rc::new(DrawShared::default());
         install(&lua, &shared)?;
-        shared.canvas.borrow_mut().begin(origin, [200.0, 100.0]);
+        shared
+            .canvas
+            .borrow_mut()
+            .begin(origin, [200.0, 100.0], false);
         shared.phase.set(Phase::Draw);
         lua.load(body).exec()?;
         Ok(shared.canvas.borrow_mut().finish())
@@ -1078,7 +1092,10 @@ mod tests {
             let lua = Lua::new();
             let shared = Rc::new(DrawShared::default());
             install(&lua, &shared).unwrap();
-            shared.canvas.borrow_mut().begin(origin, [200.0, 100.0]);
+            shared
+                .canvas
+                .borrow_mut()
+                .begin(origin, [200.0, 100.0], false);
             shared.phase.set(Phase::Draw);
             let got: Vec<f64> = lua
                 .load(
@@ -1127,7 +1144,7 @@ mod tests {
             shared
                 .canvas
                 .borrow_mut()
-                .begin(Origin::TopLeft, [10.0, 10.0]);
+                .begin(Origin::TopLeft, [10.0, 10.0], false);
             shared.phase.set(Phase::Draw);
             lua.load(body).exec().unwrap();
             shared.canvas.borrow_mut().finish()

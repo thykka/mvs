@@ -552,3 +552,29 @@ fn poke_of_peek_changes_nothing() {
         assert_eq!(draw(&mut s, 1).unwrap(), before, "{meta}");
     }
 }
+
+#[test]
+fn the_default_font_is_the_pixel_font_at_ten() {
+    let mut s = script(
+        "",
+        "local q = load_font('Quanta Strike Mono')
+         print(text_size('Hi') == select(1, text_size('Hi')))
+         function draw()
+           local a, b = text_size('Hi')
+           font(q, 10)
+           local c, d = text_size('Hi')
+           font(nil, 8)
+           local e, f = text_size('Hi')
+           font(nil, 6)
+           local g, h = text_size('Hi')
+           print(a == c and b == d, e == g and f == h, a, e)
+         end",
+    );
+    draw(&mut s, 0).unwrap();
+    let log = s.take_log();
+    let parts: Vec<&str> = log[1].split('\t').collect();
+    // Size 8 draws the 6 strike at 6: never blurred.
+    assert_eq!(parts[..2], ["true", "true"], "{log:?}");
+    let (ten, eight): (f64, f64) = (parts[2].parse().unwrap(), parts[3].parse().unwrap());
+    assert!(eight < ten, "{log:?}");
+}
