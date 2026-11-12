@@ -454,10 +454,12 @@ pub fn rasterize(context: &mut ScaleContext, face: &Face, key: &GlyphKey) -> Opt
     let n = (w * h) as usize;
     let coverage: Vec<u8> = match image.content {
         Content::Mask => image.data,
-        Content::Color => image.data.chunks_exact(4).map(|p| p[3]).collect(),
+        Content::Color => image.data.as_chunks::<4>().0.iter().map(|p| p[3]).collect(),
         Content::SubpixelMask => image
             .data
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .map(|p| p[0].max(p[1]).max(p[2]))
             .collect(),
     };
