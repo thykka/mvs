@@ -1,56 +1,50 @@
 # mvs Lua API
 
-The reference for writing script layers, gathered from `docs/features/script-runtime.md` and `docs/features/script-drawing.md` (2026-11-12). Those specs keep the design reasons and how each part is built. When this file and a spec disagree, the spec is right, and this file needs fixing.
-
-Contents:
-1. [Script file](#script-file)
-2. [`meta`](#meta)
-3. [`params`](#params)
-4. [Lifecycle](#lifecycle)
-5. [Globals](#globals)
-6. [The Lua environment](#the-lua-environment)
-7. [Coordinates and colors](#coordinates-and-colors)
-8. [Shared calls (both modes)](#shared-calls-both-modes)
-9. [Vector mode only](#vector-mode-only)
-10. [Pixel mode only](#pixel-mode-only)
-11. [Errors and limits](#errors-and-limits)
-
-## Script file
+## Example script file
 
 A script is one `.lua` file. Everything at its top level is optional:
 
 ```lua
-meta = { mode = "pixel", resolution = {480, 270} }   -- see meta
-params = { count = {200, min = 1, max = 5000} }      -- see params
+meta = {
+  mode = "pixel",
+  resolution = {480, 270}
+}
+params = {
+  count = {200, min = 1, max = 5000}
+}
 
-local img = load_image("sprites/ship.png")          -- assets load at the top level only
+-- assets must be loaded at the top level
+local img = load_image("sprites/ship.png")
 local fnt = load_font("Quanta Strike Mono")
 
-function init() end        -- set up state
-function update(dt) end    -- advance state; no drawing
-function draw() end        -- drawing only
+function init() end
+function update(dt) end
+function draw() end
 ```
 
-Add it with **Add script** in the layer list. The layer references the file where it is. Saving the file reloads the script (see [Hot reload](#hot-reload)).
+## `meta` settings
 
-## `meta`
-
-| Key | Values | Default | Modes |
-|---|---|---|---|
-| `name` | string | | both |
+| Key | Values | Default |
+|---|---|---|
+| `name` | string | |
 | `mode` | `"vector"`, `"pixel"` | `"vector"` | |
-| `resolution` | `{w, h}`, the buffer in pixels | the project's output size | both |
-| `fit` | `"stretch"`, `"contain"`, `"cover"`: how the buffer is placed on the canvas, as for an image layer | `"stretch"` | both |
-| `filter` | `"nearest"`, `"smooth"`: how the buffer is scaled onto the canvas | `"smooth"` in vector mode, `"nearest"` in pixel mode | both |
-| `seek` | `"reset"`, `"resimulate"` (see [Seek modes](#seek-modes)) | `"reset"` | both |
-| `origin` | `"topleft"`, `"center"` | `"topleft"` | both |
-| `edges` | `"clip"`, `"wrap"` (see [Edges](#edges)) | `"clip"` | pixel |
-| `persist` | `true` keeps the canvas between frames | `false` | vector |
-| `palette` | `true` stores palette indices instead of colors | `false` | pixel |
+| `resolution` | `{w, h}`, the buffer in pixels | the project's output size |
+| `fit` | `"stretch"`, `"contain"`, `"cover"`: how the buffer is placed on the canvas, as for an image layer | `"stretch"` |
+| `filter` | `"nearest"`, `"smooth"`: how the buffer is scaled onto the canvas | `"smooth"` in vector mode, `"nearest"` in pixel mode |
+| `seek` | `"reset"`, `"resimulate"` (see [Seek modes](#seek-modes)) | `"reset"` |
+| `origin` | `"topleft"`, `"center"` | `"topleft"` |
 
-- An unknown key or a wrong type is a load error, so a typo shows at once.
-- The inspector's seek mode can override `meta.seek` per layer.
-- With `resolution` unset, `fit` and `filter` change nothing, because the buffer matches the canvas.
+### Vector mode `meta` settings
+| Key | Values | Default |
+|---|---|---|
+| `persist` | `true` keeps the canvas between frames | `false` |
+
+### Pixel mode `meta` settings
+| Key | Values | Default |
+|---|---|---|
+| `edges` | `"clip"`, `"wrap"` (see [Edges](#edges)) | `"clip"` |
+| `palette` | `true` stores palette indices instead of colors | `false` |
+
 
 ## `params`
 
@@ -58,13 +52,13 @@ Each entry is `name = {default, options…}` and shows as a field in the inspect
 
 ```lua
 params = {
-  count  = {200, min = 1, max = 5000},           -- integer: whole default (and step)
-  speed  = {1.5, min = 0, max = 10, step = 0.1}, -- number
-  color  = {"#ff0080"},                          -- color: the string looks like #rrggbb[aa]
-  trails = {true},                               -- bool
-  shape  = {"circle", choices = {"circle", "square"}},
-  title  = {"Night drive"},                      -- text
-  label  = {"#1", type = "text"},                -- an explicit type overrides inference
+  count  = {200, min = 1, max = 5000},                 -- integer: whole default (and step)
+  speed  = {1.5, min = 0, max = 10, step = 0.1},       -- number
+  color  = {"#ff0080"},                                -- color: #rrggbb[aa]
+  trails = {true},                                     -- boolean
+  shape  = {"circle", choices = {"circle", "square"}}, -- dropdown menu
+  title  = {"Night drive"},                            -- text
+  label  = {"#1", type = "text"},                      -- an explicit type overrides inference
 }
 ```
 
@@ -72,39 +66,12 @@ params = {
   - A number is an **integer** param when its default, and its step if given, are whole numbers. Without `min` and `max` its range is unbounded.
   - A string with `choices` is a **choice**.
   - A string that looks like a hex color is a **color**.
-  - Any other string is **text**, shown as a one-line field.
+  - Any other string is **text**.
 - **`type`** forces the type: `"number"`, `"bool"`, `"color"`, `"choice"` or `"text"`.
-- **Names** must be Lua identifiers. The inspector lists them in the order they appear in the source.
 - **Reading values:** `params.<name>` holds the effective value. Number params can be modulated, so the value includes modulation, clamped to the declared range and rounded for integers.
-  - `params` is read-only, and `pairs(params)` doesn't work on it.
-  - A stored value that doesn't fit the declaration falls back to the default.
-- **Errors:** a default outside its range, or a bad declaration, is a load error, and the last good version keeps running.
+- `params` is read-only, and `pairs(params)` doesn't work on it.
+
 - **Editing the declaration** keeps the values of params whose names stay the same. New params start at their defaults.
-
-## Lifecycle
-
-- **The order of calls:**
-  - **`init()`** runs on the layer's first visible frame, and on every reset.
-  - **`update(dt)`, then `draw()`,** run on each visible frame. `dt` is always `1/fps`.
-  - **Outside the layer's in/out range**, nothing is called and state is kept.
-- **Phases:**
-  - **Drawing calls work only inside `draw()`.** Calling one at the top level, in `init()` or in `update()` raises `cls() draws, so it can only be called in draw(), not in update()`. Setting the pen (`color`, `font`, `stroke`, `blend`, `push`…) counts as drawing.
-  - **`load_image` and `load_font` work only at the top level.** A script that picks an asset by a param loads every choice up front.
-  - **Helpers that don't draw work anywhere:** `rgb`, `hsv`, `rnd`, `text_size`, `img.w`, `img.h` and `img:sprite`.
-- **The pen resets at the start of every `draw()`:** white, stroke 1, normal blending, an empty transform stack, and the mode's default font. So a frame never depends on what an earlier frame left set.
-
-### Seek modes
-
-- **`"reset"` (default):** after a seek, the script starts fresh at the seek time and runs `init()` there.
-- **`"resimulate"`:** after a seek, the script starts fresh at the layer's in point, then `update(dt)` steps every frame up to the target without drawing. The steps run in chunks, with a progress bar and Cancel, and Cancel falls back to reset. The result matches playing continuously to that point.
-- **A fresh start is a new Lua state** running the script, then `init()`. Nothing left in globals survives, and `math.random` and `rnd` restart from the layer's seed. The **Reset** button in the inspector does the same.
-
-### Hot reload
-
-- **Saving the script** compiles it again:
-  - If it doesn't compile, or its declarations are invalid, the last good version keeps running and the error shows.
-  - Otherwise the chunk runs again **in the same Lua state**. Functions are replaced and state is kept. `init()` isn't called again, so press Reset to start over.
-- **Saving a file the script loads** (an image or font) reloads the script the same way, so its top-level loads read the new file.
 
 ## Globals
 
@@ -137,35 +104,6 @@ While the audio is still decoding or being analyzed, these read silence.
 | `bpm` | Beats per minute |
 | `beat`, `bar` | Beats and bars since the first beat, fractional (negative before the first beat) |
 | `beat_phase`, `bar_phase` | Their fractional parts, 0…1 |
-
-## The Lua environment
-
-- **Language:** scripts run on LuaJIT (Lua 5.1), with the JIT compiler on.
-- **Available:** the base functions, plus `string`, `table`, `math`, `bit` and `coroutine`.
-- **Removed:** `os`, `io`, `package` and `require`, `debug`, `jit`, `ffi`, `dofile`, `loadfile` and `string.dump`. `load` and `loadstring` accept source text only, never bytecode.
-- **`print`** writes to the layer's log. The inspector shows the last 200 lines.
-- **Randomness:** `math.random`, `math.randomseed` and `rnd` all draw from one stream, seeded from the layer's seed. So output is the same on every run, in preview and export.
-
-## Coordinates and colors
-
-- **The buffer:** coordinates are buffer pixels, 1:1, and so are stroke widths, font sizes and image sizes.
-- **The origin:**
-  - **Top-left (default):** y points down, with `x ∈ [0, W)` and `y ∈ [0, H)`.
-  - **`meta.origin = "center"`:** `(0, 0)` is the middle, with `x ∈ [−W/2, W/2)` and `y ∈ [−H/2, H/2)`. With an even size, pixel `(0, 0)` is the one just below and to the right of the exact center.
-- **Pixels:** pixel `(x, y)` is the cell from `(x, y)` to `(x + 1, y + 1)`. Pixel mode rounds coordinates down; vector mode keeps fractions.
-- **Rectangles include both corners:**
-  - `rect(x0, y0, x1, y1)` is `x1 − x0 + 1` pixels wide, and the corners may come in either order.
-  - `rect(x, y, x, y)` is one pixel, and `rect(0, 0, W − 1, H − 1)` is the whole buffer.
-- **Boxes take a size:** `box(x, y, w, h)` is `rect(x, y, x + w − 1, y + h − 1)`. A `w` or `h` below 1, or NaN, draws nothing.
-- **Content outside the buffer is never drawn.**
-
-**Colors** (`col` below) can be given as:
-- a hex string, `"#ff0080"`, or with alpha, `"#ff008080"`
-- a number, `0xff0080` (always opaque)
-- `rgb(r, g, b, [a])` or `hsv(h, s, v, [a])`, with components 0…1. `hsv`'s hue wraps. These return a number that carries alpha.
-- in palette mode, a palette index, a whole number 0…255
-
-**Colors stick**, as in PICO-8: a `col` passed to a drawing call sets the current color, so later calls can leave it out. `cls(col)` is the exception, since its color is only the clear color. The color starts white in every `draw()`.
 
 ## Shared calls (both modes)
 
@@ -281,6 +219,62 @@ The default mode. Shapes are anti-aliased at the buffer's resolution, and are dr
 With `meta.palette = true`, the buffer holds one index per pixel, 0…255, and a 256-entry palette maps indices to colors as the frame is shown. So changing an entry with `pal` recolors every pixel using it at no cost, which makes palette cycling cheap.
 - **The default palette** is xterm's 256 colors, with entry 0 transparent.
 - **The starting color** is index 15, which is white in the default palette.
+
+---
+
+## Lifecycle
+
+- **The order of calls:**
+  - **`init()`** runs on the layer's first visible frame, and on every reset.
+  - **`update(dt)`, then `draw()`,** run on each visible frame. `dt` is always `1/fps`.
+  - **Outside the layer's in/out range**, nothing is called and state is kept.
+- **Phases:**
+  - **Drawing calls work only inside `draw()`.** Calling one at the top level, in `init()` or in `update()` raises `cls() draws, so it can only be called in draw(), not in update()`. Setting the pen (`color`, `font`, `stroke`, `blend`, `push`…) counts as drawing.
+  - **`load_image` and `load_font` work only at the top level.** A script that picks an asset by a param loads every choice up front.
+  - **Helpers that don't draw work anywhere:** `rgb`, `hsv`, `rnd`, `text_size`, `img.w`, `img.h` and `img:sprite`.
+- **The pen resets at the start of every `draw()`:** white, stroke 1, normal blending, an empty transform stack, and the mode's default font. So a frame never depends on what an earlier frame left set.
+
+### Seek modes
+
+- **`"reset"` (default):** after a seek, the script starts fresh at the seek time and runs `init()` there.
+- **`"resimulate"`:** after a seek, the script starts fresh at the layer's in point, then `update(dt)` steps every frame up to the target without drawing. The steps run in chunks, with a progress bar and Cancel, and Cancel falls back to reset. The result matches playing continuously to that point.
+- **A fresh start is a new Lua state** running the script, then `init()`. Nothing left in globals survives, and `math.random` and `rnd` restart from the layer's seed. The **Reset** button in the inspector does the same.
+
+### Hot reload
+
+- **Saving the script** compiles it again:
+  - If it doesn't compile, or its declarations are invalid, the last good version keeps running and the error shows.
+  - Otherwise the chunk runs again **in the same Lua state**. Functions are replaced and state is kept. `init()` isn't called again, so press Reset to start over.
+- **Saving a file the script loads** (an image or font) reloads the script the same way, so its top-level loads read the new file.
+
+## The Lua environment
+
+- **Language:** scripts run on LuaJIT (Lua 5.1), with the JIT compiler on.
+- **Available:** the base functions, plus `string`, `table`, `math`, `bit` and `coroutine`.
+- **Removed:** `os`, `io`, `package` and `require`, `debug`, `jit`, `ffi`, `dofile`, `loadfile` and `string.dump`. `load` and `loadstring` accept source text only, never bytecode.
+- **`print`** writes to the layer's log. The inspector shows the last 200 lines.
+- **Randomness:** `math.random`, `math.randomseed` and `rnd` all draw from one stream, seeded from the layer's seed. So output is the same on every run, in preview and export.
+
+## Coordinates and colors
+
+- **The buffer:** coordinates are buffer pixels, 1:1, and so are stroke widths, font sizes and image sizes.
+- **The origin:**
+  - **Top-left (default):** y points down, with `x ∈ [0, W)` and `y ∈ [0, H)`.
+  - **`meta.origin = "center"`:** `(0, 0)` is the middle, with `x ∈ [−W/2, W/2)` and `y ∈ [−H/2, H/2)`. With an even size, pixel `(0, 0)` is the one just below and to the right of the exact center.
+- **Pixels:** pixel `(x, y)` is the cell from `(x, y)` to `(x + 1, y + 1)`. Pixel mode rounds coordinates down; vector mode keeps fractions.
+- **Rectangles include both corners:**
+  - `rect(x0, y0, x1, y1)` is `x1 − x0 + 1` pixels wide, and the corners may come in either order.
+  - `rect(x, y, x, y)` is one pixel, and `rect(0, 0, W − 1, H − 1)` is the whole buffer.
+- **Boxes take a size:** `box(x, y, w, h)` is `rect(x, y, x + w − 1, y + h − 1)`. A `w` or `h` below 1, or NaN, draws nothing.
+- **Content outside the buffer is never drawn.**
+
+**Colors** (`col` below) can be given as:
+- a hex string, `"#ff0080"`, or with alpha, `"#ff008080"`
+- a number, `0xff0080` (always opaque)
+- `rgb(r, g, b, [a])` or `hsv(h, s, v, [a])`, with components 0…1. `hsv`'s hue wraps. These return a number that carries alpha.
+- in palette mode, a palette index, a whole number 0…255
+
+**Colors stick**, as in PICO-8: a `col` passed to a drawing call sets the current color, so later calls can leave it out. `cls(col)` is the exception, since its color is only the clear color. The color starts white in every `draw()`.
 
 ## Errors and limits
 
