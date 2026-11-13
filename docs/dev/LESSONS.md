@@ -211,3 +211,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-12 (`script/pixel-mode`, reported by the user)
 - What happened: the cloud box had Rust 1.97 and CI installs the latest stable (1.99 via `dtolnay/rust-toolchain@stable`). Clippy 1.99's new `chunks_exact_to_as_chunks` lint failed CI on code the local hooks had passed. `rustup update stable` brought the box to 1.99.1. A `rust-toolchain.toml` pinning one version for local, cloud and CI would prevent it, at the cost of bumping it by hand.
 - Status: open
+
+### environment: auto mode refused installing a system package
+- Count: 1
+- Seen: 2026-11-13 (`timeline/key-rows`)
+- What happened: to check the strip's key rows by eye under Xvfb, the agent ran one command that set up a test project, ran `apt-get install -y xdotool` (as the xdotool entry above suggests) and built the app. The auto-mode classifier refused the whole command ("Undermining Oversight"), so none of it ran. Installing system packages in a cloud session needs the user's approval, or the package in the environment's setup script. Without xdotool, the check used a temporary, uncommitted code change to show the state that needed a click. Keep installs out of compound commands, so a refusal doesn't take the rest with it.
+- Status: open
