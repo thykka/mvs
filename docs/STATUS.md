@@ -8,7 +8,6 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
-- Keyed LFO and random rate in the running app: the mod editor's rate key button, ◀ ▶ and ease row, and a pulse speeding up without a jump (tests only so far).
 - Images in scripts on Windows: a script's `load_image` file saved in an editor reloads the layer (the folder watch and event paths were only exercised on Linux, in tests without a watcher).
 
 ## In progress
