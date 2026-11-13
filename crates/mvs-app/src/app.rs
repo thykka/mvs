@@ -869,7 +869,7 @@ impl App {
     }
 
     /// The right-hand panel: the layer list above the inspector, with a
-    /// draggable split. Without layers, only the list's Add buttons.
+    /// draggable split. Without layers, only the list's Add… menu.
     fn layer_panel(&mut self, ui: &mut egui::Ui) {
         let problems = self.script_problems();
         let show_list = |app: &mut Self, ui: &mut egui::Ui| {

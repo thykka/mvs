@@ -1,5 +1,5 @@
 //! The layer list (`features/layer-list-inspector.md` → Layer list): rows,
-//! the Add buttons, and the pure helpers behind them (row order, insert and
+//! the Add… menu, and the pure helpers behind them (row order, insert and
 //! move targets, the selection after a change, duplicate names, the
 //! native-size scale).
 //!
@@ -177,7 +177,7 @@ pub struct LayerList {
 const ARM_DELAY: f64 = 0.5;
 
 impl LayerList {
-    /// Shows the Add buttons and the rows. Returns what the user did.
+    /// Shows the Add… menu and the rows. Returns what the user did.
     pub fn show(
         &mut self,
         ui: &mut egui::Ui,
@@ -198,29 +198,36 @@ impl LayerList {
         {
             self.renaming = None;
         }
-        ui.horizontal(|ui| {
+        ui.menu_button("Add…", |ui| {
+            // Media first, then generated content.
             if ui
-                .button("Add image")
+                .button("Image…")
                 .on_hover_text("Add a PNG or JPEG above the selected layer")
                 .clicked()
             {
                 actions.push(ListAction::AddImage);
             }
+            // TODO(video): enable with video clip layers.
+            ui.add_enabled(false, egui::Button::new("Video…"))
+                .on_disabled_hover_text("Video layers aren't implemented yet");
+            ui.separator();
             if ui
-                .button("Add text")
+                .button("Text")
                 .on_hover_text("Add a text layer above the selected layer")
                 .clicked()
             {
                 actions.push(ListAction::AddText);
             }
             if ui
-                .button("Add script")
+                .button("Script…")
                 .on_hover_text("Add a Lua script layer above the selected layer")
                 .clicked()
             {
                 actions.push(ListAction::AddScript);
             }
-        });
+        })
+        .response
+        .on_hover_text("Add a layer above the selected layer");
         if project.layers.is_empty() {
             return actions;
         }
