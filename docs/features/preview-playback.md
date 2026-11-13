@@ -18,6 +18,7 @@ Play the project in real time, as well as the machine allows, in sync with the a
   - the tempo: an editable BPM field (a drag is one undo step) and **Beat 1 here**, which sets `tempo.first_beat` to the playhead, so the frame shown becomes the start of a bar
 - An **Open…** button (Ctrl+O) above the canvas picks a `.mvs.json` project, or an MP3/FLAC to start a new project, with the OS file dialog (`rfd`).
 - A **stats** readout shows rendered fps, frame ms and skipped frames.
+- **Until a song is loaded** (a new window, or a project with neither a song nor layers), only Open shows: the top bar says `No song loaded`, and the transport and timeline, Export and the layer panel are hidden.
 - The layer list, inspector and timeline strip have their own ROADMAP lines and dock around the canvas.
 
 ### Fixed-step simulation

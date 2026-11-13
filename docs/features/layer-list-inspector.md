@@ -39,7 +39,7 @@ Build a project in the app instead of by hand: add, arrange, hide and remove lay
 
 ## 2. Inspector core
 
-- **Sections**, collapsible except the first:
+- **Sections**, collapsible except the first. Timing and Compositing start collapsed (every layer has them, so the room goes to the layer's own content); Content starts open. Each keeps its open state across layers:
   1. **Layer:** name, enabled, seed (an integer field with a **Randomize** button, one undo step).
   2. **Timing** (sub-feature 3).
   3. **Compositing:** opacity, blend, clip, and the transform (x, y, scale, rotation, anchor x/y). Scale is one **Scale** field while **Link X and Y** is on (the default), and **Scale X** and **Scale Y** fields while it's off, for flips (−100 %) and squash and stretch.
@@ -131,7 +131,7 @@ The #7 undo property test already covers the commands the UI issues. The impleme
   - A beat step keeps the offset in frames, capped at the target beat's last frame (beats differ by a frame when frames per beat are fractional).
   - **Set to playhead** is a `playhead` button; reset (in, fades) sets 0, clear (out) sets null.
   - Checked by eye under Xvfb (2026-11-10): the values of the fixture project, typing `5:3.7` and `83.25`, an unreadable value, a drag, clear, and undo.
-- **Panel until a song** (`shows_layer_panel` in `app.rs`, unit tested): the right-hand panel is skipped while the project has no audio and no layers, so the preview takes the whole width. It's the only way to add a layer, and the shortcuts only act on a selection, so no layer can be added without a song.
+- **Panel until a song** (`is_started` in `app.rs`, unit tested): while the project has no audio and no layers, the right-hand panel is skipped, as are the transport panel with the timeline strip and Export (button and Ctrl+E; `preview-playback.md` → Window layout), so the preview takes the window and the top bar says `No song loaded`. It's the only way to add a layer, and the shortcuts only act on a selection, so no layer can be added without a song.
 - **Copy and paste:** eframe was built without its `clipboard` feature (the workspace turns its default features off), so egui-winit fell back to a clipboard inside the app: copying worked between mvs's own fields and nowhere else. The feature adds arboard for the system clipboard (and smithay-clipboard on Wayland). egui's labels are selectable by default (`Style::interaction.selectable_labels`), and a drag can select across several labels, such as the log's lines.
   - `Fields::error_row` writes a message across the field column (monospace, error color, wrapped): the script's problem, and the media error of an image or of a script that has no problem row (an unreadable file).
   - No app shortcut uses Ctrl+C, Ctrl+X or Ctrl+V, and shortcuts are off while a text field has focus, so nothing competes with egui for them.
