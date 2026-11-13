@@ -38,7 +38,7 @@ use crate::layer_list::{
 use crate::media::{FontFiles, Media, ScriptFiles};
 use crate::position::{bar_beat, beat_step, timecode};
 use crate::preview::{Preview, letterbox};
-use crate::stats::Stats;
+use crate::stats::{Profile, Stats, Stopwatch};
 use crate::strip::{Strip, StripAction, StripContext};
 use crate::tick::{CATCH_UP_CAP, plan_tick};
 use crate::time_field::Grid;
@@ -118,6 +118,14 @@ pub struct App {
     pending_seek: Option<u64>,
     shown: Option<Shown>,
     stats: Stats,
+    /// The profile window's numbers, and whether it's open (a click on the
+    /// stats readout).
+    profile: Profile,
+    show_profile: bool,
+    /// The last UI pass's length, to tell what happens outside it.
+    last_pass_ms: Option<f64>,
+    /// How long after submission the GPU finished preview frames, in ms.
+    gpu_done: Arc<std::sync::Mutex<Vec<f64>>>,
     /// The selected layer: app state, not undoable, not saved.
     selected: Option<LayerId>,
     layer_list: LayerList,
@@ -184,6 +192,10 @@ impl App {
             pending_seek: None,
             shown: None,
             stats: Stats::default(),
+            profile: Profile::default(),
+            show_profile: false,
+            last_pass_ms: None,
+            gpu_done: Arc::default(),
             selected: None,
             layer_list: LayerList::default(),
             inspector: Inspector::default(),
@@ -422,7 +434,9 @@ impl App {
             self.messages.extend(errors);
         }
         self.videos.sync(self.doc.project(), &self.base_dir);
+        let watch = Stopwatch::start();
         let messages = self.videos.poll(now, rs.map(|rs| (&rs.device, &rs.queue)));
+        self.profile.add("videos poll", watch.ms());
         self.messages.extend(messages);
         self.finish_pending_video();
     }
@@ -1305,12 +1319,23 @@ impl App {
             self.tempo_controls(ui, t);
             ui.separator();
             let fps_now = self.stats.fps();
-            ui.monospace(format!(
-                "{fps_now} fps  {:.1} ms  skipped {} ({} drift)",
-                self.stats.frame_ms(),
-                self.stats.skipped,
-                self.stats.drift_events,
-            ));
+            let readout = egui::Label::new(
+                egui::RichText::new(format!(
+                    "{fps_now} fps  {:.1} ms  skipped {} ({} drift)",
+                    self.stats.frame_ms(),
+                    self.stats.skipped,
+                    self.stats.drift_events,
+                ))
+                .monospace(),
+            )
+            .sense(egui::Sense::click());
+            if ui
+                .add(readout)
+                .on_hover_text("Click for the profile: where each frame's time goes")
+                .clicked()
+            {
+                self.show_profile = !self.show_profile;
+            }
             if let Some(job) = &self.analysis_job {
                 ui.separator();
                 ui.label(format!("Analyzing… {:.0}%", job.progress() * 100.0));
@@ -1484,9 +1509,11 @@ impl App {
         if plan.reset {
             preview.pipeline.reset();
         }
+        let watch = Stopwatch::start();
         for n in plan.steps {
             preview.pipeline.step(&scene, n);
         }
+        self.profile.add("pipeline step", watch.ms());
         // Pending script work: a resimulation chunk, a Reset, a new load.
         preview.pipeline.settle(&scene);
 
@@ -1512,7 +1539,16 @@ impl App {
             return;
         }
         let timer = self.stats.start_frame();
+        let watch = Stopwatch::start();
         let (texture, size) = preview.render(rs, &scene, plan.draw, self.scale);
+        self.profile.add("preview render (CPU)", watch.ms());
+        let done = self.gpu_done.clone();
+        let sent = Stopwatch::start();
+        rs.queue.on_submitted_work_done(move || {
+            if let Ok(mut done) = done.lock() {
+                done.push(sent.ms());
+            }
+        });
         self.stats.end_frame(timer);
         self.shown = Some(Shown {
             frame: plan.draw,
@@ -1524,6 +1560,43 @@ impl App {
             texture,
             size,
         });
+    }
+
+    /// The profile window: the last second's timings and video work, and
+    /// each video layer's state, with Copy to paste them somewhere.
+    fn profile_window(&mut self, ctx: &egui::Context) {
+        if !self.show_profile {
+            return;
+        }
+        let mut text = self.profile.report().to_owned();
+        let videos = self.videos.describe();
+        if !videos.is_empty() {
+            text += "\n";
+            text += &videos.join("\n");
+        }
+        text += &format!(
+            "\nplaying: {}, preview scale: {:?}, output {}x{} @ {} fps",
+            self.is_playing(),
+            self.scale,
+            self.doc.project().output.width,
+            self.doc.project().output.height,
+            self.fps(),
+        );
+        let mut open = true;
+        egui::Window::new("Profile")
+            .open(&mut open)
+            .resizable(false)
+            .show(ctx, |ui| {
+                if ui.button("Copy").clicked() {
+                    ctx.copy_text(text.clone());
+                }
+                ui.add(
+                    egui::Label::new(egui::RichText::new(&text).monospace())
+                        .wrap_mode(egui::TextWrapMode::Extend)
+                        .selectable(true),
+                );
+            });
+        self.show_profile = open;
     }
 
     fn canvas(&mut self, ui: &mut egui::Ui) {
@@ -1611,6 +1684,18 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        let pass = Stopwatch::start();
+        if let (Some(interval), Some(last)) = (self.profile.begin_pass(), self.last_pass_ms) {
+            // egui's painting, the present and any wait on the GPU.
+            self.profile
+                .add("outside the UI pass", (interval - last).max(0.0));
+        }
+        self.videos.profile_into(&mut self.profile);
+        let done = self.gpu_done.lock().map(|mut d| std::mem::take(&mut *d));
+        for ms in done.unwrap_or_default() {
+            // An upper bound: the callback runs when wgpu next polls.
+            self.profile.add("preview GPU done after", ms);
+        }
         self.poll_jobs();
         if let Some((pick, path)) = self.dialogs.poll() {
             self.picked(pick, path);
@@ -1644,6 +1729,7 @@ impl eframe::App for App {
             .frame(egui::Frame::NONE)
             .show(ui, |ui| self.canvas(ui));
         self.export_ui(&ctx, frame.wgpu_render_state());
+        self.profile_window(&ctx);
         // Outside the UI closures, with the window as the dialog's parent.
         self.dialogs.start(&ctx, frame);
 
@@ -1670,6 +1756,13 @@ impl eframe::App for App {
             // Keep the audio watchdog running while idle.
             ctx.request_repaint_after(WATCHDOG_INTERVAL);
         }
+        if self.show_profile {
+            // Fresh numbers while it's open.
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        let ms = pass.ms();
+        self.profile.add("UI pass", ms);
+        self.last_pass_ms = Some(ms);
     }
 }
 

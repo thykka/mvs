@@ -30,6 +30,8 @@ use mvs_video::process::ffprobe_for;
 use mvs_video::proxy::{ProxyReader, make_proxy};
 use mvs_video::{VideoFrame, VideoInfo, VideoSource, cache};
 
+use crate::stats::{Profile, Stopwatch};
+
 /// How long a paused frame waits before the original decoder replaces the
 /// proxy frame, in seconds.
 pub const SETTLE: f64 = 0.25;
@@ -141,6 +143,23 @@ pub struct VideoFiles {
     version: u64,
     /// The over-the-cap notice is shown once.
     over_cap_noticed: bool,
+    /// Work done since the last [`VideoFiles::profile_into`].
+    work: RefCell<Work>,
+}
+
+/// What the video layers cost, for the profile window.
+#[derive(Default)]
+struct Work {
+    /// Proxy frames decoded and their ms (read and JPEG decode).
+    proxy: Vec<f64>,
+    /// Frame uploads and their ms.
+    uploads: Vec<f64>,
+    /// Original frames that arrived from the decoder threads.
+    originals: u64,
+    /// Requests sent to the decoder threads.
+    requests: u64,
+    /// Frames drawn with an older frame while the wanted one was pending.
+    held: u64,
 }
 
 impl VideoFiles {
@@ -157,6 +176,7 @@ impl VideoFiles {
             gpu: None,
             version: 0,
             over_cap_noticed: false,
+            work: RefCell::default(),
         }
     }
 
@@ -310,8 +330,12 @@ impl VideoFiles {
             while let Ok(result) = worker.rx.try_recv() {
                 match result {
                     Ok(frame) => {
-                        if let Some(tex) = self.gpu.as_ref().and_then(|(d, q)| upload(d, q, &frame))
-                        {
+                        let watch = Stopwatch::start();
+                        let tex = self.gpu.as_ref().and_then(|(d, q)| upload(d, q, &frame));
+                        let work = self.work.get_mut();
+                        work.uploads.push(watch.ms());
+                        work.originals += 1;
+                        if let Some(tex) = tex {
                             state.original = Some((frame.index, tex));
                             clip.error = None;
                             self.version += 1;
@@ -336,6 +360,7 @@ impl VideoFiles {
             let since = *state.wanted_since.get_or_insert(now);
             if now - since >= SETTLE {
                 state.requested = Some(wanted);
+                self.work.get_mut().requests += 1;
                 let _ = worker.tx.send(wanted);
             } else if let Some(ctx) = &self.ctx {
                 let left = SETTLE - (now - since);
@@ -449,9 +474,65 @@ impl VideoFiles {
             && let Some(worker) = &clip.worker
         {
             state.requested = Some(index);
+            self.work.borrow_mut().requests += 1;
             let _ = worker.tx.send(index);
         }
-        state.original.as_ref().map(|(_, tex)| tex.clone())
+        let held = state.original.as_ref().map(|(_, tex)| tex.clone());
+        if held.is_some() {
+            self.work.borrow_mut().held += 1;
+        }
+        held
+    }
+
+    /// Adds the work done since the last call to `profile`.
+    pub fn profile_into(&self, profile: &mut Profile) {
+        let work = self.work.take();
+        for ms in work.proxy {
+            profile.add("video: proxy decode", ms);
+        }
+        for ms in work.uploads {
+            profile.add("video: upload", ms);
+        }
+        profile.count("video: original frames", work.originals);
+        profile.count("video: decoder requests", work.requests);
+        profile.count("video: held frames", work.held);
+    }
+
+    /// One line per video layer: its source, size and proxy state.
+    pub fn describe(&self) -> Vec<String> {
+        self.clips
+            .iter()
+            .map(|(id, clip)| {
+                let source = self.sources.get(&clip.resolved);
+                let size = match source.map(|s| &s.probe) {
+                    Some(Probe::Ready(i)) => {
+                        format!("{}x{}, {} frames", i.width, i.height, i.pts.len())
+                    }
+                    Some(Probe::Running(_)) => "probing".into(),
+                    Some(Probe::Failed(e)) => format!("failed: {e}"),
+                    None => "no source".into(),
+                };
+                let proxy = match source.map(|s| &s.proxy) {
+                    Some(Proxy::Making(job)) => {
+                        format!(
+                            "proxy making ({} frames done)",
+                            job.progress.load(Ordering::Relaxed)
+                        )
+                    }
+                    Some(Proxy::Ready(_)) if clip.state.borrow().proxy.is_some() => {
+                        "proxy in use".into()
+                    }
+                    Some(Proxy::Ready(_)) => "proxy ready, not open".into(),
+                    Some(Proxy::Failed) => "proxy failed".into(),
+                    Some(Proxy::None) | None => "no proxy".into(),
+                };
+                let file = Path::new(&clip.resolved)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                format!("layer {id}: {file}: {size}; {proxy}")
+            })
+            .collect()
     }
 
     fn proxy_frame(&self, state: &mut ClipState, index: usize) -> Option<Arc<ImageTexture>> {
@@ -461,8 +542,14 @@ impl VideoFiles {
             return Some(tex.clone());
         }
         let (device, queue) = self.gpu.as_ref()?;
+        let watch = Stopwatch::start();
         let frame = state.proxy.as_mut()?.frame(index).ok()?;
-        let tex = upload(device, queue, &frame)?;
+        let decoded = watch.ms();
+        let tex = upload(device, queue, &frame);
+        let mut work = self.work.borrow_mut();
+        work.proxy.push(decoded);
+        work.uploads.push(watch.ms() - decoded);
+        let tex = tex?;
         state.proxied = Some((index, tex.clone()));
         Some(tex)
     }

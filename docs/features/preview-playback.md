@@ -17,7 +17,7 @@ Play the project in real time, as well as the machine allows, in sync with the a
   - a preview scale selector (1, ½, ¼)
   - the tempo: an editable BPM field (a drag is one undo step) and **Beat 1 here**, which sets `tempo.first_beat` to the playhead, so the frame shown becomes the start of a bar
 - An **Open…** button (Ctrl+O) above the canvas picks a `.mvs.json` project, or an MP3/FLAC to start a new project, with the OS file dialog (`rfd`).
-- A **stats** readout shows rendered fps, frame ms and skipped frames.
+- A **stats** readout shows rendered fps, frame ms and skipped frames. Clicking it opens the **Profile** window (`stats::Profile`, added 2026-11-13 to find a video playback slowdown): per one-second window, the calls, average and max ms of each part of the UI pass (videos poll, pipeline step, preview render on the CPU, the whole pass), the gap between passes and the time outside the pass (egui's painting, the present, GPU waits), how long after submission the GPU finished preview frames (an upper bound), the video counters (proxy decodes, uploads, original frames, decoder requests, held frames), and each video layer's source and proxy state. **Copy** puts the text on the clipboard.
 - **Until a song is loaded** (a new window, or a project with neither a song nor layers), only Open shows: the top bar says `No song loaded`, and the transport and timeline, Export and the layer panel are hidden.
 - The layer list, inspector and timeline strip have their own ROADMAP lines and dock around the canvas.
 

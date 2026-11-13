@@ -13,7 +13,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## In progress
 
-- Nothing.
+- Video playback performance: with one video layer the preview drops from 30 to under 9 fps on the user's Windows machine (2026-11-13). Lowering the proxy job's priority (below normal, half the cores) didn't fix it there. The Profile window (click the stats readout) was added to measure it on that machine; next step is reading its numbers while playing.
 
 ## Next up
 
