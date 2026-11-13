@@ -223,3 +223,15 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-13 (`timeline/editing-keys`)
 - What happened: the strip's key drag set the selection to the keys' new frames in the same frame it sent the move, but the app applies the strip's actions after the strip draws. For that frame the selection named frames the keys weren't on yet, so selected keys drew amber, and a slow drag blinked. The Xvfb check took screenshots only after the drag settled, so it missed it; the user reported it. Fixed by taking up the new selection on the next frame. To catch this kind of bug, take screenshots in the middle of a gesture, right after each pointer step.
 - Status: open
+
+### environment: the app started before Xvfb was listening
+- Count: 1
+- Seen: 2026-11-13 (`ui/add-menu`)
+- What happened: to check the Add… menu by eye, the agent started Xvfb in the background and the app right after it in the same command. The app exited with `XOpenDisplayFailed`, and the screenshot was black. Started again once Xvfb was up, it worked. Wait for the display first (`until xdpyinfo -display :99 >/dev/null 2>&1; do …; done`) before starting the app.
+- Status: open
+
+### environment: git fetch refused with 503 by the session's git proxy
+- Count: 1
+- Seen: 2026-11-13 (`ui/add-menu`, merge)
+- What happened: at merge time `git fetch origin main` failed twice in a row with "credential service temporarily unavailable; retry shortly" (HTTP 503 from the session's git proxy), while the MCP servers were reconnecting. The push to the feature branch a few minutes earlier had worked. The rebase that followed in the same command ran against the stale local `origin/main` and said "up to date", which proved nothing. Don't chain the rebase after a fetch with `&&` hidden behind `| tail`: the pipe hides the fetch's failure. Wait a minute and retry the fetch alone.
+- Status: open
