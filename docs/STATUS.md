@@ -8,8 +8,6 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
-- Keying in the inspector, in the running app: only its key-list logic is unit-tested (there are no UI tests). To try: on a text layer, click the diamond next to **mod** on Rotation, move the playhead, drag the field, and check the ◀ ▶ buttons, the ease row and that each drag is one undo step. Also the color picker and a checkbox, and a modulator's amount.
-
 - Images in scripts on Windows: a script's `load_image` file saved in an editor reloads the layer (the folder watch and event paths were only exercised on Linux, in tests without a watcher).
 
 ## In progress

@@ -159,6 +159,7 @@ The keyframe core (`crates/mvs-core/src/modulation/keyframes.rs`; the command in
   - The mod editor's amount row keys `modulation.<path>.amount`; while it's keyed, the field shows and edits the keyed amount.
   - Dragging a keyed field while playing keys each frame the playhead passes, like recording. Not designed; it fell out of auto-key at the playhead.
   - The layer list's show/hide button still sets the stored `enabled`, which is ignored while `enabled` is keyed.
+  - Checked by the user in the running app with complex use cases, 2026-11-13: nothing came up.
 - **Tests.** The unit tests listed above are in `keyframes/tests.rs`, `color.rs` and `project::command`. `tests/project.rs` generates `SetKeyframes` for the undo guardrail. `tests/modulation.rs` seeks a slewed modulator with a keyed amount. The export determinism project has scale, amount, `enabled` and color keys.
 
 ## Open decisions
