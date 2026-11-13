@@ -8,6 +8,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
+- Keyed LFO and random rate in the running app: the mod editor's rate key button, ◀ ▶ and ease row, and a pulse speeding up without a jump (tests only so far).
 - Images in scripts on Windows: a script's `load_image` file saved in an editor reloads the layer (the folder watch and event paths were only exercised on Linux, in tests without a watcher).
 
 ## In progress
@@ -16,7 +17,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-1. MVP implementation in ROADMAP order. Next is keyframes (`features/keyframes.md`): the core and the inspector's keying are done, so next is keyed rate, then the strip's key rows and key editing. One open decision: whether dragging key values in the strip is needed before a graph editor, settled while building the last item.
+1. MVP implementation in ROADMAP order. Next is keyframes (`features/keyframes.md`): the core, the inspector's keying and keyed rate are done, so next are the strip's key rows and key editing. One open decision: whether dragging key values in the strip is needed before a graph editor, settled while building the last item.
 2. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, the layer panel's width and split, and the loop scrub toggle and length) and the unsaved-changes prompt on close (also before Open replaces a dirty project).
 
 ## Known issues
