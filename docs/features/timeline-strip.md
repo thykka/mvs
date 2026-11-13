@@ -14,7 +14,7 @@ Place the playhead, the first beat and layer in/out points precisely, even in an
 - **The mouse wheel zooms** around the pointer, without a modifier. (If the strip later needs vertical scrolling, the binding is revisited.)
 - Zoomed out, the whole project fits the strip. Zoomed in, the limit is **16 px per frame**.
 - When zoomed in, the strip scrolls horizontally. While playing, the view follows the playhead.
-- **Panning** without playing: Shift+wheel (or a horizontal wheel), a middle-button drag anywhere on the strip, or a drag on an empty part of the layer rows. Ctrl+wheel and a pinch zoom too. No scrollbar.
+- **Panning** without playing: Shift+wheel (or a horizontal wheel), a middle-button drag anywhere on the strip, or a drag on an empty part of the layer rows. (A drag on a bar's body moves the layer: `video-layer.md` → Timeline.) Ctrl+wheel and a pinch zoom too. No scrollbar.
 
 ### Beat and bar grid
 

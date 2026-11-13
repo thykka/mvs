@@ -10,6 +10,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 - Images in scripts on Windows: a script's `load_image` file saved in an editor reloads the layer (the folder watch and event paths were only exercised on Linux, in tests without a watcher).
 - Video layers on Windows with the example capture (1080p HEVC, about 60 fps, variable frame rate): Video… and Replace… through the file dialog, hardware decoding, proxy time and size, smooth scrubbing once the proxy is ready, playback, and export matching the paused preview. Under Xvfb only the parts listed in `video-layer.md` → Implementation notes were checked.
+- Clip editing in the strip on Windows: body drag with and without Shift, a video clip's left-edge trim, and split (S and the inspector's Split button).
 
 ## In progress
 
@@ -17,8 +18,8 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-1. MVP implementation in ROADMAP order: video clip layers are done, so next is the clip editing in the strip (`timeline`: body drag moving keys, left-edge trim keeping the picture, split), in `features/video-layer.md`.
-2. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, the layer panel's width and split, and the loop scrub toggle and length) and the unsaved-changes prompt on close (also before Open replaces a dirty project).
+1. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, the layer panel's width and split, and the loop scrub toggle and length) and the unsaved-changes prompt on close (also before Open replaces a dirty project).
+2. `docs`: document the implemented features in README.md, with keyboard shortcuts and command-line arguments (the last Phase 1 item in ROADMAP).
 
 ## Known issues
 

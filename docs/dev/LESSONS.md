@@ -242,3 +242,10 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-13 (`video/clip-layers`)
 - What happened: the user reported video playback at under 9 fps. The agent measured release builds only and shipped a proxy-priority change, which didn't help; then built a profiling window. The user had been running `cargo run` (the unoptimized dev profile), where a proxy frame took 102 ms to decode against 2 ms in release. Asking how the app was started, or timing the hot step in both profiles, would have found it at once. Fixed by optimizing dependencies in dev builds.
 - Status: open
+
+### environment: a WAV song didn't load
+- Count: 1
+- Seen: 2026-11-13 (`timeline/clip-editing`)
+- What happened: for an Xvfb check, the agent made the test project's silent song a WAV file. The app said "no suitable format reader found": mvs reads MP3 and FLAC only (`features/audio.md`). Converted to FLAC, it loaded. Generate test songs as FLAC.
+- Status: open
+

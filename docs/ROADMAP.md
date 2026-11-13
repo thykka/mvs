@@ -49,7 +49,7 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `timeline`: editing keys in the strip: select, box select, drag with snapping, replace on collision, Delete, double-click and the ease menu. Dragging key values goes to the graph editor ([spec](features/keyframes.md#timeline-strip))
 - [x] `ui`: one **Add…** button with a layer type menu (Image…, Video…, Text, Script…) instead of a button per type ([spec](features/layer-list-inspector.md#1-layer-list))
 - [x] `video`: Video clip layers: `source_in`, frame mapping by pts, decoding through ffmpeg with hardware decoding, and background proxies for the preview ([spec](features/video-layer.md))
-- [ ] `timeline`: body drag for every layer type, moving its keys (Shift: without them); left-edge trim that keeps a clip's picture in place; split for video layers ([spec](features/video-layer.md#timeline-trim-move-and-split))
+- [x] `timeline`: body drag for every layer type, moving its keys (Shift: without them); left-edge trim that keeps a clip's picture in place; split for video layers ([spec](features/video-layer.md#timeline-trim-move-and-split))
 - [ ] `docs`: Document the implemented features in README.md, with sections on keyboard shortcuts and command-line arguments
 
 ## Phase 2: Effects
