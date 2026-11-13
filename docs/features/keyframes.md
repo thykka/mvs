@@ -196,7 +196,7 @@ The keyframe core (`crates/mvs-core/src/modulation/keyframes.rs`; the command in
 Agreed out of scope for the MVP:
 - Bezier handles, and a graph editor. Dragging key values up or down belongs to the graph editor (Q17).
 - Choosing the color space per parameter (OKLCH, HSV) instead of OKLab only. Not per segment.
-- Key times relative to the layer's in point, chosen by the user per parameter or per layer. This goes with the `timeline` drag/arrange item, since keys should be able to move with their layer.
+- Key times relative to the layer's in point, chosen by the user per parameter or per layer. Meanwhile keys stay in absolute beats, and dragging a layer's body shifts its keys with it, or leaves them with Shift (`video-layer.md` → Timeline, 2026-11-13).
 - Copying and pasting keys.
 - Scaling the values of selected keys, for example to retune a keyed amount at once.
 - Keying other modulator fields (phase, curve range, slew, and so on), and script choice params.

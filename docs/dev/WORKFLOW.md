@@ -52,6 +52,7 @@ Add a line here to introduce a new scope.
 - `layers`: shared layer model and behavior
 - `text-layers`
 - `image-layers`
+- `video`: video clip layers, decoding, proxies
 - `script`: Lua runtime and script API
 - `modulation`
 - `timeline`: time, tempo, timeline strip

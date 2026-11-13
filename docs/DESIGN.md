@@ -26,7 +26,7 @@ This document holds the agreed product and architecture decisions. Changes made 
 - **GPU:** wgpu (DX12/Vulkan)
 - **Scripting:** LuaJIT, embedded through `mlua`
 - **Audio:** decoded with symphonia (MP3, FLAC) and played back with cpal
-- **Video I/O:** `ffmpeg.exe` run as a subprocess, with raw frames piped in or out, so ffmpeg libraries are never linked. The app finds it on PATH or at a path set in settings (`winget install ffmpeg`), and doesn't bundle it.
+- **Video I/O:** `ffmpeg.exe` run as a subprocess, with raw frames piped in or out, so ffmpeg libraries are never linked. Video clips are decoded the same way, with `-hwaccel auto`. The app finds it on PATH or at a path set in settings (`winget install ffmpeg`), and doesn't bundle it.
 - **Target:** Windows first (i5-10600K, RTX 4060 Ti 16 GB). The stack is cross-platform, and development and CI run on Linux.
 
 ## Project model
@@ -61,8 +61,7 @@ Every one of these parameters can be modulated.
   - a time range with a "whole track" option
   - fades
 - **Script:** a Lua visualizer (see below).
-
-The model leaves room for later layer types (video clips) and keyframed parameters.
+- **Video:** a clip from a video file, trimmed within its source, moved and split on the timeline. The preview scrubs through background proxies, and export decodes the original (`features/video-layer.md`).
 
 ## Scripts
 
