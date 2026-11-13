@@ -13,6 +13,7 @@ use serde_json::Value;
 
 use super::modulation::curve_preview;
 use super::{Edit, Fields, option_label};
+use crate::key_rows::KEY_AMBER;
 
 /// The beat a key placed on frame `n` gets: the beat at the frame's start,
 /// or at its middle if rounding put the start's beat in the frame before.
@@ -100,8 +101,6 @@ pub fn key_value(v: &Value) -> Option<KeyValue> {
     }
 }
 
-/// Amber: the key button of a path with keys.
-const AMBER: egui::Color32 = egui::Color32::from_rgb(240, 170, 40);
 /// The key glyphs' width.
 const GLYPH_WIDTH: f32 = 13.0;
 
@@ -137,7 +136,7 @@ fn glyph_button(ui: &mut egui::Ui, glyph: Glyph, enabled: bool) -> egui::Respons
     let hovered = resp.hovered() && enabled;
     match glyph {
         Glyph::Key { keyed, on } => {
-            let color = if keyed { AMBER } else { weak };
+            let color = if keyed { KEY_AMBER } else { weak };
             let points = vec![
                 c + egui::vec2(0.0, -r),
                 c + egui::vec2(r, 0.0),

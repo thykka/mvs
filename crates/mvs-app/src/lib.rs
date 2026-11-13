@@ -10,6 +10,7 @@ pub mod families;
 pub mod file_dialog;
 pub mod images;
 pub mod inspector;
+pub mod key_rows;
 pub mod layer_list;
 pub mod media;
 pub mod position;
