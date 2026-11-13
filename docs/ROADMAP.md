@@ -38,37 +38,37 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `script`: text in scripts (`load_font`, `font`, `text`, `text_size`), vector mode, on the previous item's loading and textured quads ([spec](features/script-drawing.md#text-and-images))
 - [x] `script`: pixel mode API (palette, previous frame) ([spec](features/script-drawing.md))
 - [x] `script`: one Lua API reference, `docs/scripting/API.md`, so scripting needs one doc instead of `script-runtime.md` and `script-drawing.md` side by side. Gathered from the two specs: the script's top-level declarations (`meta`, params), lifecycle and globals, then the API calls, with separate sections for what only applies in vector mode or only in pixel mode. The user then reviews and edits it
-- [ ] `ui`: copy and paste: select and copy error and log messages, and copy and paste in text fields
 - [x] `layers`: separate Scale X and Scale Y in the layer transform, with a toggle that links them (scale Y follows scale X), so images can be flipped and scale animated without keeping the aspect ratio
 - [x] `audio`: keep working when another app takes the audio device (opening OBS Studio while mvs runs stops the preview updating or the playhead moving; see STATUS → Known issues)
+- [ ] `ui`: copy and paste: select and copy error and log messages, and copy and paste in text fields
+- [ ] `modulation`: Keyframed parameters
+- [ ] `video`: Video clip layers (decoding through ffmpeg)
+- [ ] `timeline`: Drag, trim, split and arrange clips on the timeline
+- [ ] `docs`: Document the implemented features in README.md, with sections on keyboard shortcuts and command-line arguments
 
 ## Phase 2: Effects
 
 - [ ] Shader filter effects in the layer effect stack: color correction, feedback, kaleidoscope, blur, displacement…
-- [ ] Preset library for scripts and effects
+- [ ] User authorable shader filters
 
-## Phase 3: Video
+## Phase 3: Video enhancements
 
-- [ ] Video clip layers (decoding through ffmpeg)
-- [ ] Trim, split and arrange clips on the timeline
-- [ ] Clip time-stretching
-- [ ] Keyframed parameters
+- [ ] `video`: Clip time-stretching
 
 ## Phase 4: Later
 
-- [ ] `script`: script library and per-project copies. Moved out of the MVP (2026-11-12): projects work without it, so the design waits until the MVP has been used on real projects. The draft in `script-runtime.md` → Library and project copies needs redesign first. Open questions: what the library is for (your own reusable sketches, starters shipped with mvs, or both); where a project lives (today a new project saves next to its audio, with no save dialog, so the "project dir" is the music folder); and what one script is, since its assets must sit in its own folder (`script-drawing.md` → Text and images), which a flat `<project>/scripts/` doesn't allow
+- [ ] `script`: Color helpers: `r, g, b, a = to_rgb(col)`, `h, s, v, a = to_hsv(col)`, and adjustments such as `brightness(col, factor)`, `saturation(col, factor)` and `hue(col, shift)`
 - [ ] `script`: generated LuaLS definitions (`scripting/mvs.d.lua`) and the generated reference section of `docs/scripting/API.md` ([spec](features/script-runtime.md))
 - [ ] `script`: example scripts (spectrum bars, oscilloscope, pixel-mode particles and feedback)
-- [ ] Adaptive preview resolution
+- [ ] Beat detection
 - [ ] Tempo map (BPM changes over time)
-- [ ] Beat detection (for DJ mixes)
+- [ ] `script`: script library and per-project copies. Moved out of the MVP (2026-11-12): projects work without it, so the design waits until the MVP has been used on real projects. The draft in `script-runtime.md` → Library and project copies needs redesign first. Open questions: what the library is for (your own reusable sketches, starters shipped with mvs, or both); where a project lives (today a new project saves next to its audio, with no save dialog, so the "project dir" is the music folder); and what one script is, since its assets must sit in its own folder (`script-drawing.md` → Text and images), which a flat `<project>/scripts/` doesn't allow
+- [ ] Adaptive preview resolution
 
 ## Future ideas
 
-Unscheduled ideas, roughly from least to most effort:
+- UI for project-wide settings (decided so far: [spec](features/layer-list-inspector.md#later-project-settings))
 - A vector line font for scripts, from the user's PICO-8 line font (gist.github.com/thykka/6fba27b1eafa36c8ecda9cd529a0bf37): glyphs drawn as strokes, neat at many sizes but without every glyph. It would get its own calls rather than `load_font`, `font` and `text`
-- Color helpers for scripts: `r, g, b, a = to_rgb(col)`, `h, s, v, a = to_hsv(col)`, and adjustments such as `brightness(col, factor)`, `saturation(col, factor)` and `hue(col, shift)`
-- Document the implemented features in README.md, with sections on keyboard shortcuts and command-line arguments
 - Optional nearest-neighbour filtering per layer (for pixel art)
 - Publish the project under a copyleft license (GPL-3.0 or similar): check what that needs, such as dependency license compatibility (e.g. via `cargo deny`), a LICENSE file, headers and attribution for bundled assets
 - Report export progress to the OS, so Windows shows it on the taskbar button
@@ -79,13 +79,11 @@ Unscheduled ideas, roughly from least to most effort:
 - Opening an audio file (rather than a project) creates a text layer from the song's artist and title metadata, when both are present
 - Adding several images at once, and dropping files onto the window to add layers
 - Text layer letter spacing that can be changed and animated
-- UI for project-wide settings (decided so far: [spec](features/layer-list-inspector.md#later-project-settings))
 - Multi-select in the layer list, with batch editing of the selected layers' parameters; picking layers on the canvas
 - A tile fit mode for image and script layers, like a repeating CSS background: copies fill the visible area, with their scale set separately from the layer transform (which today would shrink the whole tiled field). Open: whether the tiled area can be limited instead of always covering the canvas
 - A sprite model for image and script layers: today a sprite is `contain`-fitted into a canvas-sized layer texture and scaled back down to its own size, so a small sprite costs a full layer texture, and `blur_extend` and `mirror_extend` fill out to the canvas's aspect ratio, which means nothing for a sprite. Decide too whether fill-the-frame modes should fill the visible frame after the layer transform rather than the layer texture
 - Effect layers: apply one or more effects to everything composited below, like an adjustment layer in Photoshop
 - Animated text (typewriter, per-letter motion)
-- Envelopes drawn over time: a curve on the timeline for a modulator's amount, and for the other modulatable parameters. The user wants to refine a spec before it's built; it overlaps Phase 3's keyframed parameters
 - A built-in code editor
 - State snapshots for instant, accurate seeks in stateful scripts
 - Timeline grid colors and opacities as app settings (not project settings)
