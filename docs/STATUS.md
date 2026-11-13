@@ -8,7 +8,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
-- Key rows in the strip (`features/keyframes.md` → Implementation notes): checked by eye under Xvfb with the v2 fixture expanded by a temporary code change, since clicking the expander needs `xdotool`, which the session couldn't install. The expander click itself, and the look on Windows, are unchecked.
+- Key rows in the strip (`features/keyframes.md` → Implementation notes): checked by eye under Xvfb with the v2 fixture expanded by a temporary code change, since clicking the expander needs `xdotool`, which the session couldn't install (it's in the setup script now). The expander click itself, and the look on Windows, are unchecked.
 
 - Images in scripts on Windows: a script's `load_image` file saved in an editor reloads the layer (the folder watch and event paths were only exercised on Linux, in tests without a watcher).
 

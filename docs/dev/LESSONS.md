@@ -94,7 +94,7 @@ A log of mistakes made during development, so that recurring ones can be prevent
 ### environment: xdotool keys didn't reach the app under Xvfb
 - Count: 1
 - Seen: 2026-11-10 (`ui/inspector-core`)
-- What happened: checking undo by eye, the agent clicked the canvas and sent `xdotool key ctrl+z`, and nothing happened, though mouse clicks and drags worked. Xvfb runs without a window manager, so a click doesn't give the window keyboard focus. `xdotool windowfocus $(xdotool search --name mvs | head -1)` before the keys fixed it. `xdotool` isn't in the image (`apt-get install -y xdotool`).
+- What happened: checking undo by eye, the agent clicked the canvas and sent `xdotool key ctrl+z`, and nothing happened, though mouse clicks and drags worked. Xvfb runs without a window manager, so a click doesn't give the window keyboard focus. `xdotool windowfocus $(xdotool search --name mvs | head -1)` before the keys fixed it. `xdotool` is in the environment's setup script since 2026-11-13.
 - Status: open
 
 ### workflow: read one command's output as another's
@@ -216,4 +216,4 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Count: 1
 - Seen: 2026-11-13 (`timeline/key-rows`)
 - What happened: to check the strip's key rows by eye under Xvfb, the agent ran one command that set up a test project, ran `apt-get install -y xdotool` (as the xdotool entry above suggests) and built the app. The auto-mode classifier refused the whole command ("Undermining Oversight"), so none of it ran. Installing system packages in a cloud session needs the user's approval, or the package in the environment's setup script. Without xdotool, the check used a temporary, uncommitted code change to show the state that needed a click. Keep installs out of compound commands, so a refusal doesn't take the rest with it.
-- Status: open
+- Status: resolved → `xdotool` added to the "mvs" environment's setup script by the user (2026-11-13).
