@@ -7,10 +7,12 @@ use eframe::egui;
 use mvs_core::modulation::easing::Easing;
 use mvs_core::modulation::keyframes::{Ease, amount_at, amount_path};
 use mvs_core::modulation::params::Param;
+use mvs_core::modulation::rate::{Clock, rate_path};
 use mvs_core::modulation::{
     AudioFeature, Lfo, MAX_SEED, MAX_WINDOW, MIN_RATE, Modulator, Random, Shape, Source,
     default_seed,
 };
+use mvs_core::time::frame_time;
 
 use super::{Edit, Fields, Unit, option_label};
 
@@ -281,7 +283,7 @@ impl Fields<'_> {
             Source::Audio(_) => {}
             Source::Lfo(lfo) => self.lfo_rows(ui, path, m, lfo),
             Source::Random(r) => {
-                self.rate_row(ui, path, m, r.rate);
+                self.rate_row(ui, path, m);
                 self.row(ui, "  seed", None, |f, ui| {
                     let mut seed = r.seed;
                     let resp = ui.add(
@@ -351,7 +353,7 @@ impl Fields<'_> {
                 });
             }
         });
-        self.rate_row(ui, path, m, lfo.rate);
+        self.rate_row(ui, path, m);
         self.row(ui, "  phase", None, |f, ui| {
             f.mod_number(
                 ui,
@@ -390,15 +392,36 @@ impl Fields<'_> {
         }
     }
 
-    /// An LFO's or random source's rate in beats, with presets.
-    fn rate_row(&mut self, ui: &mut egui::Ui, path: &str, m: &Modulator, rate: f64) {
+    /// An LFO's or random source's rate in beats, with presets and its key
+    /// button: while it's keyed, the field shows the keyed rate at the
+    /// playhead, and edits and presets key it.
+    fn rate_row(&mut self, ui: &mut egui::Ui, path: &str, m: &Modulator) {
         let set = |m: &mut Modulator, v: f64| match &mut m.source {
             Source::Lfo(l) => l.rate = v,
             Source::Random(r) => r.rate = v,
             Source::Audio(_) => {}
         };
+        let key_path = rate_path(path);
+        let (project, n) = (self.project, self.time.frame);
+        let beat = project.beat_at(frame_time(n, project.output.fps.max(1)));
+        let rate = Clock::of(self.layer, path, m, project).rate(beat);
+        let range = Some(MIN_RATE..=64.0);
         self.row(ui, "  rate", None, |f, ui| {
-            f.mod_number(ui, path, m, rate, BEATS, Some(MIN_RATE..=64.0), set);
+            let keyed = f.keys(&key_path).is_some();
+            if keyed {
+                let (resp, v) = number_drag(ui, rate, BEATS, range);
+                if resp.drag_started() {
+                    f.edits.push(Edit::Begin);
+                }
+                if resp.changed() && v.is_finite() && v != rate {
+                    f.auto_key(&key_path, &v.into());
+                }
+                if resp.drag_stopped() {
+                    f.edits.push(Edit::End);
+                }
+            } else {
+                f.mod_number(ui, path, m, rate, BEATS, range, set);
+            }
             let id = f.id(&format!("{path}#rate"));
             let mut picked = None;
             egui::ComboBox::from_id_salt(id)
@@ -422,9 +445,16 @@ impl Fields<'_> {
                     }
                 });
             if let Some(beats) = picked {
-                f.modulate(path, m, |m| set(m, beats));
+                if keyed {
+                    f.auto_key(&key_path, &beats.into());
+                } else {
+                    f.modulate(path, m, |m| set(m, beats));
+                }
             }
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            ui.with_layout(right, |ui| f.key_buttons(ui, &key_path, &rate.into()));
         });
+        self.ease_row(ui, &key_path);
     }
 
     /// Slew, average and the curve: one **chain** row while they're all
