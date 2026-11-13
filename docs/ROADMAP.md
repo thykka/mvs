@@ -40,7 +40,7 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `script`: one Lua API reference, `docs/scripting/API.md`, so scripting needs one doc instead of `script-runtime.md` and `script-drawing.md` side by side. Gathered from the two specs: the script's top-level declarations (`meta`, params), lifecycle and globals, then the API calls, with separate sections for what only applies in vector mode or only in pixel mode. The user then reviews and edits it
 - [x] `layers`: separate Scale X and Scale Y in the layer transform, with a toggle that links them (scale Y follows scale X), so images can be flipped and scale animated without keeping the aspect ratio
 - [x] `audio`: keep working when another app takes the audio device (opening OBS Studio while mvs runs stops the preview updating or the playhead moving; see STATUS → Known issues)
-- [ ] `ui`: copy and paste: select and copy error and log messages, and copy and paste in text fields
+- [x] `ui`: copy and paste: select and copy error and log messages, and copy and paste in text fields
 - [ ] `modulation`: Keyframed parameters
 - [ ] `video`: Video clip layers (decoding through ffmpeg)
 - [ ] `timeline`: Drag, trim, split and arrange clips on the timeline

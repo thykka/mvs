@@ -18,6 +18,7 @@ Build a project in the app instead of by hand: add, arrange, hide and remove lay
   - If undo removes the selected layer, the selection is cleared, or moves as for Remove when other layers remain. Undoing the removal of the selected layer selects it again.
 - **Shortcuts** are off while a text field has focus or a modal is open (as the app shell's are today).
 - Multi-select, batch editing of the selected layers, and picking layers on the canvas are future ideas.
+- **Copy and paste** use the system clipboard. Text fields take Ctrl+C, Ctrl+X and Ctrl+V. Messages can be selected with a drag (or a double-click on a word) and copied with Ctrl+C: the app's messages, the script error overlay on the preview, the inspector's script log and its error rows. An error shown only as `error` with a tooltip (a layer list row, the inspector's media row) is also written out in full in the inspector, where it can be selected.
 
 ## 1. Layer list
 
@@ -129,6 +130,9 @@ The #7 undo property test already covers the commands the UI issues. The impleme
   - A beat step keeps the offset in frames, capped at the target beat's last frame (beats differ by a frame when frames per beat are fractional).
   - **Set to playhead** is a `playhead` button; reset (in, fades) sets 0, clear (out) sets null.
   - Checked by eye under Xvfb (2026-11-10): the values of the fixture project, typing `5:3.7` and `83.25`, an unreadable value, a drag, clear, and undo.
+- **Copy and paste:** eframe was built without its `clipboard` feature (the workspace turns its default features off), so egui-winit fell back to a clipboard inside the app: copying worked between mvs's own fields and nowhere else. The feature adds arboard for the system clipboard (and smithay-clipboard on Wayland). egui's labels are selectable by default (`Style::interaction.selectable_labels`), and a drag can select across several labels, such as the log's lines.
+  - `Fields::error_row` writes a message across the field column (monospace, error color, wrapped): the script's problem, and the media error of an image or of a script that has no problem row (an unreadable file).
+  - No app shortcut uses Ctrl+C, Ctrl+X or Ctrl+V, and shortcuts are off while a text field has focus, so nothing competes with egui for them.
 - **Text inspector** (`Fields::font` in `inspector.rs`, `families::matching`): an egui `ComboBox` whose popup holds a filter field (focused on open, cleared on close) above its own scrolling list, drawn with `show_rows` so only the visible rows are laid out. Each pick is one `SetParam` of `content.font` to `{"family": …}`; **reset** returns to Inter Variable.
   - The filter keeps a family when its name contains every typed word, ignoring case; Inter Variable is pinned first (`matching`, unit tested). Enter picks the first match. The list opens scrolled to the selected family. While the background scan runs, only Inter Variable is offered, with a note.
   - A missing family's tooltip says another font is used. (The spec first said ⚠; egui's bundled UI font has no such glyph, and the UI uses no icon glyphs.)

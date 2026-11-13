@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-11-12_
+_Last updated: 2026-11-13_
 
 ## Done
 
@@ -8,6 +8,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
+- Copy and paste on Windows (built and checked in the cloud box for both targets, never run): Ctrl+C/X/V between mvs's text fields and other apps, and copying a selected message (the app's messages, the script error overlay, the script log, the inspector's error rows).
 - Images in scripts on Windows: a script's `load_image` file saved in an editor reloads the layer (the folder watch and event paths were only exercised on Linux, in tests without a watcher).
 
 ## In progress
@@ -16,7 +17,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-1. MVP implementation in ROADMAP order. Next is copy and paste in the UI.
+1. MVP implementation in ROADMAP order. Next is keyframed parameters (`modulation`), which needs a design interview first.
 2. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, the layer panel's width and split, and the loop scrub toggle and length) and the unsaved-changes prompt on close (also before Open replaces a dirty project).
 
 ## Known issues
