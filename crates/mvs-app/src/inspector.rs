@@ -403,7 +403,7 @@ impl Fields<'_> {
         });
         self.section(ui, "Content", |f, ui| match &layer.content {
             Content::Image(_) => {
-                f.media(ui, "Image", media_error);
+                f.media(ui, "Image", media_error, true);
                 f.choice(ui, "Fit", "content.fit", FITS);
                 f.param(ui, "Blur", "content.blur", UNITS);
                 f.param(ui, "Dim", "content.dim", PERCENT);
@@ -421,8 +421,11 @@ impl Fields<'_> {
         content: &ScriptContent,
         media_error: Option<String>,
     ) {
-        self.media(ui, "Script", media_error);
         let script = self.script;
+        // The problem row below shows a script's error in full; the media
+        // row's text is only its first line.
+        let shown_below = script.and_then(ScriptView::problem).is_some();
+        self.media(ui, "Script", media_error, !shown_below);
         let declared = script
             .and_then(|s| s.info.as_ref())
             .map(|i| match i.meta.seek {
@@ -490,17 +493,7 @@ impl Fields<'_> {
             }
         });
         if let Some(problem) = script.and_then(ScriptView::problem) {
-            ui.label("");
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(problem)
-                        .monospace()
-                        .color(ui.visuals().error_fg_color),
-                )
-                .wrap(),
-            );
-            ui.label("");
-            ui.end_row();
+            self.error_row(ui, &problem);
         }
         let abandoned = mvs_script::worker::abandoned();
         if abandoned > 0 {
@@ -1223,7 +1216,9 @@ impl Fields<'_> {
 
     /// A media path, read-only, with Replace… and the `error` the list row
     /// shows. No reset.
-    fn media(&mut self, ui: &mut egui::Ui, label: &str, error: Option<String>) {
+    /// The media file's row; with `show_error`, its error in full on a row
+    /// below, where it can be selected and copied.
+    fn media(&mut self, ui: &mut egui::Ui, label: &str, error: Option<String>, show_error: bool) {
         let path = self
             .get("content.path")
             .as_str()
@@ -1237,13 +1232,35 @@ impl Fields<'_> {
             {
                 f.edits.push(Edit::Replace);
             }
-            if let Some(error) = error {
+            if let Some(error) = &error {
                 ui.colored_label(ui.visuals().error_fg_color, "error")
                     .on_hover_text(error);
             }
             ui.add(egui::Label::new(&path).truncate())
                 .on_hover_text(&path);
         });
+        if let Some(error) = error.filter(|_| show_error) {
+            self.error_row(ui, &error);
+        }
+    }
+
+    /// A message across the field column, wrapped, in monospace and the
+    /// error color. Labels are selectable, so it can be copied.
+    fn error_row(&self, ui: &mut egui::Ui, text: &str) {
+        ui.label("");
+        ui.vertical(|ui| {
+            ui.set_width(self.field_width);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(text)
+                        .monospace()
+                        .color(ui.visuals().error_fg_color),
+                )
+                .wrap(),
+            );
+        });
+        ui.label("");
+        ui.end_row();
     }
 }
 

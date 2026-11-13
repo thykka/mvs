@@ -17,7 +17,7 @@ mlua = { version = "0.12", features = ["luajit", "vendored"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 wgpu = "30"
-eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "wayland", "x11"] }
+eframe = { version = "0.37", default-features = false, features = ["wgpu", "default_fonts", "clipboard", "wayland", "x11"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
