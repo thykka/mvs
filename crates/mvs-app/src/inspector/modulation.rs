@@ -52,6 +52,9 @@ const FRACTION: Unit = Unit {
     coarse: None,
 };
 
+/// The rate field's maximum, in bars. The core has none.
+const MAX_RATE_BARS: f64 = 128.0;
+
 /// The source picker's entries.
 #[derive(Clone, Copy, PartialEq)]
 enum Pick {
@@ -405,11 +408,18 @@ impl Fields<'_> {
         let (project, n) = (self.project, self.time.frame);
         let beat = project.beat_at(frame_time(n, project.output.fps.max(1)));
         let rate = Clock::of(self.layer, path, m, project).rate(beat);
-        let range = Some(MIN_RATE..=64.0);
+        let bar = f64::from(self.time.grid.beats_per_bar);
+        let range = Some(MIN_RATE..=MAX_RATE_BARS * bar);
+        // A drag changes the rate by a share of itself, so 1/64 beat and
+        // 128 bars are both in reach.
+        let unit = Unit {
+            speed: (rate * 0.01).max(BEATS.speed),
+            ..BEATS
+        };
         self.row(ui, "  rate", None, |f, ui| {
             let keyed = f.keys(&key_path).is_some();
             if keyed {
-                let (resp, v) = number_drag(ui, rate, BEATS, range);
+                let (resp, v) = number_drag(ui, rate, unit, range);
                 if resp.drag_started() {
                     f.edits.push(Edit::Begin);
                 }
@@ -420,7 +430,7 @@ impl Fields<'_> {
                     f.edits.push(Edit::End);
                 }
             } else {
-                f.mod_number(ui, path, m, rate, BEATS, range, set);
+                f.mod_number(ui, path, m, rate, unit, range, set);
             }
             let id = f.id(&format!("{path}#rate"));
             let mut picked = None;
@@ -428,7 +438,6 @@ impl Fields<'_> {
                 .selected_text("presets")
                 .width(70.0)
                 .show_ui(ui, |ui| {
-                    let bar = f64::from(f.time.grid.beats_per_bar);
                     let presets = [
                         ("1/16 bar", bar / 16.0),
                         ("1/8 bar", bar / 8.0),
@@ -437,6 +446,9 @@ impl Fields<'_> {
                         ("1 bar", bar),
                         ("2 bars", 2.0 * bar),
                         ("4 bars", 4.0 * bar),
+                        ("8 bars", 8.0 * bar),
+                        ("16 bars", 16.0 * bar),
+                        ("32 bars", 32.0 * bar),
                     ];
                     for (name, beats) in presets {
                         if ui.selectable_label(rate == beats, name).clicked() {
