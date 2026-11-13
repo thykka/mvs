@@ -5,6 +5,7 @@
 
 use eframe::egui;
 use mvs_core::modulation::easing::Easing;
+use mvs_core::modulation::keyframes::{Ease, amount_at, amount_path};
 use mvs_core::modulation::params::Param;
 use mvs_core::modulation::{
     AudioFeature, Lfo, MAX_SEED, MAX_WINDOW, MIN_RATE, Modulator, Random, Shape, Source,
@@ -176,12 +177,42 @@ impl Fields<'_> {
             let span = r.end() - r.start();
             -span..=span
         });
-        self.row(ui, "  amount", None, |f, ui| {
-            f.mod_number(ui, path, &m, m.amount, unit, amount_range, |m, v| {
-                m.amount = v
-            });
-        });
+        self.amount_row(ui, path, &m, unit, amount_range);
         self.row(ui, "  now", None, |f, ui| f.meter(ui, path, unit));
+    }
+
+    /// The amount, with its key button: while it's keyed, the field shows
+    /// the keyed amount at the playhead and edits key it.
+    fn amount_row(
+        &mut self,
+        ui: &mut egui::Ui,
+        path: &str,
+        m: &Modulator,
+        unit: Unit,
+        range: Option<std::ops::RangeInclusive<f64>>,
+    ) {
+        let key_path = amount_path(path);
+        let (project, n) = (self.project, self.time.frame);
+        let shown = amount_at(self.layer, path, m.amount, project, n);
+        self.row(ui, "  amount", None, |f, ui| {
+            if f.keys(&key_path).is_some() {
+                let (resp, v) = number_drag(ui, shown, unit, range);
+                if resp.drag_started() {
+                    f.edits.push(Edit::Begin);
+                }
+                if resp.changed() && v.is_finite() && v != shown {
+                    f.auto_key(&key_path, &v.into());
+                }
+                if resp.drag_stopped() {
+                    f.edits.push(Edit::End);
+                }
+            } else {
+                f.mod_number(ui, path, m, m.amount, unit, range, |m, v| m.amount = v);
+            }
+            let right = egui::Layout::right_to_left(egui::Align::Center);
+            ui.with_layout(right, |ui| f.key_buttons(ui, &key_path, &shown.into()));
+        });
+        self.ease_row(ui, &key_path);
     }
 
     /// The source picker, with **remove** once there's a modulator.
@@ -456,7 +487,7 @@ impl Fields<'_> {
                         }
                     }
                 });
-            curve_preview(ui, current);
+            curve_preview(ui, Ease::Eased(current));
             if let Some(e) = picked {
                 f.modulate(path, m, |m| m.curve.easing = e);
             }
@@ -503,17 +534,7 @@ impl Fields<'_> {
         range: Option<std::ops::RangeInclusive<f64>>,
         set: impl FnOnce(&mut Modulator, f64),
     ) -> egui::Response {
-        let mut shown = value * unit.factor;
-        let mut drag = egui::DragValue::new(&mut shown)
-            .speed(unit.speed)
-            .max_decimals(unit.decimals)
-            .suffix(unit.suffix)
-            .clamp_existing_to_range(false);
-        if let Some(r) = range {
-            drag = drag.range(r.start() * unit.factor..=r.end() * unit.factor);
-        }
-        let resp = ui.add(drag);
-        let v = shown / unit.factor;
+        let (resp, v) = number_drag(ui, value, unit, range);
         self.mod_drag_edits(&resp, path, m, |m| {
             if v.is_finite() {
                 set(m, v);
@@ -553,8 +574,30 @@ impl Fields<'_> {
     }
 }
 
-/// A small plot of the easing over 0…1, with room for overshoot.
-fn curve_preview(ui: &mut egui::Ui, easing: Easing) {
+/// A drag field for a number shown in `unit`: its response and the value
+/// after this frame's drag or typing, in stored units.
+fn number_drag(
+    ui: &mut egui::Ui,
+    value: f64,
+    unit: Unit,
+    range: Option<std::ops::RangeInclusive<f64>>,
+) -> (egui::Response, f64) {
+    let mut shown = value * unit.factor;
+    let mut drag = egui::DragValue::new(&mut shown)
+        .speed(unit.speed)
+        .max_decimals(unit.decimals)
+        .suffix(unit.suffix)
+        .clamp_existing_to_range(false);
+    if let Some(r) = range {
+        drag = drag.range(r.start() * unit.factor..=r.end() * unit.factor);
+    }
+    let resp = ui.add(drag);
+    (resp, shown / unit.factor)
+}
+
+/// A small plot of the ease over 0…1, with room for overshoot; a step for
+/// hold.
+pub(super) fn curve_preview(ui: &mut egui::Ui, ease: Ease) {
     let size = egui::vec2(36.0, ui.spacing().interact_size.y);
     let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
     let painter = ui.painter_at(rect);
@@ -569,7 +612,11 @@ fn curve_preview(ui: &mut egui::Ui, easing: Easing) {
     let points: Vec<egui::Pos2> = (0..=32)
         .map(|i| {
             let t = f64::from(i) / 32.0;
-            to_screen(t, easing.apply(t))
+            let y = match ease {
+                Ease::Hold => f64::from(u8::from(i == 32)),
+                Ease::Eased(e) => e.apply(t),
+            };
+            to_screen(t, y)
         })
         .collect();
     painter.add(egui::Shape::line(

@@ -900,6 +900,7 @@ impl App {
             let project = self.doc.project();
             let layer = self.selected.and_then(|id| project.layer(id));
             let inspected = layer.map(|layer| Inspected {
+                project,
                 layer,
                 media_error: layer_error(layer, &self.images, &self.families, &problems),
                 readings: &readings,
@@ -918,6 +919,7 @@ impl App {
         TimeContext {
             grid: Grid::of(self.doc.project()),
             playhead: frame_time(self.current_frame(), self.fps()),
+            frame: self.current_frame(),
             end: self.project_end(),
         }
     }
@@ -956,6 +958,20 @@ impl App {
                     if let Err(e) = self.doc.apply(Command::SetTiming { id, timing }) {
                         self.messages = vec![format!("Not changed: {e}")];
                     }
+                    continue;
+                }
+                Edit::Keys(path, keys) => {
+                    let Some(layer) = self.selected else {
+                        continue;
+                    };
+                    let cmd = Command::SetKeyframes { layer, path, keys };
+                    if let Err(e) = self.doc.apply(cmd) {
+                        self.messages = vec![format!("Not changed: {e}")];
+                    }
+                    continue;
+                }
+                Edit::Seek(n) => {
+                    self.seek_frame(n);
                     continue;
                 }
                 Edit::RestartScript => {

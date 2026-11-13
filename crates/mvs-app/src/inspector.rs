@@ -6,6 +6,7 @@
 //! panel only reports what the user did as [`Edit`]s; the app turns them into
 //! commands and gestures.
 
+mod keys;
 mod modulation;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,12 +15,15 @@ use std::ops::RangeInclusive;
 use eframe::egui;
 use egui::ecolor::Hsva;
 use mvs_core::color::parse_hex;
+use mvs_core::modulation::keyframes::{self, Key};
 use mvs_core::modulation::params::Param;
 use mvs_core::modulation::{Modulator, Reading, params};
-use mvs_core::project::{Content, FontRef, ImageContent, Layer, ScriptContent, TextContent};
+use mvs_core::project::{
+    Content, FontRef, ImageContent, Layer, Project, ScriptContent, TextContent,
+};
 use mvs_core::rng::SeededRng;
 use mvs_core::time::{Timing, frame_count};
-use mvs_render::scripts::ScriptView;
+use mvs_render::scripts::{ScriptView, keyed_param};
 use mvs_script::decl::{ParamDecl, ParamKind};
 use serde_json::Value;
 
@@ -46,6 +50,11 @@ pub enum Edit {
     Modulate(String, Option<Box<Modulator>>),
     /// Reset: starts the script layer fresh at the playhead.
     RestartScript,
+    /// Sets (`Some`) or removes (`None`) the keys of a path
+    /// (`Command::SetKeyframes`).
+    Keys(String, Option<Vec<Key>>),
+    /// Moves the playhead to a frame (◀ ▶).
+    Seek(u64),
 }
 
 /// What the time fields count on.
@@ -54,6 +63,9 @@ pub struct TimeContext {
     pub grid: Grid,
     /// The playhead's frame time, for **Set to playhead**.
     pub playhead: f64,
+    /// The playhead's frame: where keys are added, and the frame whose keyed
+    /// values the fields show.
+    pub frame: u64,
     /// The project end: where a null out is, and where its drag starts.
     pub end: f64,
 }
@@ -112,22 +124,23 @@ pub fn defaults_for(layer: &Layer) -> Layer {
     Layer::new(layer.id, "", 1, content)
 }
 
-/// Puts every declared script param's value (stored, or the default) into
-/// the inspected layer's JSON, and its default into the defaults, so the
-/// generic fields read them like any other parameter.
+/// Puts every declared script param's value (keyed at frame `n`, stored, or
+/// the default) into the inspected layer's JSON, and its default into the
+/// defaults, so the generic fields read them like any other parameter.
 fn fill_script_params(
     json: &mut Value,
     defaults: &mut Value,
+    (project, layer, n): (&Project, &Layer, u64),
     content: &ScriptContent,
     decls: &[ParamDecl],
 ) {
     let values: serde_json::Map<String, Value> = decls
         .iter()
         .map(|d| {
-            (
-                d.name.clone(),
-                d.value_for(content.params.get(&d.name)).to_json(),
-            )
+            let path = format!("content.params.{}", d.name);
+            let value = keyed_param(project, layer, d, &path, n)
+                .unwrap_or_else(|| d.value_for(content.params.get(&d.name)));
+            (d.name.clone(), value.to_json())
         })
         .collect();
     let default_values: serde_json::Map<String, Value> = decls
@@ -220,6 +233,7 @@ pub const ANCHORS: &[&str] = &[
 
 /// The layer the inspector shows, with what it shows about it.
 pub struct Inspected<'a> {
+    pub project: &'a Project,
     pub layer: &'a Layer,
     /// Why the layer's media can't be used.
     pub media_error: Option<String>,
@@ -281,22 +295,28 @@ impl Inspector {
         // field isn't part of its undo step.
         self.finish_gestures(ui, &mut edits);
         if let Some(Inspected {
+            project,
             layer,
             media_error,
             readings,
             script,
         }) = inspected
         {
-            let mut json = serde_json::to_value(layer).unwrap_or_default();
+            // The fields show keyed parameters at the playhead.
+            let mut shown = layer.clone();
+            keyframes::resolve(&mut shown, project, time.frame);
+            let mut json = serde_json::to_value(&shown).unwrap_or_default();
             let mut defaults = serde_json::to_value(defaults_for(layer)).unwrap_or_default();
             let decls = script
                 .and_then(|s| s.info.as_ref())
                 .map(|i| i.params.as_slice());
             if let (Content::Script(s), Some(decls)) = (&layer.content, decls) {
-                fill_script_params(&mut json, &mut defaults, s, decls);
+                let at = (project, layer, time.frame);
+                fill_script_params(&mut json, &mut defaults, at, s, decls);
             }
             let mut f = Fields {
                 state: self,
+                project,
                 layer,
                 readings,
                 json: &json,
@@ -346,9 +366,14 @@ const FONT_LIST_HEIGHT: f32 = 300.0;
 /// One frame's fields of one layer.
 struct Fields<'a> {
     state: &'a mut Inspector,
+    project: &'a Project,
+    /// The layer as stored. Its keyed parameters show at the playhead
+    /// through `json`.
     layer: &'a Layer,
     /// The layer's modulated parameters at the frame on screen.
     readings: &'a BTreeMap<String, Reading>,
+    /// The layer's JSON, with keyed parameters at the playhead and script
+    /// params filled in.
     json: &'a Value,
     defaults: &'a Value,
     /// Keeps widget IDs apart between layers, so a field's focus and drag
@@ -666,8 +691,10 @@ impl Fields<'_> {
         value_at(self.json, path).unwrap_or(&Value::Null)
     }
 
+    /// Sets a parameter: the key under the playhead while the path has keys
+    /// (auto-key), the stored value otherwise.
     fn set(&mut self, path: &str, value: Value) {
-        if *self.get(path) != value {
+        if *self.get(path) != value && !self.auto_key(path, &value) {
             self.edits.push(Edit::Set(path.into(), value));
         }
     }
@@ -680,6 +707,21 @@ impl Fields<'_> {
             .unwrap_or(Value::Null);
         if let Some(name) = path.strip_prefix("content.params.") {
             // A script param: reset removes the stored value.
+            if self.keys(path).is_some() {
+                // Keyed: reset keys the default at the playhead.
+                let differs = *self.get(path) != default;
+                if ui
+                    .add_enabled(differs, egui::Button::new("reset").small())
+                    .on_hover_text(format!(
+                        "Key the script's default at the playhead, {}",
+                        show_default(&default)
+                    ))
+                    .clicked()
+                {
+                    self.set(path, default);
+                }
+                return;
+            }
             let stored = match &self.layer.content {
                 Content::Script(s) => s.params.contains_key(name),
                 _ => false,
@@ -697,9 +739,14 @@ impl Fields<'_> {
             return;
         }
         let differs = *self.get(path) != default;
+        let tip = if self.keys(path).is_some() {
+            "Key the default at the playhead"
+        } else {
+            "Back to the default"
+        };
         if ui
             .add_enabled(differs, egui::Button::new("reset").small())
-            .on_hover_text(format!("Back to the default, {}", show_default(&default)))
+            .on_hover_text(format!("{tip}, {}", show_default(&default)))
             .clicked()
         {
             self.set(path, default);
@@ -766,9 +813,14 @@ impl Fields<'_> {
             let value = shown / unit.factor;
             f.drag_edits(&resp, path, value.is_finite().then(|| value.into()));
             // At the column's right edge, so the buttons line up.
+            let shown = f.get(path).clone();
             let right = egui::Layout::right_to_left(egui::Align::Center);
-            ui.with_layout(right, |ui| f.mod_button(ui, path));
+            ui.with_layout(right, |ui| {
+                f.mod_button(ui, path);
+                f.key_buttons(ui, path, &shown);
+            });
         });
+        self.ease_row(ui, path);
         self.mod_editor(ui, path, param, unit);
     }
 
@@ -811,7 +863,15 @@ impl Fields<'_> {
             if ui.checkbox(&mut on, "").changed() {
                 f.set(path, on.into());
             }
+            f.right_key_buttons(ui, path);
         });
+    }
+
+    /// The key buttons at the field column's right edge.
+    fn right_key_buttons(&mut self, ui: &mut egui::Ui, path: &str) {
+        let shown = self.get(path).clone();
+        let right = egui::Layout::right_to_left(egui::Align::Center);
+        ui.with_layout(right, |ui| self.key_buttons(ui, path, &shown));
     }
 
     /// The toggle that links scale Y to scale X. Either way it also sets
@@ -927,7 +987,11 @@ impl Fields<'_> {
     /// A color: a swatch that opens the picker (with alpha) and a hex field,
     /// both editing the same `#rrggbb[aa]`, then reset.
     fn color(&mut self, ui: &mut egui::Ui, label: &str, path: &str) {
-        self.row(ui, label, Some(path), |f, ui| f.color_field(ui, path));
+        self.row(ui, label, Some(path), |f, ui| {
+            f.color_field(ui, path);
+            f.right_key_buttons(ui, path);
+        });
+        self.ease_row(ui, path);
     }
 
     fn color_field(&mut self, ui: &mut egui::Ui, path: &str) {

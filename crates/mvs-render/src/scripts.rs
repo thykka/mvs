@@ -636,7 +636,7 @@ pub fn param_values(
 /// A script parameter's keyed value at frame `n`, within its declared
 /// range. `None` when it isn't keyed, or its keys don't match the type the
 /// script declares: they're kept and come back with the param.
-fn keyed_param(
+pub fn keyed_param(
     project: &Project,
     layer: &Layer,
     decl: &ParamDecl,
