@@ -52,10 +52,11 @@ fn audio_features(analysis: &Option<Arc<AnalysisTrack>>) -> &dyn AudioFeatures {
     }
 }
 
-/// The layer list and inspector show once the project has a song, or
-/// layers of its own (a project saved without one). Without either, there's
-/// nothing to show, and layers added there would be lost when a song opens.
-fn shows_layer_panel(project: &Project) -> bool {
+/// A project has started once it has a song, or layers of its own (a
+/// project saved without one). Until then only Open is offered: the layer
+/// panel, the transport with the timeline, and Export are hidden, and layers
+/// added there would be lost when a song opens (it starts a new project).
+fn is_started(project: &Project) -> bool {
     project.audio.is_some() || !project.layers.is_empty()
 }
 
@@ -665,7 +666,7 @@ impl App {
         if pressed(Modifiers::COMMAND, Key::O) {
             self.open_dialog();
         }
-        if pressed(Modifiers::COMMAND, Key::E) {
+        if pressed(Modifiers::COMMAND, Key::E) && is_started(self.doc.project()) {
             self.open_export();
         }
     }
@@ -1035,17 +1036,18 @@ impl App {
             {
                 self.open_dialog();
             }
-            if ui
-                .button("Export…")
-                .on_hover_text("Render the project to an MP4 with ffmpeg (Ctrl+E)")
-                .clicked()
+            if is_started(self.doc.project())
+                && ui
+                    .button("Export…")
+                    .on_hover_text("Render the project to an MP4 with ffmpeg (Ctrl+E)")
+                    .clicked()
             {
                 self.open_export();
             }
             let current = match (&self.project_path, &self.doc.project().audio) {
                 (Some(p), _) => p.display().to_string(),
                 (None, Some(a)) => self.base_dir.join(&a.path).display().to_string(),
-                (None, None) => "No project open".into(),
+                (None, None) => "No song loaded".into(),
             };
             ui.label(current);
         });
@@ -1392,10 +1394,11 @@ impl eframe::App for App {
         self.update_title(&ctx);
 
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
-        egui::Panel::bottom("transport").show(ui, |ui| self.transport(ui));
-        // Opening a song starts a new project, which would discard layers
-        // added before it, so there's no panel to add them from until then.
-        if shows_layer_panel(self.doc.project()) {
+        let started = is_started(self.doc.project());
+        if started {
+            egui::Panel::bottom("transport").show(ui, |ui| self.transport(ui));
+        }
+        if started {
             // TODO(ui): keep the width in app settings.
             egui::Panel::right("layers")
                 .resizable(true)
@@ -1441,22 +1444,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn layer_panel_waits_for_a_song_or_layers() {
+    fn started_with_a_song_or_layers() {
         let mut p = Project::default();
-        assert!(!shows_layer_panel(&p));
+        assert!(!is_started(&p));
         p.layers.push(Layer::new(
             LayerId(1),
             "bg",
             1,
             Content::Image(ImageContent::default()),
         ));
-        assert!(shows_layer_panel(&p));
+        assert!(is_started(&p));
         let song = Project {
             audio: Some(AudioRef {
                 path: "song.mp3".into(),
             }),
             ..Project::default()
         };
-        assert!(shows_layer_panel(&song));
+        assert!(is_started(&song));
     }
 }

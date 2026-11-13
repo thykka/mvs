@@ -378,12 +378,14 @@ impl Fields<'_> {
                 f.row(ui, "Seed", Some("seed"), |f, ui| f.seed(ui));
             });
         });
-        self.section(ui, "Timing", |f, ui| {
+        // Every layer has Timing and Compositing, so they start collapsed and
+        // leave the room to the layer's own content.
+        self.section(ui, "Timing", false, |f, ui| {
             for field in Field::ALL {
                 f.time_row(ui, field, &layer.timing);
             }
         });
-        self.section(ui, "Compositing", |f, ui| {
+        self.section(ui, "Compositing", false, |f, ui| {
             f.param(ui, "Opacity", "compositing.opacity", PERCENT);
             f.choice(ui, "Blend", "compositing.blend", BLEND_MODES);
             f.checkbox(ui, "Clip", "compositing.clip");
@@ -401,7 +403,7 @@ impl Fields<'_> {
             f.param(ui, "Anchor x", &format!("{tr}.anchor_x"), PERCENT);
             f.param(ui, "Anchor y", &format!("{tr}.anchor_y"), PERCENT);
         });
-        self.section(ui, "Content", |f, ui| match &layer.content {
+        self.section(ui, "Content", true, |f, ui| match &layer.content {
             Content::Image(_) => {
                 f.media(ui, "Image", media_error, true);
                 f.choice(ui, "Fit", "content.fit", FITS);
@@ -595,17 +597,18 @@ impl Fields<'_> {
         self.color(ui, "   color", "content.shadow.color");
     }
 
-    /// A collapsible section, open by default.
+    /// A collapsible section, open at first when `open`.
     fn section(
         &mut self,
         ui: &mut egui::Ui,
         title: &str,
+        open: bool,
         add: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
         ui.add_space(4.0);
         egui::CollapsingHeader::new(egui::RichText::new(title).strong())
             .id_salt(title)
-            .default_open(true)
+            .default_open(open)
             .show(ui, |ui| self.grid(ui, title, add));
     }
 
