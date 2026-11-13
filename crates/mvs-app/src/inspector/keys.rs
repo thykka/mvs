@@ -8,7 +8,6 @@
 use eframe::egui;
 use mvs_core::modulation::keyframes::{self, Ease, Key, KeyValue, key_frame};
 use mvs_core::project::Project;
-use mvs_core::time::frame_time;
 use serde_json::Value;
 
 use super::modulation::curve_preview;
@@ -18,13 +17,7 @@ use crate::key_rows::KEY_AMBER;
 /// The beat a key placed on frame `n` gets: the beat at the frame's start,
 /// or at its middle if rounding put the start's beat in the frame before.
 pub fn beat_of_frame(project: &Project, n: u64) -> f64 {
-    let fps = project.output.fps.max(1);
-    let beat = project.beat_at(frame_time(n, fps));
-    if key_frame(project, beat) == n as i64 {
-        beat
-    } else {
-        project.beat_at((n as f64 + 0.5) / f64::from(fps))
-    }
+    crate::key_edit::beat_of_frame(project, n as i64)
 }
 
 /// The key on frame `n`. Keys sharing a frame (after a tempo change) give

@@ -1332,7 +1332,7 @@ impl Fields<'_> {
 }
 
 /// A serde name as a dropdown shows it: `blur_extend` → `blur extend`.
-fn option_label(name: &str) -> String {
+pub(crate) fn option_label(name: &str) -> String {
     name.replace('_', " ")
 }
 

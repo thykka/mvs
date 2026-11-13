@@ -642,6 +642,12 @@ impl App {
         if pressed(Modifiers::COMMAND, Key::Z) {
             self.history(Document::undo);
         }
+        // Selected keys take Delete before the selected layer.
+        if self.strip.has_selected_keys() && pressed(Modifiers::NONE, Key::Delete) {
+            let actions = self.strip.delete_keys(self.doc.project());
+            let playhead = frame_time(self.current_frame(), self.fps());
+            self.strip_actions(actions, playhead);
+        }
         if let Some(id) = self.selected {
             if pressed(Modifiers::NONE, Key::Delete) {
                 self.list_action(ListAction::Remove(id));
@@ -1193,6 +1199,12 @@ impl App {
         };
         let playhead = cx.playhead;
         let actions = self.strip.show(ui, &cx);
+        self.strip_actions(actions, playhead);
+    }
+
+    /// Applies what the strip's input asked for. `playhead` is the time the
+    /// strip showed it at.
+    fn strip_actions(&mut self, actions: Vec<StripAction>, playhead: f64) {
         for action in actions {
             match action {
                 StripAction::Playhead { t, first } => {
@@ -1210,8 +1222,15 @@ impl App {
                     }
                 }
                 StripAction::Select(id) => self.selected = Some(id),
-                StripAction::BeginEdge => self.doc.begin_gesture(),
-                StripAction::EndEdge => self.doc.end_gesture(),
+                StripAction::BeginGesture => self.doc.begin_gesture(),
+                StripAction::EndGesture => self.doc.end_gesture(),
+                StripAction::Keys { layer, path, keys } => {
+                    let cmd = Command::SetKeyframes { layer, path, keys };
+                    if let Err(e) = self.doc.apply(cmd) {
+                        self.messages = vec![format!("Keys not changed: {e}")];
+                    }
+                }
+                StripAction::Seek(n) => self.seek_frame(n),
                 StripAction::Timing(id, timing) => {
                     if let Err(e) = self.doc.apply(Command::SetTiming { id, timing }) {
                         self.messages = vec![format!("Timing not changed: {e}")];

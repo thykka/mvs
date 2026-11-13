@@ -12,18 +12,27 @@
 //! - A layer with keys gets an expander at the row's left end. Collapsed,
 //!   the row shows a diamond on every frame with a key; expanded, a row per
 //!   keyed path follows with its diamonds and value line
-//!   (`features/keyframes.md` → Timeline strip). Drawing only, for now.
+//!   (`features/keyframes.md` → Timeline strip).
+//! - Keys: click a diamond to select it (on a collapsed row, every key on
+//!   that frame), Shift-click to add; drag on an empty part of a key row to
+//!   box-select. Dragging a selected key moves the selection, snapped to
+//!   frames, or to beats with Ctrl. Delete removes it (the app's shortcut),
+//!   double-click puts the playhead on the key, right-click eases it. The
+//!   new key lists are in [`crate::key_edit`].
 //!
 //! The math is in [`crate::timeline`]; this file only draws and turns input
 //! into [`StripAction`]s.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use eframe::egui;
 use mvs_audio::peaks::PeakOverview;
-use mvs_core::project::{LayerId, Project};
+use mvs_core::modulation::keyframes::{Ease, Key, KeyValue, key_frame};
+use mvs_core::project::{Layer, LayerId, Project};
 use mvs_core::time::{Timing, frame_at, frame_time};
 
+use crate::inspector::option_label;
+use crate::key_edit::{self, KeyRef, Selection};
 use crate::key_rows::{self, KEY_AMBER, Row, Track};
 use crate::position::drag_time;
 use crate::time_field::Grid;
@@ -78,10 +87,39 @@ pub enum StripAction {
     /// The button that moved the playhead was released.
     Released,
     Select(LayerId),
-    /// An in/out drag starts or ends: one undo step in between.
-    BeginEdge,
-    EndEdge,
+    /// An in/out or key drag, or an edit of several key lists, starts or
+    /// ends: one undo step in between.
+    BeginGesture,
+    EndGesture,
     Timing(LayerId, Timing),
+    /// A path's new key list; `None` removes its keys.
+    Keys {
+        layer: LayerId,
+        path: String,
+        keys: Option<Vec<Key>>,
+    },
+    /// Put the playhead on this frame (a double-clicked key).
+    Seek(u64),
+}
+
+/// A drag of the selected keys.
+struct KeyDrag {
+    /// The frame of the grabbed key, which snapping applies to.
+    grabbed: i64,
+    origin_x: f32,
+    /// The key lists of the selection's paths before the drag: every step
+    /// moves them from here, so a key passed over comes back.
+    originals: BTreeMap<(LayerId, String), Vec<Key>>,
+    /// The selection before the drag.
+    base: Selection,
+    delta: i64,
+}
+
+/// A box selection in progress.
+struct BoxSelect {
+    origin: egui::Pos2,
+    /// What stays selected besides the box: the selection with Shift held.
+    base: Selection,
 }
 
 /// A playhead press in progress.
@@ -103,22 +141,122 @@ pub struct Strip {
     last_playhead: Option<f64>,
     /// Layers whose key rows show.
     expanded: BTreeSet<LayerId>,
+    /// The selected keys.
+    keys: Selection,
+    key_drag: Option<KeyDrag>,
+    boxing: Option<BoxSelect>,
+    /// The layer selection the strip last saw or made: when it changes
+    /// elsewhere (the layer list), the key selection goes.
+    seen_selected: Option<LayerId>,
 }
 
 /// What's under the pointer on the rows.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Hit {
     Expander(LayerId),
     Edge(LayerId, Edge),
     Bar(LayerId),
-    /// A key row: selects its layer.
+    /// An empty part of a key row: selects its layer.
     KeyRow(LayerId),
+    /// A diamond: the keys it stands for, on `frame`.
+    Key {
+        layer: LayerId,
+        refs: Vec<KeyRef>,
+        frame: i64,
+    },
+}
+
+/// The keys of `layer` on `frame`, a collapsed row's diamond.
+fn refs_at(layer: &Layer, project: &Project, frame: i64) -> Vec<KeyRef> {
+    layer
+        .keyframes
+        .iter()
+        .filter(|(_, keys)| key_rows::key_frames(keys, project).contains(&frame))
+        .map(|(path, _)| KeyRef {
+            layer: layer.id,
+            path: path.clone(),
+            frame,
+        })
+        .collect()
+}
+
+/// The diamonds a row shows: each frame with the keys it stands for.
+/// Expanded layer rows show none.
+fn row_diamonds(
+    row: &Row,
+    project: &Project,
+    expanded: &BTreeSet<LayerId>,
+) -> Vec<(i64, Vec<KeyRef>)> {
+    let Some(layer) = project.layers.get(row.layer_index()) else {
+        return Vec::new();
+    };
+    match row {
+        Row::Path(_, path) => layer.keyframes.get(path).map_or_else(Vec::new, |keys| {
+            key_rows::key_frames(keys, project)
+                .into_iter()
+                .map(|frame| {
+                    let r = KeyRef {
+                        layer: layer.id,
+                        path: path.clone(),
+                        frame,
+                    };
+                    (frame, vec![r])
+                })
+                .collect()
+        }),
+        Row::Layer(_) if expanded.contains(&layer.id) => Vec::new(),
+        Row::Layer(_) => key_rows::layer_key_frames(layer, project)
+            .into_iter()
+            .map(|frame| (frame, refs_at(layer, project, frame)))
+            .collect(),
+    }
 }
 
 impl Strip {
     /// Whether the playhead is held, so the app keeps repainting.
     pub fn is_scrubbing(&self) -> bool {
         self.scrub.is_some()
+    }
+
+    pub fn has_selected_keys(&self) -> bool {
+        !self.keys.is_empty()
+    }
+
+    /// Removes the selected keys, as one undo step.
+    pub fn delete_keys(&mut self, project: &Project) -> Vec<StripAction> {
+        let mut actions = vec![StripAction::BeginGesture];
+        for ((layer, path), frames) in key_edit::by_path(&self.keys) {
+            if let Some(keys) = project.layer(layer).and_then(|l| l.keyframes.get(&path)) {
+                let keys = key_edit::removed(keys, project, &frames);
+                actions.push(StripAction::Keys { layer, path, keys });
+            }
+        }
+        actions.push(StripAction::EndGesture);
+        self.keys.clear();
+        actions
+    }
+
+    /// Re-eases the selected keys, as one undo step.
+    fn ease_keys(&self, project: &Project, ease: Ease, actions: &mut Vec<StripAction>) {
+        actions.push(StripAction::BeginGesture);
+        for ((layer, path), frames) in key_edit::by_path(&self.keys) {
+            if let Some(keys) = project.layer(layer).and_then(|l| l.keyframes.get(&path)) {
+                let new = key_edit::eased(keys, project, &frames, ease);
+                if new != *keys {
+                    actions.push(StripAction::Keys {
+                        layer,
+                        path,
+                        keys: Some(new),
+                    });
+                }
+            }
+        }
+        actions.push(StripAction::EndGesture);
+    }
+
+    fn select(&mut self, id: LayerId, actions: &mut Vec<StripAction>) {
+        self.seen_selected = Some(id);
+        actions.push(StripAction::Select(id));
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, cx: &StripContext) -> Vec<StripAction> {
@@ -130,6 +268,13 @@ impl Strip {
         // TODO(timeline): scroll the rows vertically once there are many.
         self.expanded
             .retain(|id| project.layer(*id).is_some_and(|l| !l.keyframes.is_empty()));
+        if self.key_drag.is_none() {
+            if cx.selected != self.seen_selected {
+                self.keys.clear();
+            }
+            self.keys = key_edit::pruned(&self.keys, project);
+        }
+        self.seen_selected = cx.selected;
         let rows = key_rows::rows(project, &self.expanded);
         let size = egui::vec2(width, WAVE_HEIGHT + rows.len() as f32 * ROW_HEIGHT);
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
@@ -330,10 +475,16 @@ impl Strip {
                 }
             }
             for frame in key_rows::key_frames(keys, project) {
+                let r = KeyRef {
+                    layer: layer.id,
+                    path: path.clone(),
+                    frame,
+                };
                 diamond(
                     &painter,
                     egui::pos2(frame_x(frame), row_rect.center().y),
                     visuals,
+                    self.keys.contains(&r),
                 );
             }
             let galley = painter.layout_no_wrap(
@@ -348,6 +499,18 @@ impl Strip {
             let backing = egui::Rect::from_min_size(pos, galley.size()).expand(1.0);
             painter.rect_filled(backing, 2.0, visuals.extreme_bg_color.gamma_multiply(0.8));
             painter.galley(pos, galley, visuals.text_color());
+        }
+
+        if let (Some(b), Some(pos)) = (&self.boxing, ui.input(|i| i.pointer.latest_pos())) {
+            let r = egui::Rect::from_two_pos(b.origin, pos).intersect(rows_rect);
+            let color = visuals.selection.bg_fill;
+            painter.rect_filled(r, 0.0, color.gamma_multiply(0.2));
+            painter.rect_stroke(
+                r,
+                0.0,
+                egui::Stroke::new(1.0, color),
+                egui::StrokeKind::Inside,
+            );
         }
 
         let shown = if cx.playing { cx.clock } else { cx.playhead };
@@ -440,7 +603,16 @@ impl Strip {
             let fps = f64::from(cx.project.output.fps.max(1));
             for frame in key_rows::layer_key_frames(layer, cx.project) {
                 let x = x_of(frame as f64 / fps);
-                diamond(painter, egui::pos2(x, row_rect.center().y), visuals);
+                let selected = self
+                    .keys
+                    .iter()
+                    .any(|r| r.layer == layer.id && r.frame == frame);
+                diamond(
+                    painter,
+                    egui::pos2(x, row_rect.center().y),
+                    visuals,
+                    selected,
+                );
             }
         }
         // The expander: a triangle pointing right while collapsed, down
@@ -529,8 +701,8 @@ impl Strip {
         }
     }
 
-    /// Selection, edge drags, expanders and panning on the rows. Returns the
-    /// edge under the pointer, for highlighting.
+    /// Selection, edge and key drags, expanders and panning on the rows.
+    /// Returns the edge under the pointer, for highlighting.
     fn row_input(
         &mut self,
         ui: &egui::Ui,
@@ -547,6 +719,18 @@ impl Strip {
         let width = rows_rect.width();
         let left = rows_rect.left();
         let shown = *view;
+        let expanded = self.expanded.clone();
+        let frame_x = |frame: i64| shown.x_of(frame as f64 / f64::from(fps));
+        // The diamond under `x` (from the strip's left) in `row`, nearest
+        // first.
+        let diamond_at = |row: &Row, x: f32| -> Option<(i64, Vec<KeyRef>)> {
+            row_diamonds(row, project, &expanded)
+                .into_iter()
+                .map(|(frame, refs)| ((frame_x(frame) - x).abs(), frame, refs))
+                .filter(|(d, _, _)| *d <= DIAMOND_PX + 1.0)
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .map(|(_, frame, refs)| (frame, refs))
+        };
         let hit = |pos: egui::Pos2| -> Option<Hit> {
             if !rows_rect.contains(pos) {
                 return None;
@@ -554,20 +738,47 @@ impl Strip {
             let row = rows.get(((pos.y - rows_rect.top()) / ROW_HEIGHT) as usize)?;
             let layer = project.layers.get(row.layer_index())?;
             let x = pos.x - left;
+            let key = |(frame, refs)| Hit::Key {
+                layer: layer.id,
+                refs,
+                frame,
+            };
             if let Row::Path(..) = row {
-                return Some(Hit::KeyRow(layer.id));
+                return Some(diamond_at(row, x).map_or(Hit::KeyRow(layer.id), key));
             }
             if !layer.keyframes.is_empty() && EXPANDER_X.contains(&x) {
                 return Some(Hit::Expander(layer.id));
             }
             let in_x = shown.x_of(layer.timing.in_);
             let out_x = shown.x_of(layer.timing.out_at(end));
-            match edge_at(x, in_x, out_x, EDGE_GRAB_PX) {
-                Some(edge) => Some(Hit::Edge(layer.id, edge)),
-                None if (in_x..=out_x).contains(&x) => Some(Hit::Bar(layer.id)),
-                None => None,
+            if let Some(edge) = edge_at(x, in_x, out_x, EDGE_GRAB_PX) {
+                return Some(Hit::Edge(layer.id, edge));
             }
+            if let Some(d) = diamond_at(row, x) {
+                return Some(key(d));
+            }
+            (in_x..=out_x).contains(&x).then_some(Hit::Bar(layer.id))
         };
+        // The keys of the diamonds inside `r`.
+        let boxed = |r: egui::Rect| -> Selection {
+            let mut sel = Selection::new();
+            for (i, row) in rows.iter().enumerate() {
+                let top = rows_rect.top() + i as f32 * ROW_HEIGHT;
+                if !r
+                    .y_range()
+                    .intersects(egui::Rangef::new(top, top + ROW_HEIGHT))
+                {
+                    continue;
+                }
+                for (frame, refs) in row_diamonds(row, project, &expanded) {
+                    if r.x_range().contains(left + frame_x(frame)) {
+                        sel.extend(refs);
+                    }
+                }
+            }
+            sel
+        };
+        let shift = ui.input(|i| i.modifiers.shift);
         let hovered = resp.hover_pos().and_then(hit);
         let hovered_edge = match hovered {
             Some(Hit::Edge(id, edge)) => Some((id, edge)),
@@ -575,6 +786,10 @@ impl Strip {
         };
         if self.edge.is_some() || hovered_edge.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        } else if self.key_drag.is_some() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if let Some(Hit::Key { .. }) = hovered {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         } else if let Some(Hit::Expander(_)) = hovered {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
@@ -584,16 +799,52 @@ impl Strip {
             match origin.and_then(hit) {
                 Some(Hit::Edge(id, edge)) => {
                     self.edge = Some((id, edge));
-                    actions.push(StripAction::Select(id));
-                    actions.push(StripAction::BeginEdge);
+                    self.select(id, actions);
+                    actions.push(StripAction::BeginGesture);
+                }
+                Some(Hit::Key { layer, refs, frame }) => {
+                    if !refs.iter().all(|r| self.keys.contains(r)) {
+                        if !shift {
+                            self.keys.clear();
+                        }
+                        self.keys.extend(refs);
+                    }
+                    self.select(layer, actions);
+                    let originals = key_edit::by_path(&self.keys)
+                        .into_keys()
+                        .filter_map(|(id, path)| {
+                            let keys = project.layer(id)?.keyframes.get(&path)?.clone();
+                            Some(((id, path), keys))
+                        })
+                        .collect();
+                    self.key_drag = Some(KeyDrag {
+                        grabbed: frame,
+                        origin_x: origin.map_or(0.0, |p| p.x),
+                        originals,
+                        base: self.keys.clone(),
+                        delta: 0,
+                    });
+                    actions.push(StripAction::BeginGesture);
+                }
+                Some(Hit::KeyRow(id)) => {
+                    let base = if shift {
+                        self.keys.clone()
+                    } else {
+                        Selection::new()
+                    };
+                    if let Some(origin) = origin {
+                        self.boxing = Some(BoxSelect { origin, base });
+                    }
+                    self.select(id, actions);
                 }
                 _ => self.panning = true,
             }
         }
         if resp.dragged_by(egui::PointerButton::Primary) {
+            let beat_snap = ui.input(|i| i.modifiers.command);
+            let pos = resp.interact_pointer_pos();
             if let Some((id, edge)) = self.edge {
-                let beat_snap = ui.input(|i| i.modifiers.command);
-                if let (Some(layer), Some(pos)) = (project.layer(id), resp.interact_pointer_pos()) {
+                if let (Some(layer), Some(pos)) = (project.layer(id), pos) {
                     let t = view.t_at(pos.x - left).clamp(0.0, end);
                     let tolerance = f64::from(EDGE_GRAB_PX) * view.secs_per_px;
                     let t = snap_edge(t, end, tolerance, |t| {
@@ -608,14 +859,45 @@ impl Strip {
                         actions.push(StripAction::Timing(id, timing));
                     }
                 }
+            } else if let (Some(drag), Some(pos)) = (&mut self.key_drag, pos) {
+                let fps_f = f64::from(fps);
+                let t = drag.grabbed as f64 / fps_f
+                    + f64::from(pos.x - drag.origin_x) * view.secs_per_px;
+                let target = if beat_snap {
+                    (nearest_beat_time(t, grid) * fps_f).round() as i64
+                } else {
+                    (t * fps_f).round() as i64
+                };
+                let delta = target - drag.grabbed;
+                if delta != drag.delta {
+                    drag.delta = delta;
+                    let selected = key_edit::by_path(&drag.base);
+                    for ((layer, path), keys) in &drag.originals {
+                        let Some(frames) = selected.get(&(*layer, path.clone())) else {
+                            continue;
+                        };
+                        let new = key_edit::moved(keys, project, frames, delta);
+                        actions.push(StripAction::Keys {
+                            layer: *layer,
+                            path: path.clone(),
+                            keys: Some(new),
+                        });
+                    }
+                    self.keys = key_edit::shifted(&drag.base, delta);
+                }
+            } else if let (Some(b), Some(pos)) = (&self.boxing, pos) {
+                let mut sel = boxed(egui::Rect::from_two_pos(b.origin, pos));
+                sel.extend(b.base.iter().cloned());
+                self.keys = sel;
             } else if self.panning {
                 *view = view.pan(resp.drag_delta().x, end, width, fps);
             }
         }
         if resp.drag_stopped() {
-            if self.edge.take().is_some() {
-                actions.push(StripAction::EndEdge);
+            if self.edge.take().is_some() || self.key_drag.take().is_some() {
+                actions.push(StripAction::EndGesture);
             }
+            self.boxing = None;
             self.panning = false;
         }
         if resp.clicked() {
@@ -625,19 +907,101 @@ impl Strip {
                         self.expanded.insert(id);
                     }
                 }
-                Some(Hit::Edge(id, _) | Hit::Bar(id) | Hit::KeyRow(id)) => {
-                    actions.push(StripAction::Select(id));
+                Some(Hit::Key { layer, refs, .. }) => {
+                    if !shift {
+                        self.keys.clear();
+                    }
+                    self.keys.extend(refs);
+                    self.select(layer, actions);
                 }
-                None => {}
+                Some(Hit::Edge(id, _) | Hit::Bar(id) | Hit::KeyRow(id)) => {
+                    if !shift {
+                        self.keys.clear();
+                    }
+                    self.select(id, actions);
+                }
+                None => {
+                    if !shift {
+                        self.keys.clear();
+                    }
+                }
             }
+        }
+        if resp.double_clicked()
+            && let Some(Hit::Key { frame, .. }) = resp.interact_pointer_pos().and_then(hit)
+        {
+            actions.push(StripAction::Seek(frame.max(0) as u64));
+        }
+        // Right-click: a key outside the selection becomes the selection,
+        // then the ease menu acts on it.
+        if resp.secondary_clicked()
+            && let Some(Hit::Key { layer, refs, .. }) = resp.interact_pointer_pos().and_then(hit)
+            && !refs.iter().all(|r| self.keys.contains(r))
+        {
+            self.keys = refs.into_iter().collect();
+            self.select(layer, actions);
+        }
+        if let Some(eases) = self.eases(project) {
+            resp.context_menu(|ui| self.ease_menu(ui, project, &eases, actions));
         }
         hovered_edge
     }
+
+    /// The selected keys' eases, without bools, which hold: `None` when
+    /// only bools are selected.
+    fn eases(&self, project: &Project) -> Option<Vec<Ease>> {
+        let eases: Vec<Ease> = self
+            .keys
+            .iter()
+            .filter_map(|r| {
+                let keys = project.layer(r.layer)?.keyframes.get(&r.path)?;
+                keys.iter()
+                    .rfind(|k| key_frame(project, k.beat) == r.frame)
+                    .filter(|k| !matches!(k.value, KeyValue::Bool(_)))
+                    .map(|k| k.ease)
+            })
+            .collect();
+        (!eases.is_empty()).then_some(eases)
+    }
+
+    /// The right-click menu: an ease for the selected keys. The current one
+    /// is checked when they share it.
+    fn ease_menu(
+        &self,
+        ui: &mut egui::Ui,
+        project: &Project,
+        eases: &[Ease],
+        actions: &mut Vec<StripAction>,
+    ) {
+        let shared = eases.iter().all(|e| *e == eases[0]).then_some(eases[0]);
+        let label = if self.keys.len() == 1 {
+            "Ease to the next key"
+        } else {
+            "Ease of the selected keys"
+        };
+        ui.label(egui::RichText::new(label).weak());
+        egui::ScrollArea::vertical()
+            .max_height(300.0)
+            .show(ui, |ui| {
+                for e in Ease::all() {
+                    let resp = ui.selectable_label(shared == Some(e), option_label(&e.to_string()));
+                    if resp.clicked() {
+                        self.ease_keys(project, e, actions);
+                        ui.close();
+                    }
+                }
+            });
+    }
 }
 
-/// A key diamond centered on `c`, outlined so it reads over a bar.
-fn diamond(painter: &egui::Painter, c: egui::Pos2, visuals: &egui::Visuals) {
-    let d = DIAMOND_PX;
+/// A key diamond centered on `c`, outlined so it reads over a bar. A
+/// selected one is white and a pixel larger.
+fn diamond(painter: &egui::Painter, c: egui::Pos2, visuals: &egui::Visuals, selected: bool) {
+    let (d, fill) = if selected {
+        (DIAMOND_PX + 1.0, egui::Color32::WHITE)
+    } else {
+        (DIAMOND_PX, KEY_AMBER)
+    };
     painter.add(egui::Shape::convex_polygon(
         vec![
             egui::pos2(c.x, c.y - d),
@@ -645,7 +1009,7 @@ fn diamond(painter: &egui::Painter, c: egui::Pos2, visuals: &egui::Visuals) {
             egui::pos2(c.x, c.y + d),
             egui::pos2(c.x - d, c.y),
         ],
-        KEY_AMBER,
+        fill,
         egui::Stroke::new(1.0, visuals.extreme_bg_color),
     ));
 }
