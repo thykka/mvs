@@ -42,7 +42,11 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `audio`: keep working when another app takes the audio device (opening OBS Studio while mvs runs stops the preview updating or the playhead moving; see STATUS → Known issues)
 - [x] `ui`: copy and paste: select and copy error and log messages, and copy and paste in text fields
 - [x] `ui`: hide the right-hand panel (layer list and inspector) until a song is loaded. Today layers can be added before a song, and loading one then discards them, which is unexpected data loss. Disabling the Add buttons would leave the panel with nothing to do, so it goes until there's a song
-- [ ] `modulation`: Keyframed parameters ([spec](features/keyframes.md))
+- [ ] `modulation`: keyframe core: the `keyframes` map, `SetKeyframes` and undo, evaluation of number, integer, bool and OKLab color keys and of modulator `amount` keys, the pipeline resolving keys before modulation, and orphaned keys. No UI ([spec](features/keyframes.md#data-model))
+- [ ] `ui`: keying in the inspector: key button, ◀ ▶, ease row, auto-key and the value at the playhead, on number fields, color pickers, checkboxes and the mod editor's amount ([spec](features/keyframes.md#inspector))
+- [ ] `modulation`: keyed LFO and random `rate`: the phase integral with log-space interpolation, its seek-equivalence test, and the rate key button in the mod editor ([spec](features/keyframes.md#evaluation))
+- [ ] `timeline`: key rows in the strip: the layer expander, a row per keyed path, diamonds and value lines. Drawing only ([spec](features/keyframes.md#timeline-strip))
+- [ ] `timeline`: editing keys in the strip: select, box select, drag with snapping, replace on collision, Delete, double-click and the ease menu. Settles the spec's open decision on dragging values ([spec](features/keyframes.md#timeline-strip))
 - [ ] `video`: Video clip layers (decoding through ffmpeg)
 - [ ] `timeline`: Drag, trim, split and arrange clips on the timeline
 - [ ] `docs`: Document the implemented features in README.md, with sections on keyboard shortcuts and command-line arguments

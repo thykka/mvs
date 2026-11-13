@@ -1,6 +1,6 @@
 # Keyframes
 
-_Roadmap: Phase 1 / `modulation` (keyframed parameters). Designed with the user in an interview, 2026-11-13._
+_Roadmap: Phase 1, five items built in order: `modulation` keyframe core, `ui` keying in the inspector, `modulation` keyed rate, `timeline` key rows in the strip, `timeline` editing keys in the strip. Designed with the user in an interview, 2026-11-13._
 
 ## Goal
 
