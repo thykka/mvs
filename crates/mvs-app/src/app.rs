@@ -18,11 +18,13 @@ use mvs_core::media_path;
 use mvs_core::modulation::{AudioFeatures, NoAudio, Reading};
 use mvs_core::project::{
     AudioRef, Command, Content, Document, Fit, ImageContent, Layer, LayerId, Project,
-    ScriptContent, TextContent, file,
+    ScriptContent, TextContent, VideoContent, file,
 };
+use mvs_core::time::Timing;
 use mvs_core::time::{frame_at, frame_count, frame_time};
 use mvs_render::scripts::script_reading;
 use mvs_render::{PreviewScale, RenderSize, Scene};
+use mvs_video::probe::ProbeError;
 
 use crate::export_ui::{Action, ExportContext, ExportUi};
 use crate::families::Families;
@@ -30,8 +32,8 @@ use crate::file_dialog::{FileDialogs, Mode};
 use crate::images::ImageCache;
 use crate::inspector::{Edit, Inspected, Inspector, TimeContext, new_seed};
 use crate::layer_list::{
-    LayerList, ListAction, Move, duplicate_name, insert_index, layer_error, media_layer_name,
-    move_target, native_scale, selection_after,
+    LayerList, ListAction, MediaState, Move, duplicate_name, insert_index, layer_error,
+    media_layer_name, move_target, native_scale, selection_after,
 };
 use crate::media::{FontFiles, Media, ScriptFiles};
 use crate::position::{bar_beat, beat_step, timecode};
@@ -40,6 +42,10 @@ use crate::stats::Stats;
 use crate::strip::{Strip, StripAction, StripContext};
 use crate::tick::{CATCH_UP_CAP, plan_tick};
 use crate::time_field::Grid;
+use crate::videos::VideoFiles;
+
+/// The file types Video… and a video layer's Replace… offer.
+const VIDEO_TYPES: [&str; 5] = ["mp4", "mov", "mkv", "webm", "avi"];
 
 /// What the canvas texture currently shows. A new frame is rendered only when
 /// one of these changes.
@@ -66,9 +72,10 @@ struct Shown {
     project: Project,
     /// The project end, which depends on the decoded audio's length.
     end: f64,
-    /// [`ImageCache::version`], [`FontFiles::version`] and
-    /// [`ScriptFiles::version`]: which media were loaded.
-    media: (u64, u64, u64),
+    /// [`ImageCache::version`], [`FontFiles::version`],
+    /// [`ScriptFiles::version`] and [`VideoFiles::version`]: which media
+    /// were loaded.
+    media: (u64, u64, u64, u64),
     /// The pipeline's script version: script state the frame showed.
     scripts: u64,
     texture: egui::TextureId,
@@ -100,6 +107,9 @@ pub struct App {
     images: ImageCache,
     fonts: FontFiles,
     scripts: ScriptFiles,
+    videos: VideoFiles,
+    /// A video file being probed for Video… or Replace….
+    pending_video: Option<PendingVideo>,
     export: ExportUi,
     scale: PreviewScale,
     /// A seek made while playing. The audio clock reports it only from the
@@ -127,10 +137,20 @@ pub struct App {
     title: String,
 }
 
+/// A video file chosen for a layer, waiting for its probe: its length
+/// decides the clip's.
+struct PendingVideo {
+    resolved: String,
+    stored: String,
+    /// `None`: add a new layer. `Some`: replace this layer's file.
+    replace: Option<LayerId>,
+}
+
 /// What a file dialog's chosen path is for.
 enum Pick {
     Open,
     AddImage,
+    AddVideo,
     AddScript,
     /// The new file of this layer's image or script.
     Replace(LayerId),
@@ -157,6 +177,8 @@ impl App {
             images: ImageCache::default(),
             fonts: FontFiles::default(),
             scripts: ScriptFiles::new(Some(cc.egui_ctx.clone())),
+            videos: VideoFiles::new(Some(cc.egui_ctx.clone())),
+            pending_video: None,
             export: ExportUi::new(),
             scale: PreviewScale::default(),
             pending_seek: None,
@@ -378,9 +400,9 @@ impl App {
         }
     }
 
-    /// Loads the images and fonts the project's layers use and uploads
-    /// finished images.
-    fn sync_media(&mut self, rs: Option<&RenderState>) {
+    /// Loads the images, fonts, scripts and videos the project's layers use
+    /// and uploads finished images. `now` is the egui time.
+    fn sync_media(&mut self, rs: Option<&RenderState>, now: f64) {
         let errors = self.fonts.sync(self.doc.project(), &self.base_dir);
         self.messages.extend(errors);
         let assets = self.preview.as_ref().map(|p| p.pipeline.script_assets());
@@ -399,6 +421,119 @@ impl App {
             let errors = self.images.poll(&rs.device, &rs.queue);
             self.messages.extend(errors);
         }
+        self.videos.sync(self.doc.project(), &self.base_dir);
+        let messages = self.videos.poll(now, rs.map(|rs| (&rs.device, &rs.queue)));
+        self.messages.extend(messages);
+        self.finish_pending_video();
+    }
+
+    /// Adds the layer, or replaces the file, once the chosen video's probe
+    /// is done.
+    fn finish_pending_video(&mut self) {
+        let Some(pending) = &self.pending_video else {
+            return;
+        };
+        let Some(result) = self.videos.probe(&pending.resolved) else {
+            return;
+        };
+        let Some(pending) = self.pending_video.take() else {
+            return;
+        };
+        self.videos.forget(&pending.resolved);
+        let info = match result {
+            Ok(info) => info,
+            Err(ProbeError::NoFfprobe(e)) => {
+                self.messages = vec![format!(
+                    "ffmpeg wasn't found on PATH ({e}). Install it with `winget install ffmpeg`."
+                )];
+                return;
+            }
+            Err(ProbeError::Failed(e)) => {
+                self.messages = vec![format!("Couldn't open the video {}: {e}", pending.resolved)];
+                return;
+            }
+        };
+        match pending.replace {
+            None => self.add_video(pending.stored, info.duration),
+            Some(id) => self.replace_video(id, pending.stored, info.duration),
+        }
+    }
+
+    /// Adds a video layer that starts at the playhead and runs for the
+    /// whole source, `cover`-fitted.
+    fn add_video(&mut self, stored: String, duration: f64) {
+        let in_ = frame_time(self.current_frame(), self.fps());
+        let content = VideoContent {
+            path: stored.clone(),
+            ..VideoContent::default()
+        };
+        let id = self.doc.alloc_layer_id();
+        let mut layer = Layer::new(id, media_layer_name(&stored), 1, Content::Video(content));
+        layer.timing = Timing {
+            in_,
+            out: Some(in_ + duration),
+            ..Timing::default()
+        };
+        self.add_layer(layer);
+    }
+
+    /// Replace… on a video layer: the new file, with the clip clamped to
+    /// its length, as one undo step.
+    fn replace_video(&mut self, id: LayerId, stored: String, duration: f64) {
+        let Some(layer) = self.doc.project().layer(id) else {
+            return;
+        };
+        let Content::Video(v) = &layer.content else {
+            return;
+        };
+        let (timing, source_in) = mvs_core::video::replaced(&layer.timing, v.source_in, duration);
+        let set = |path: &str, value: serde_json::Value| Command::SetParam {
+            layer: id,
+            path: path.into(),
+            value,
+        };
+        let cmd = Command::Batch(vec![
+            set("content.path", stored.into()),
+            set("content.source_in", source_in.into()),
+            Command::SetTiming { id, timing },
+        ]);
+        if let Err(e) = self.doc.apply(cmd) {
+            self.messages = vec![format!("Not changed: {e}")];
+        }
+    }
+
+    /// The command that sets a layer's timing. A video layer's is clamped
+    /// to its source first (`features/video-layer.md` → Data model), with
+    /// its `source_in` in the same step when that moves too.
+    fn timing_command(&self, id: LayerId, timing: Timing) -> Command {
+        let project = self.doc.project();
+        let Some(layer) = project.layer(id) else {
+            return Command::SetTiming { id, timing };
+        };
+        let Content::Video(v) = &layer.content else {
+            return Command::SetTiming { id, timing };
+        };
+        let Some(info) = self.videos.info(&v.path) else {
+            // Not probed: keep the out it has rather than none.
+            let out = timing.out.or(layer.timing.out);
+            return Command::SetTiming {
+                id,
+                timing: Timing { out, ..timing },
+            };
+        };
+        let (timing, source_in) = mvs_core::video::clamp(&timing, v.source_in, info.duration);
+        let set_timing = Command::SetTiming { id, timing };
+        if source_in == v.source_in {
+            return set_timing;
+        }
+        Command::Batch(vec![
+            Command::SetParam {
+                layer: id,
+                path: "content.source_in".into(),
+                value: source_in.into(),
+            },
+            set_timing,
+        ])
     }
 
     /// Reopens the audio device if its stream stopped (another app, such as
@@ -714,6 +849,7 @@ impl App {
         };
         match action {
             ListAction::AddImage => self.add_image_dialog(),
+            ListAction::AddVideo => self.add_video_dialog(),
             ListAction::AddScript => self.add_script_dialog(),
             ListAction::AddText => {
                 let id = self.doc.alloc_layer_id();
@@ -786,6 +922,16 @@ impl App {
             Pick::Open => self.open(&path),
             Pick::AddImage => self.add_image(path),
             Pick::AddScript => self.add_script(path),
+            Pick::AddVideo => self.probe_video(path, None),
+            Pick::Replace(layer)
+                if self
+                    .doc
+                    .project()
+                    .layer(layer)
+                    .is_some_and(|l| matches!(l.content, Content::Video(_))) =>
+            {
+                self.probe_video(path, Some(layer));
+            }
             Pick::Replace(layer) => {
                 let value = self.stored_path(path).into();
                 let path = "content.path".into();
@@ -847,6 +993,30 @@ impl App {
         self.add_layer(layer);
     }
 
+    /// Video…: picks one video file to add at the playhead.
+    fn add_video_dialog(&mut self) {
+        let dialog = self
+            .dialog("Add a video layer")
+            .add_filter("Video", &VIDEO_TYPES);
+        self.dialogs.request(Pick::AddVideo, dialog, Mode::Open);
+    }
+
+    /// Probes a chosen video file; [`App::finish_pending_video`] adds the
+    /// layer or replaces the file when that's done.
+    fn probe_video(&mut self, path: PathBuf, replace: Option<LayerId>) {
+        let stored = self.stored_path(path);
+        let resolved = media_path::resolve(&self.base_dir.to_string_lossy(), &stored);
+        if let Some(old) = self.pending_video.take() {
+            self.videos.forget(&old.resolved);
+        }
+        self.videos.probe(&resolved);
+        self.pending_video = Some(PendingVideo {
+            resolved,
+            stored,
+            replace,
+        });
+    }
+
     /// Add script: picks a `.lua` file to add over the whole track.
     fn add_script_dialog(&mut self) {
         let dialog = self
@@ -873,14 +1043,15 @@ impl App {
     fn layer_panel(&mut self, ui: &mut egui::Ui) {
         let problems = self.script_problems();
         let show_list = |app: &mut Self, ui: &mut egui::Ui| {
-            let actions = app.layer_list.show(
-                ui,
-                app.doc.project(),
-                app.selected,
-                &app.images,
-                &app.families,
-                &problems,
-            );
+            let media = MediaState {
+                images: &app.images,
+                videos: &app.videos,
+                families: &app.families,
+                scripts: &problems,
+            };
+            let actions = app
+                .layer_list
+                .show(ui, app.doc.project(), app.selected, media);
             for action in actions {
                 app.list_action(action);
             }
@@ -908,7 +1079,15 @@ impl App {
             let inspected = layer.map(|layer| Inspected {
                 project,
                 layer,
-                media_error: layer_error(layer, &self.images, &self.families, &problems),
+                media_error: layer_error(
+                    layer,
+                    MediaState {
+                        images: &self.images,
+                        videos: &self.videos,
+                        families: &self.families,
+                        scripts: &problems,
+                    },
+                ),
                 readings: &readings,
                 script: self
                     .preview
@@ -961,7 +1140,7 @@ impl App {
                     let Some(id) = self.selected else {
                         continue;
                     };
-                    if let Err(e) = self.doc.apply(Command::SetTiming { id, timing }) {
+                    if let Err(e) = self.doc.apply(self.timing_command(id, timing)) {
                         self.messages = vec![format!("Not changed: {e}")];
                     }
                     continue;
@@ -1014,6 +1193,9 @@ impl App {
             Content::Script(_) => self
                 .dialog("Replace the script")
                 .add_filter("Lua script", &["lua"]),
+            Content::Video(_) => self
+                .dialog("Replace the video")
+                .add_filter("Video", &VIDEO_TYPES),
             Content::Text(_) => return,
         };
         self.dialogs
@@ -1196,6 +1378,16 @@ impl App {
             clock: self.clock(),
             playing: self.is_playing(),
             selected: self.selected,
+            proxy_progress: self
+                .doc
+                .project()
+                .layers
+                .iter()
+                .filter_map(|l| match &l.content {
+                    Content::Video(v) => Some((l.id, self.videos.proxy_progress(&v.path)?)),
+                    _ => None,
+                })
+                .collect(),
         };
         let playhead = cx.playhead;
         let actions = self.strip.show(ui, &cx);
@@ -1232,7 +1424,7 @@ impl App {
                 }
                 StripAction::Seek(n) => self.seek_frame(n),
                 StripAction::Timing(id, timing) => {
-                    if let Err(e) = self.doc.apply(Command::SetTiming { id, timing }) {
+                    if let Err(e) = self.doc.apply(self.timing_command(id, timing)) {
                         self.messages = vec![format!("Timing not changed: {e}")];
                     }
                 }
@@ -1277,6 +1469,7 @@ impl App {
             images: &self.images,
             fonts: &self.fonts,
             scripts: &self.scripts,
+            videos: &self.videos,
         };
         let audio = AudioData {
             track: self.analysis.clone(),
@@ -1301,6 +1494,7 @@ impl App {
             self.images.version(),
             self.fonts.version(),
             self.scripts.version(),
+            self.videos.version(),
         );
         let scripts_version = preview.pipeline.scripts_version();
         // After a reset, warmed-up modulation may differ from before, even at
@@ -1424,7 +1618,7 @@ impl eframe::App for App {
         self.families.poll();
         self.recover_audio();
         self.sync_audio();
-        self.sync_media(frame.wgpu_render_state());
+        self.sync_media(frame.wgpu_render_state(), ctx.input(|i| i.time));
         self.shortcuts(&ctx);
         self.update_title(&ctx);
 
@@ -1461,9 +1655,14 @@ impl eframe::App for App {
         let busy = self.decode.is_some()
             || self.analysis_job.is_some()
             || self.images.is_loading()
+            || self.videos.is_loading()
+            || self.pending_video.is_some()
             || resimulating;
         if self.is_playing() || self.strip.is_scrubbing() || busy {
             ctx.request_repaint();
+        } else if self.videos.making_proxies() {
+            // Proxy progress in the layer list.
+            ctx.request_repaint_after(std::time::Duration::from_millis(200));
         } else if self.output.as_ref().is_some_and(AudioOutput::is_lost) {
             // Keep retrying the lost device.
             ctx.request_repaint_after(std::time::Duration::from_millis(250));

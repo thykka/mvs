@@ -18,6 +18,7 @@ use mvs_audio::data::AudioData;
 use mvs_core::modulation::ModulationState;
 use mvs_core::project::{Content, Fit, Layer, LayerId, Project};
 use mvs_core::time::frame_time;
+use mvs_core::video::source_time;
 use mvs_script::Options;
 use mvs_script::decl::{Filter, Fit as ScriptFit, Mode};
 use mvs_script::draw::DrawList;
@@ -48,6 +49,26 @@ pub trait MediaSource {
     /// relative to. `None`: the script can't load files.
     fn script_dir(&self, stored_path: &str) -> Option<PathBuf> {
         let _ = stored_path;
+        None
+    }
+    /// A video layer's frame at `source_time` (seconds from the source's
+    /// first frame): the latest frame at or before it
+    /// (`features/video-layer.md` → Frames). Each layer has its own
+    /// decoder, so two clips of one file don't make each other seek.
+    /// `None` until a first frame is decoded; while a seek is pending, a
+    /// source can hand back the last frame it decoded.
+    fn video(
+        &self,
+        layer: LayerId,
+        stored_path: &str,
+        source_time: f64,
+    ) -> Option<Arc<ImageTexture>> {
+        let _ = (layer, stored_path, source_time);
+        None
+    }
+    /// The first video frame that couldn't be decoded, for export to stop
+    /// on.
+    fn video_error(&self) -> Option<String> {
         None
     }
 }
@@ -207,7 +228,7 @@ impl FramePipeline {
         self.text.begin_frame();
         let mut contents: Vec<_> = shown
             .iter()
-            .map(|f| self.content_for(project, &project.layers[f.index], unit, scene.media))
+            .map(|f| self.content_for(project, &project.layers[f.index], t, unit, scene.media))
             .collect();
         self.text.end_frame(project);
         self.persisted.retain(|id, _| {
@@ -240,10 +261,17 @@ impl FramePipeline {
         &mut self,
         project: &Project,
         layer: &Layer,
+        t: f64,
         unit: f64,
         media: &dyn MediaSource,
     ) -> Option<Box<dyn LayerContent>> {
         match &layer.content {
+            Content::Video(v) => Some(Box::new(Image {
+                texture: media.video(layer.id, &v.path, source_time(v, &layer.timing, t))?,
+                fit: v.fit,
+                blur: v.blur,
+                dim: v.dim,
+            })),
             Content::Image(img) => Some(Box::new(Image {
                 texture: media.image(&img.path)?,
                 fit: img.fit,

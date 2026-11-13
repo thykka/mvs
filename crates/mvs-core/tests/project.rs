@@ -11,7 +11,7 @@ use mvs_core::modulation::{
 use mvs_core::project::file::{self, CURRENT_VERSION, LoadError, Warning};
 use mvs_core::project::{
     AudioRef, Command, Content, Document, ImageContent, Layer, LayerId, Project, ScriptContent,
-    TextContent,
+    TextContent, VideoContent,
 };
 use mvs_core::rng::SeededRng;
 use mvs_core::testkit::{fixtures, roundtrip, undo};
@@ -79,6 +79,11 @@ fn param(layer: &Layer, rng: &mut SeededRng) -> (String, Value) {
             ("content.blur", json!(unit(rng)))
         }
         (_, Content::Image(_)) => ("content.fit", json!(fits[pick(rng, 5)])),
+        (_, Content::Video(_)) => match pick(rng, 3) {
+            0 => ("content.dim", json!(unit(rng))),
+            1 => ("content.source_in", json!(unit(rng) * 5.0)),
+            _ => ("content.fit", json!(fits[pick(rng, 5)])),
+        },
         (_, Content::Text(_)) => match pick(rng, 5) {
             0 => ("content.text", json!(format!("line {}", pick(rng, 100)))),
             1 => ("content.size", json!(1.0 + unit(rng) * 200.0)),
@@ -113,18 +118,27 @@ fn new_layer(p: &Project, rng: &mut SeededRng) -> Layer {
             break id;
         }
     };
-    let content = match pick(rng, 3) {
+    let content = match pick(rng, 4) {
         0 => Content::Image(ImageContent {
             path: "img/new.png".into(),
             ..ImageContent::default()
         }),
         1 => Content::Text(TextContent::default()),
+        2 => Content::Video(VideoContent {
+            path: "vid/new.mp4".into(),
+            ..VideoContent::default()
+        }),
         _ => Content::Script(ScriptContent {
             path: "scripts/new.lua".into(),
             ..ScriptContent::default()
         }),
     };
-    Layer::new(id, "new", rng.next_u64(), content)
+    let video = matches!(content, Content::Video(_));
+    let mut layer = Layer::new(id, "new", rng.next_u64(), content);
+    if video {
+        layer.timing.out = Some(8.0);
+    }
+    layer
 }
 
 fn modulator(rng: &mut SeededRng) -> Modulator {
@@ -212,7 +226,9 @@ fn generate(p: &Project, rng: &mut SeededRng) -> Command {
         },
         (4, Some(l)) => {
             let in_ = unit(rng) * 10.0;
-            let out = (rng.next_u64().is_multiple_of(2)).then(|| in_ + unit(rng) * 10.0);
+            // A video layer always has an out.
+            let video = matches!(l.content, Content::Video(_));
+            let out = (video || rng.next_u64().is_multiple_of(2)).then(|| in_ + unit(rng) * 10.0);
             Command::SetTiming {
                 id: l.id,
                 timing: Timing {

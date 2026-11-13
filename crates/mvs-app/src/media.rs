@@ -1,5 +1,6 @@
 //! Font files for text layers, script files for script layers, and
-//! [`Media`], which hands the renderer the loaded images, fonts and scripts.
+//! [`Media`], which hands the renderer the loaded images, fonts, scripts
+//! and video frames.
 //!
 //! Font and script files are small, so they're read on the UI thread when a
 //! layer starts using one. Script files are watched: saving one reads it
@@ -18,12 +19,13 @@ use eframe::egui;
 use notify::{RecommendedWatcher, RecursiveMode, Watcher};
 
 use mvs_core::media_path;
-use mvs_core::project::{Content, FontRef, Project, ScriptContent, TextContent};
+use mvs_core::project::{Content, FontRef, LayerId, Project, ScriptContent, TextContent};
 use mvs_render::MediaSource;
 use mvs_render::image_layer::ImageTexture;
 use mvs_render::text::load_font_file;
 
 use crate::images::ImageCache;
+use crate::videos::VideoFiles;
 
 #[derive(Default)]
 pub struct FontFiles {
@@ -319,6 +321,7 @@ pub struct Media<'a> {
     pub images: &'a ImageCache,
     pub fonts: &'a FontFiles,
     pub scripts: &'a ScriptFiles,
+    pub videos: &'a VideoFiles,
 }
 
 impl MediaSource for Media<'_> {
@@ -336,6 +339,10 @@ impl MediaSource for Media<'_> {
 
     fn script_dir(&self, stored_path: &str) -> Option<PathBuf> {
         self.scripts.dir(stored_path)
+    }
+
+    fn video(&self, layer: LayerId, stored_path: &str, t: f64) -> Option<Arc<ImageTexture>> {
+        self.videos.frame(layer, stored_path, t)
     }
 }
 

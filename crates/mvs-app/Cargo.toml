@@ -18,6 +18,7 @@ mvs-script.workspace = true
 mvs-audio.workspace = true
 mvs-render.workspace = true
 mvs-export.workspace = true
+mvs-video.workspace = true
 serde_json.workspace = true
 eframe.workspace = true
 wgpu.workspace = true

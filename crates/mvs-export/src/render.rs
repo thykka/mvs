@@ -6,10 +6,11 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use mvs_core::media_path;
-use mvs_core::project::{Content, FontRef, Project, TextContent};
+use mvs_core::project::{Content, FontRef, LayerId, Project, TextContent};
+use mvs_core::video::frame_index;
 use mvs_render::image::{self, ImageData};
 use mvs_render::image_layer::ImageTexture;
 use mvs_render::readback::{Frame, Readback};
@@ -17,6 +18,9 @@ use mvs_render::text::load_font_file;
 use mvs_render::{FramePipeline, MediaSource, PreviewScale, Scene};
 use mvs_script::Options;
 use mvs_script::worker::EXPORT_WATCHDOG;
+use mvs_video::decoder::Original;
+use mvs_video::process::ffprobe_for;
+use mvs_video::{VideoInfo, VideoSource, probe};
 
 /// Where rendered frames go: ffmpeg, or a test's hash list.
 pub trait FrameSink {
@@ -32,18 +36,126 @@ pub struct LoadedMedia {
     /// Each script's folder: its workers load its assets from there
     /// themselves, as it runs.
     script_dirs: BTreeMap<String, PathBuf>,
+    videos: Option<Videos>,
+}
+
+/// Export's video layers: an original decoder per layer, decoding each
+/// frame as the loop asks for it (`features/video-layer.md` → Decoding).
+/// Export never uses proxies.
+struct Videos {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    clips: Mutex<BTreeMap<LayerId, Clip>>,
+    /// The first frame that couldn't be decoded.
+    error: Mutex<Option<String>>,
+}
+
+struct Clip {
+    stored_path: String,
+    info: Arc<VideoInfo>,
+    decoder: Original,
+    /// The frame uploaded last, by index: a frame shown again isn't decoded
+    /// or uploaded again.
+    last: Option<(usize, Arc<ImageTexture>)>,
+}
+
+impl Clip {
+    fn texture(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        source_time: f64,
+    ) -> Result<Arc<ImageTexture>, String> {
+        let index = frame_index(&self.info.pts, source_time).ok_or("the video has no frames")?;
+        if let Some((i, tex)) = &self.last
+            && *i == index
+        {
+            return Ok(tex.clone());
+        }
+        let frame = self.decoder.frame(index)?;
+        let tex = ImageTexture::from_rgba(device, queue, frame.size, &frame.pixels)
+            .ok_or("the video frame is too big for the GPU")?;
+        let tex = Arc::new(tex);
+        self.last = Some((index, tex.clone()));
+        Ok(tex)
+    }
+}
+
+impl Videos {
+    /// Probes each video file once and gives each video layer a decoder.
+    fn load(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        project: &Project,
+        base: &str,
+        ffmpeg: &Path,
+    ) -> Result<Option<Self>, String> {
+        let ffprobe = ffprobe_for(ffmpeg);
+        let mut infos: BTreeMap<String, Arc<VideoInfo>> = BTreeMap::new();
+        let mut clips = BTreeMap::new();
+        for layer in &project.layers {
+            let Content::Video(v) = &layer.content else {
+                continue;
+            };
+            let file = media_path::resolve(base, &v.path);
+            let info = match infos.get(&file) {
+                Some(info) => info.clone(),
+                None => {
+                    let info = probe::probe(&ffprobe, Path::new(&file))
+                        .map_err(|e| format!("couldn't load the video {file}: {e}"))?;
+                    let info = Arc::new(info);
+                    infos.insert(file.clone(), info.clone());
+                    info
+                }
+            };
+            let decoder = Original::new(ffmpeg, Path::new(&file), info.clone());
+            clips.insert(
+                layer.id,
+                Clip {
+                    stored_path: v.path.clone(),
+                    info,
+                    decoder,
+                    last: None,
+                },
+            );
+        }
+        Ok((!clips.is_empty()).then(|| Self {
+            device: device.clone(),
+            queue: queue.clone(),
+            clips: Mutex::new(clips),
+            error: Mutex::new(None),
+        }))
+    }
+
+    fn frame(&self, layer: LayerId, stored_path: &str, t: f64) -> Option<Arc<ImageTexture>> {
+        let mut clips = self.clips.lock().unwrap_or_else(PoisonError::into_inner);
+        let clip = clips.get_mut(&layer)?;
+        if clip.stored_path != stored_path {
+            return None;
+        }
+        match clip.texture(&self.device, &self.queue, t) {
+            Ok(tex) => Some(tex),
+            Err(e) => {
+                let mut error = self.error.lock().unwrap_or_else(PoisonError::into_inner);
+                error.get_or_insert(format!("video {stored_path}: {e}"));
+                None
+            }
+        }
+    }
 }
 
 impl LoadedMedia {
-    /// Decodes and uploads every image an image layer uses, and reads every
-    /// font file a text layer uses. Relative paths resolve against
-    /// `base_dir`. A missing or broken file fails the export, unlike the
-    /// preview, which just leaves the layer out.
+    /// Decodes and uploads every image an image layer uses, reads every
+    /// font file a text layer uses, and probes every video a video layer
+    /// uses (decoded through `ffmpeg` as the frames are drawn). Relative
+    /// paths resolve against `base_dir`. A missing or broken file fails the
+    /// export, unlike the preview, which just leaves the layer out.
     pub fn load(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         project: &Project,
         base_dir: &Path,
+        ffmpeg: &Path,
     ) -> Result<Self, String> {
         let base = base_dir.to_string_lossy();
         let mut images = BTreeMap::new();
@@ -80,6 +192,7 @@ impl LoadedMedia {
             }
         }
         let mut media = Self::from_data(device, queue, images);
+        media.videos = Videos::load(device, queue, project, &base, ffmpeg)?;
         media.fonts = fonts;
         media.scripts = scripts;
         media.script_dirs = script_dirs;
@@ -101,6 +214,7 @@ impl LoadedMedia {
             fonts: BTreeMap::new(),
             scripts: BTreeMap::new(),
             script_dirs: BTreeMap::new(),
+            videos: None,
         }
     }
 
@@ -125,6 +239,16 @@ impl MediaSource for LoadedMedia {
 
     fn script_dir(&self, stored_path: &str) -> Option<PathBuf> {
         self.script_dirs.get(stored_path).cloned()
+    }
+
+    fn video(&self, layer: LayerId, stored_path: &str, t: f64) -> Option<Arc<ImageTexture>> {
+        self.videos.as_ref()?.frame(layer, stored_path, t)
+    }
+
+    fn video_error(&self) -> Option<String> {
+        let videos = self.videos.as_ref()?;
+        let error = videos.error.lock().unwrap_or_else(PoisonError::into_inner);
+        error.clone()
     }
 }
 
@@ -165,6 +289,9 @@ pub fn render_frames(
         let done = readback.copy(device, &mut encoder, output, n)?;
         // A draw error: its frame isn't written.
         script_problem(&pipeline)?;
+        if let Some(e) = scene.media.video_error() {
+            return Err(format!("couldn't decode a frame of {e}"));
+        }
         readback.submitted(queue.submit([encoder.finish()]));
         if let Some(frame) = done {
             sink.write(&frame)?;

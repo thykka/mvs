@@ -21,3 +21,4 @@ pub mod strip;
 pub mod tick;
 pub mod time_field;
 pub mod timeline;
+pub mod videos;

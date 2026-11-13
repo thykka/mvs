@@ -138,7 +138,13 @@ fn run(
     written: &AtomicU64,
     cancel: &AtomicBool,
 ) -> Result<Outcome, String> {
-    let media = LoadedMedia::load(device, queue, &request.project, &request.base_dir)?;
+    let media = LoadedMedia::load(
+        device,
+        queue,
+        &request.project,
+        &request.base_dir,
+        &request.ffmpeg,
+    )?;
     if cancel.load(Ordering::Relaxed) {
         return Ok(Outcome::Cancelled);
     }

@@ -90,7 +90,7 @@ const TEXT: &[Param] = &[
 /// The modulatable parameters of a layer with this content.
 pub fn all(content: &Content) -> impl Iterator<Item = &'static Param> {
     let own: &[Param] = match content {
-        Content::Image(_) => IMAGE,
+        Content::Image(_) | Content::Video(_) => IMAGE,
         Content::Text(_) => TEXT,
         Content::Script(_) => &[],
     };
@@ -150,6 +150,11 @@ pub fn slot<'a>(layer: &'a mut Layer, path: &str) -> Option<&'a mut f64> {
             "content.shadow.x" => Some(&mut t.shadow.x),
             "content.shadow.y" => Some(&mut t.shadow.y),
             "content.shadow.blur" => Some(&mut t.shadow.blur),
+            _ => None,
+        },
+        Content::Video(v) => match path {
+            "content.blur" => Some(&mut v.blur),
+            "content.dim" => Some(&mut v.dim),
             _ => None,
         },
         Content::Script(_) => None,

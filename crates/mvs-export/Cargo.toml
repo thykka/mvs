@@ -9,6 +9,7 @@ mvs-core.workspace = true
 mvs-render.workspace = true
 mvs-audio.workspace = true
 mvs-script.workspace = true
+mvs-video.workspace = true
 wgpu.workspace = true
 
 [lints]

@@ -28,8 +28,32 @@ pub struct ImageTexture {
 impl ImageTexture {
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, data: &ImageData) -> Self {
         let first = data.first_level_within(device.limits().max_texture_dimension_2d);
-        let levels = &data.levels[first..];
-        let size = levels[0].size;
+        let levels: Vec<_> = data.levels[first..]
+            .iter()
+            .map(|l| (l.size, l.pixels.as_slice()))
+            .collect();
+        Self::upload(device, queue, &levels)
+    }
+
+    /// One RGBA8 image (sRGB-encoded) without mipmaps, such as a video
+    /// frame: building mips on the CPU costs more than a frame's budget.
+    /// `None` if `pixels` isn't `size` or the device can't hold it.
+    pub fn from_rgba(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        size: [u32; 2],
+        pixels: &[u8],
+    ) -> Option<Self> {
+        let max = device.limits().max_texture_dimension_2d;
+        let [w, h] = size;
+        let fits = w > 0 && h > 0 && w <= max && h <= max;
+        (fits && pixels.len() as u64 == u64::from(w) * u64::from(h) * 4)
+            .then(|| Self::upload(device, queue, &[(size, pixels)]))
+    }
+
+    /// Uploads mip levels, level 0 first.
+    fn upload(device: &wgpu::Device, queue: &wgpu::Queue, levels: &[([u32; 2], &[u8])]) -> Self {
+        let size = levels[0].0;
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("image"),
             size: wgpu::Extent3d {
@@ -44,8 +68,8 @@ impl ImageTexture {
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
         });
-        for (mip, level) in levels.iter().enumerate() {
-            let [w, h] = level.size;
+        for (mip, (level_size, pixels)) in levels.iter().enumerate() {
+            let [w, h] = *level_size;
             queue.write_texture(
                 wgpu::TexelCopyTextureInfo {
                     texture: &texture,
@@ -53,7 +77,7 @@ impl ImageTexture {
                     origin: wgpu::Origin3d::ZERO,
                     aspect: wgpu::TextureAspect::All,
                 },
-                &level.pixels,
+                pixels,
                 wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(w * 4),

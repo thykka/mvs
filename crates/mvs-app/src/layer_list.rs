@@ -13,6 +13,7 @@ use mvs_core::project::{Content, FontRef, Layer, LayerId, Project};
 
 use crate::families::Families;
 use crate::images::ImageCache;
+use crate::videos::VideoFiles;
 
 /// The array index shown in list row `row`. The top row is the topmost layer,
 /// the last array element.
@@ -111,17 +112,27 @@ pub fn media_layer_name(path: &str) -> String {
     }
 }
 
+/// What the rows' `error` and status come from.
+#[derive(Clone, Copy)]
+pub struct MediaState<'a> {
+    pub images: &'a ImageCache,
+    pub videos: &'a VideoFiles,
+    pub families: &'a Families,
+    /// Each script layer's problem (an unreadable file, an error, a hang).
+    pub scripts: &'a BTreeMap<LayerId, String>,
+}
+
 /// Why a layer's media can't be used, for the row's `error` tooltip.
-/// `scripts` holds each script layer's problem (an unreadable file, an
-/// error, a hang).
-pub fn layer_error(
-    layer: &Layer,
-    images: &ImageCache,
-    families: &Families,
-    scripts: &BTreeMap<LayerId, String>,
-) -> Option<String> {
+pub fn layer_error(layer: &Layer, media: MediaState) -> Option<String> {
+    let MediaState {
+        images,
+        videos,
+        families,
+        scripts,
+    } = media;
     match &layer.content {
         Content::Image(img) => images.error(&img.path),
+        Content::Video(v) => videos.error(layer.id, &v.path),
         Content::Text(text) => match &text.font {
             FontRef::Family(name) if families.contains(name) == Some(false) => Some(format!(
                 "the font family {name} isn't installed; another font is used"
@@ -137,6 +148,7 @@ fn type_label(content: &Content) -> &'static str {
         Content::Image(_) => "image",
         Content::Text(_) => "text",
         Content::Script(_) => "script",
+        Content::Video(_) => "video",
     }
 }
 
@@ -144,6 +156,7 @@ fn type_label(content: &Content) -> &'static str {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListAction {
     AddImage,
+    AddVideo,
     AddText,
     AddScript,
     Select(LayerId),
@@ -183,9 +196,7 @@ impl LayerList {
         ui: &mut egui::Ui,
         project: &Project,
         selected: Option<LayerId>,
-        images: &ImageCache,
-        families: &Families,
-        scripts: &BTreeMap<LayerId, String>,
+        media: MediaState,
     ) -> Vec<ListAction> {
         let mut actions = Vec::new();
         let now = ui.input(|i| i.time);
@@ -207,9 +218,13 @@ impl LayerList {
             {
                 actions.push(ListAction::AddImage);
             }
-            // TODO(video): enable with video clip layers.
-            ui.add_enabled(false, egui::Button::new("Video…"))
-                .on_disabled_hover_text("Video layers aren't implemented yet");
+            if ui
+                .button("Video…")
+                .on_hover_text("Add a video clip at the playhead, above the selected layer")
+                .clicked()
+            {
+                actions.push(ListAction::AddVideo);
+            }
             ui.separator();
             if ui
                 .button("Text")
@@ -239,8 +254,16 @@ impl LayerList {
             .show(ui, |ui| {
                 for row in 0..len {
                     let layer = &project.layers[row_to_index(len, row)];
-                    let error = layer_error(layer, images, families, scripts);
-                    let rect = self.row(ui, layer, selected == Some(layer.id), error, &mut actions);
+                    let error = layer_error(layer, media);
+                    let status = match &layer.content {
+                        Content::Video(v) => media
+                            .videos
+                            .proxy_progress(&v.path)
+                            .map(|p| format!("proxy {:.0}%", p * 100.0)),
+                        _ => None,
+                    };
+                    let selected = selected == Some(layer.id);
+                    let rect = self.row(ui, layer, selected, error, status, &mut actions);
                     row_rects.push(rect);
                 }
                 self.drop_marker(ui, project, &row_rects, &mut actions);
@@ -254,6 +277,7 @@ impl LayerList {
         layer: &Layer,
         is_selected: bool,
         error: Option<String>,
+        status: Option<String>,
         actions: &mut Vec<ListAction>,
     ) -> egui::Rect {
         let id = layer.id;
@@ -322,6 +346,14 @@ impl LayerList {
                 if let Some(error) = error {
                     ui.colored_label(ui.visuals().error_fg_color, "error")
                         .on_hover_text(error);
+                }
+                if let Some(status) = status {
+                    ui.label(
+                        egui::RichText::new(status)
+                            .small()
+                            .color(ui.visuals().weak_text_color()),
+                    )
+                    .on_hover_text("Making the proxy the preview scrubs with");
                 }
                 ui.label(
                     egui::RichText::new(type_label(&layer.content))

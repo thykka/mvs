@@ -234,6 +234,17 @@ impl Layer {
             Content::Image(img) if !(img.blur.is_finite() && img.dim.is_finite()) => {
                 return Err(format!("layer {id}: content values must be finite numbers"));
             }
+            Content::Video(v) => {
+                if ![v.blur, v.dim, v.source_in].iter().all(|x| x.is_finite()) {
+                    return Err(format!("layer {id}: content values must be finite numbers"));
+                }
+                if v.source_in < 0.0 {
+                    return Err(format!("layer {id}: content.source_in can't be negative"));
+                }
+                if t.out.is_none() {
+                    return Err(format!("layer {id}: a video layer needs a timing.out"));
+                }
+            }
             Content::Text(text) => text.validate().map_err(|e| format!("layer {id}: {e}"))?,
             _ => {}
         }
@@ -270,6 +281,7 @@ impl Layer {
                 FontRef::Family(_) => Vec::new(),
             },
             Content::Script(s) => vec![s.path.as_str()],
+            Content::Video(v) => vec![v.path.as_str()],
         }
     }
 
@@ -281,6 +293,7 @@ impl Layer {
                 FontRef::Family(_) => Vec::new(),
             },
             Content::Script(s) => vec![&mut s.path],
+            Content::Video(v) => vec![&mut v.path],
         }
     }
 }
@@ -369,13 +382,14 @@ impl Transform {
     }
 }
 
-/// What a layer draws. More types (video) are added as new variants.
+/// What a layer draws. More types are added as new variants.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Content {
     Image(ImageContent),
     Text(TextContent),
     Script(ScriptContent),
+    Video(VideoContent),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -394,6 +408,34 @@ impl Default for ImageContent {
         Self {
             path: String::new(),
             fit: Fit::Contain,
+            blur: 40.0,
+            dim: 0.6,
+        }
+    }
+}
+
+/// A video clip (`features/video-layer.md`). Its `timing.out` is never
+/// `None`: see [`crate::video`] for the source time math and clamping.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VideoContent {
+    pub path: String,
+    /// The source time, in seconds from the first frame, shown at the
+    /// layer's `timing.in`.
+    pub source_in: f64,
+    pub fit: Fit,
+    /// As [`ImageContent::blur`].
+    pub blur: f64,
+    /// As [`ImageContent::dim`].
+    pub dim: f64,
+}
+
+impl Default for VideoContent {
+    fn default() -> Self {
+        Self {
+            path: String::new(),
+            source_in: 0.0,
+            fit: Fit::Cover,
             blur: 40.0,
             dim: 0.6,
         }
@@ -600,6 +642,22 @@ mod tests {
         layer.timing.out = Some(2.0);
         p.layers.push(layer);
         assert!(p.validate().unwrap_err().contains("before"));
+    }
+
+    #[test]
+    fn video_layers_need_an_out_and_a_valid_source_in() {
+        let mut layer = Layer::new(LayerId(1), "v", 1, Content::Video(VideoContent::default()));
+        assert!(layer.validate().unwrap_err().contains("needs a timing.out"));
+        layer.timing.out = Some(4.0);
+        assert!(layer.validate().is_ok());
+        for (source_in, why) in [(-1.0, "negative"), (f64::NAN, "finite")] {
+            let mut bad = layer.clone();
+            bad.content = Content::Video(VideoContent {
+                source_in,
+                ..VideoContent::default()
+            });
+            assert!(bad.validate().unwrap_err().contains(why), "{source_in}");
+        }
     }
 
     #[test]

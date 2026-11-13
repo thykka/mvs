@@ -19,7 +19,7 @@ use mvs_core::modulation::keyframes::{self, Key};
 use mvs_core::modulation::params::Param;
 use mvs_core::modulation::{Modulator, Reading, params};
 use mvs_core::project::{
-    Content, FontRef, ImageContent, Layer, Project, ScriptContent, TextContent,
+    Content, FontRef, ImageContent, Layer, Project, ScriptContent, TextContent, VideoContent,
 };
 use mvs_core::rng::SeededRng;
 use mvs_core::time::{Timing, frame_count};
@@ -120,6 +120,7 @@ pub fn defaults_for(layer: &Layer) -> Layer {
         Content::Image(_) => Content::Image(ImageContent::default()),
         Content::Text(_) => Content::Text(TextContent::default()),
         Content::Script(_) => Content::Script(ScriptContent::default()),
+        Content::Video(_) => Content::Video(VideoContent::default()),
     };
     Layer::new(layer.id, "", 1, content)
 }
@@ -409,6 +410,9 @@ impl Fields<'_> {
             for field in Field::ALL {
                 f.time_row(ui, field, &layer.timing);
             }
+            if let Content::Video(v) = &layer.content {
+                f.source_in_row(ui, v.source_in);
+            }
         });
         self.section(ui, "Compositing", false, |f, ui| {
             f.param(ui, "Opacity", "compositing.opacity", PERCENT);
@@ -431,6 +435,12 @@ impl Fields<'_> {
         self.section(ui, "Content", true, |f, ui| match &layer.content {
             Content::Image(_) => {
                 f.media(ui, "Image", media_error, true);
+                f.choice(ui, "Fit", "content.fit", FITS);
+                f.param(ui, "Blur", "content.blur", UNITS);
+                f.param(ui, "Dim", "content.dim", PERCENT);
+            }
+            Content::Video(_) => {
+                f.media(ui, "Video", media_error, true);
                 f.choice(ui, "Fit", "content.fit", FITS);
                 f.param(ui, "Blur", "content.blur", UNITS);
                 f.param(ui, "Dim", "content.dim", PERCENT);
@@ -1068,6 +1078,18 @@ impl Fields<'_> {
             {
                 f.set_timing(timing, new);
             }
+        });
+    }
+
+    /// A video layer's `source_in`, read-only: trimming the clip's left
+    /// edge sets it.
+    fn source_in_row(&mut self, ui: &mut egui::Ui, source_in: f64) {
+        let shown = time_field::format(source_in, time_field::Kind::Duration, &self.time.grid);
+        self.row(ui, "Source in", None, |_, ui| {
+            ui.monospace(shown).on_hover_text(format!(
+                "The clip starts {source_in:.3} s into its file. Trimming its left edge \
+                 changes it."
+            ));
         });
     }
 

@@ -9,3 +9,4 @@ pub mod rng;
 pub mod tempo;
 pub mod testkit;
 pub mod time;
+pub mod video;

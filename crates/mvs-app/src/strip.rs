@@ -74,6 +74,8 @@ pub struct StripContext<'a> {
     pub clock: f64,
     pub playing: bool,
     pub selected: Option<LayerId>,
+    /// Video layers whose proxy is being made, with how far it is (0 to 1).
+    pub proxy_progress: BTreeMap<LayerId, f32>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -564,6 +566,15 @@ impl Strip {
             fill = fill.gamma_multiply(0.4);
         }
         painter.rect_filled(bar, 2.0, fill);
+        if let Some(p) = cx.proxy_progress.get(&layer.id) {
+            // A thin line along the bottom, filling as the proxy is made.
+            let w = bar.width() * p.clamp(0.0, 1.0);
+            let line = egui::Rect::from_min_size(
+                egui::pos2(bar.left(), bar.bottom() - 2.0),
+                egui::vec2(w, 2.0),
+            );
+            painter.rect_filled(line, 0.0, visuals.warn_fg_color);
+        }
         let text_color = if selected {
             visuals.selection.stroke.color
         } else {

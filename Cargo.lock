@@ -1615,6 +1615,7 @@ dependencies = [
  "mvs-export",
  "mvs-render",
  "mvs-script",
+ "mvs-video",
  "notify",
  "rfd",
  "serde_json",
@@ -1648,6 +1649,7 @@ dependencies = [
  "mvs-core",
  "mvs-render",
  "mvs-script",
+ "mvs-video",
  "wgpu",
 ]
 
@@ -1680,6 +1682,15 @@ dependencies = [
  "serde_json",
  "swash",
  "wuff",
+]
+
+[[package]]
+name = "mvs-video"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "mvs-core",
+ "serde_json",
 ]
 
 [[package]]
