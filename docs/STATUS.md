@@ -8,8 +8,6 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
-- Key rows and editing keys in the strip on Windows: checked by eye under Xvfb (`features/keyframes.md` → Implementation notes), not yet by the user in the running app.
-
 - Images in scripts on Windows: a script's `load_image` file saved in an editor reloads the layer (the folder watch and event paths were only exercised on Linux, in tests without a watcher).
 
 ## In progress
@@ -18,7 +16,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-1. The user tries editing keys in the strip and settles the keyframes spec's open decision: whether dragging a key's value up or down in the strip is needed before a graph editor (`features/keyframes.md` → Open decisions).
+1. The keyframes spec's open decision, for the user: whether dragging a key's value up or down in the strip is needed before a graph editor (`features/keyframes.md` → Open decisions).
 2. MVP implementation in ROADMAP order: keyframes are done, so next is video clip layers (`video`).
 3. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, the layer panel's width and split, and the loop scrub toggle and length) and the unsaved-changes prompt on close (also before Open replaces a dirty project).
 

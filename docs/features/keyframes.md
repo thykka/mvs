@@ -184,6 +184,7 @@ The keyframe core (`crates/mvs-core/src/modulation/keyframes.rs`; the command in
   - **Delete** goes to the selected keys before the selected layer (the app's shortcut). Delete, a move and an ease change are each one undo step, through the gesture that in/out drags use (`StripAction::BeginGesture`).
   - Right-click on an unselected diamond selects it; the ease menu then sets the ease of every selected key except bools, with the current one checked when they share it. It doesn't show for a selection of bools only.
   - Checked by eye under Xvfb with `xdotool`, 2026-11-13: select, Shift-select across layers, drag of two keys on two layers and its single undo, Ctrl-drag onto a beat line, the ease menu, double-click, Delete, and box select over two rows.
+  - Checked by the user in the running app, 2026-11-13: works, after the drag blink fix.
 - **Tests.** The unit tests listed above are in `keyframes/tests.rs`, `color.rs` and `project::command`. `tests/project.rs` generates `SetKeyframes` for the undo guardrail. `tests/modulation.rs` seeks a slewed modulator with a keyed amount. The export determinism project has scale, amount, `enabled` and color keys.
 
 ## Open decisions
