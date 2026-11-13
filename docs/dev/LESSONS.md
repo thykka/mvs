@@ -225,10 +225,11 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Status: open
 
 ### environment: the app started before Xvfb was listening
-- Count: 1
-- Seen: 2026-11-13 (`ui/add-menu`)
-- What happened: to check the Add… menu by eye, the agent started Xvfb in the background and the app right after it in the same command. The app exited with `XOpenDisplayFailed`, and the screenshot was black. Started again once Xvfb was up, it worked. Wait for the display first (`until xdpyinfo -display :99 >/dev/null 2>&1; do …; done`) before starting the app.
-- Status: open
+- Count: 2
+- Seen: 2026-11-13 (`ui/add-menu`), 2026-11-13 (`video/clip-layers`)
+- What happened: to check the Add… menu by eye, the agent started Xvfb in the background and the app right after it in the same command. The app exited with `XOpenDisplayFailed`, and the screenshot was black. Started again once Xvfb was up, it worked.
+- Second time: following this entry's advice, the agent waited with `until xdpyinfo -display :99 …`, but `xdpyinfo` isn't installed in the cloud image, so the loop never ended and the command hung until its timeout. `xdotool getdisplaygeometry` (with `DISPLAY=:99`) works as the readiness check, since xdotool is installed. Start the app with `setsid … < /dev/null &` so the command returns.
+- Status: proposed (2026-11-13): a checked-in helper script that starts Xvfb, waits with xdotool, and launches the app detached.
 
 ### environment: git fetch refused with 503 by the session's git proxy
 - Count: 1
