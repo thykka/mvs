@@ -151,6 +151,14 @@ The keyframe core (`crates/mvs-core/src/modulation/keyframes.rs`; the command in
 - **OKLab** (`color::mix_oklab`) uses Björn Ottosson's published matrices in f64. They round-trip sRGB to about 1e-6. The blue → yellow test's reference midpoint, `#87a2ba`, was computed separately in Python.
 - **Pipeline.** `ModulationState::effective` resolves keys (`keyframes::resolve`) on each layer of its clone, then applies modulation with the keyed amount (`eval::keyed`). It still borrows the project when no layer has keys or modulators. `reading` uses the keyed base and amount too. Script params get their keyed value before modulation in `param_values` and `script_reading`.
 - **Script visibility.** A script layer runs while its stored `enabled` is on *or* `enabled` is keyed (`keyframes::runs`), and draws only on frames where the keyed value is on (`keyframes::enabled_at`). The pipeline test `a_script_hidden_by_keys_keeps_updating_and_sees_keyed_params` checks that the script comes back with the frame count it would have had.
+- **Inspector** (`crates/mvs-app/src/inspector/keys.rs`), decided while building it:
+  - The inspector computes the new key list and sends it as `Edit::Keys`, which the app applies as `SetKeyframes`; ◀ ▶ send `Edit::Seek`. The list functions (`keyed`, `toggled`, `neighbor`, `with_ease`) are pure and unit-tested there.
+  - The fields read a clone of the layer with `keyframes::resolve` applied at the playhead's frame, and script params through `scripts::keyed_param`, so every field shows its keyed value without its own code. `Fields::set` sends an auto-key instead of a `SetParam` whenever the path has keys, so drags, the color picker, the hex field and **reset** all key the playhead's frame. Reset on a keyed path keys the default.
+  - A key added on frame *n* gets the beat at the frame's start (or its middle, if rounding put that beat in frame *n − 1*). A new key takes the ease of the key before it, so a run of held keys stays held; a first key is `linear`.
+  - ◀ ▶ show only while the path has keys. A key before the project start is reached at frame 0.
+  - The mod editor's amount row keys `modulation.<path>.amount`; while it's keyed, the field shows and edits the keyed amount.
+  - Dragging a keyed field while playing keys each frame the playhead passes, like recording. Not designed; it fell out of auto-key at the playhead.
+  - The layer list's show/hide button still sets the stored `enabled`, which is ignored while `enabled` is keyed.
 - **Tests.** The unit tests listed above are in `keyframes/tests.rs`, `color.rs` and `project::command`. `tests/project.rs` generates `SetKeyframes` for the undo guardrail. `tests/modulation.rs` seeks a slewed modulator with a keyed amount. The export determinism project has scale, amount, `enabled` and color keys.
 
 ## Open decisions
