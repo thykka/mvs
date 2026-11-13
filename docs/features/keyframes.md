@@ -187,14 +187,14 @@ The keyframe core (`crates/mvs-core/src/modulation/keyframes.rs`; the command in
   - Checked by the user in the running app, 2026-11-13: works, after the drag blink fix.
 - **Tests.** The unit tests listed above are in `keyframes/tests.rs`, `color.rs` and `project::command`. `tests/project.rs` generates `SetKeyframes` for the undo guardrail. `tests/modulation.rs` seeks a slewed modulator with a keyed amount. The export determinism project has scale, amount, `enabled` and color keys.
 
-## Open decisions
+## Decided after building
 
-- **Dragging values in the strip (Q17).** The MVP draws the value line only. The user leans towards also dragging a selected key up or down to change its value, which would be a mini graph editor. Testing decides whether that's needed before a graph editor. Editing keys in the strip is built without it (2026-11-13); the user decides after trying it.
+- **Dragging values in the strip (Q17).** The MVP draws the value line only. The user had leaned towards also dragging a selected key up or down to change its value, which would be a mini graph editor. After trying the strip's key editing, the user moved it to the graph editor (2026-11-13). Until then, values are edited in the inspector.
 
 ## Future work
 
 Agreed out of scope for the MVP:
-- Bezier handles, and a graph editor.
+- Bezier handles, and a graph editor. Dragging key values up or down belongs to the graph editor (Q17).
 - Choosing the color space per parameter (OKLCH, HSV) instead of OKLab only. Not per segment.
 - Key times relative to the layer's in point, chosen by the user per parameter or per layer. This goes with the `timeline` drag/arrange item, since keys should be able to move with their layer.
 - Copying and pasting keys.

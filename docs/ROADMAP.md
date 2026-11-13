@@ -46,7 +46,7 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `ui`: keying in the inspector: key button, ◀ ▶, ease row, auto-key and the value at the playhead, on number fields, color pickers, checkboxes and the mod editor's amount ([spec](features/keyframes.md#inspector))
 - [x] `modulation`: keyed LFO and random `rate`: the phase integral with log-space interpolation, its seek-equivalence test, and the rate key button in the mod editor ([spec](features/keyframes.md#evaluation))
 - [x] `timeline`: key rows in the strip: the layer expander, a row per keyed path, diamonds and value lines. Drawing only ([spec](features/keyframes.md#timeline-strip))
-- [x] `timeline`: editing keys in the strip: select, box select, drag with snapping, replace on collision, Delete, double-click and the ease menu. The spec's open decision on dragging values waits on the user's testing ([spec](features/keyframes.md#timeline-strip))
+- [x] `timeline`: editing keys in the strip: select, box select, drag with snapping, replace on collision, Delete, double-click and the ease menu. Dragging key values goes to the graph editor ([spec](features/keyframes.md#timeline-strip))
 - [ ] `video`: Video clip layers (decoding through ffmpeg)
 - [ ] `timeline`: Drag, trim, split and arrange clips on the timeline
 - [ ] `docs`: Document the implemented features in README.md, with sections on keyboard shortcuts and command-line arguments

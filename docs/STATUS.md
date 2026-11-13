@@ -16,9 +16,8 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-1. The keyframes spec's open decision, for the user: whether dragging a key's value up or down in the strip is needed before a graph editor (`features/keyframes.md` → Open decisions).
-2. MVP implementation in ROADMAP order: keyframes are done, so next is video clip layers (`video`).
-3. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, the layer panel's width and split, and the loop scrub toggle and length) and the unsaved-changes prompt on close (also before Open replaces a dirty project).
+1. MVP implementation in ROADMAP order: keyframes are done, so next is video clip layers (`video`).
+2. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, the layer panel's width and split, and the loop scrub toggle and length) and the unsaved-changes prompt on close (also before Open replaces a dirty project).
 
 ## Known issues
 
