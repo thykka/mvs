@@ -8,7 +8,6 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
-- Copy and paste on Windows (built and checked in the cloud box for both targets, never run): Ctrl+C/X/V between mvs's text fields and other apps, and copying a selected message (the app's messages, the script error overlay, the script log, the inspector's error rows).
 - Images in scripts on Windows: a script's `load_image` file saved in an editor reloads the layer (the folder watch and event paths were only exercised on Linux, in tests without a watcher).
 
 ## In progress
