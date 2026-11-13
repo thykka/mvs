@@ -139,7 +139,7 @@ fn project() -> Project {
     top.modulation
         .insert("compositing.transform.x".into(), drift);
     // Keys (`keyframes.md`): an eased scale, the swing's amount keyed up,
-    // and the layer hidden for a few frames.
+    // the drift's rate keyed faster, and the layer hidden for a few frames.
     let key = |beat: f64, value, ease| Key { beat, value, ease };
     let num = KeyValue::Number;
     top.keyframes.insert(
@@ -158,6 +158,13 @@ fn project() -> Project {
         vec![
             key(0.5, num(0.0), Ease::LINEAR),
             key(1.0, num(40.0), Ease::Hold),
+        ],
+    );
+    top.keyframes.insert(
+        "modulation.compositing.transform.x.source.rate".into(),
+        vec![
+            key(0.0, num(0.25), Ease::LINEAR),
+            key(1.5, num(0.0625), Ease::LINEAR),
         ],
     );
     top.keyframes.insert(

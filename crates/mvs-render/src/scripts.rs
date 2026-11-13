@@ -625,7 +625,7 @@ pub fn param_values(
         else {
             continue;
         };
-        let shaped = modulation.shaped(layer.id, &path, m, project, audio, n);
+        let shaped = modulation.shaped(layer, &path, m, project, audio, n);
         let m = keyed(layer, &path, m, project, n);
         let v = apply(&m, &Param::script(min, max, integer), *base, shaped);
         values.insert(decl.name.clone(), ParamValue::Number(v));
@@ -692,7 +692,7 @@ pub fn script_reading(
     else {
         return None;
     };
-    let shaped = modulation.shaped(layer.id, path, m, project, audio, n);
+    let shaped = modulation.shaped(layer, path, m, project, audio, n);
     let m = keyed(layer, path, m, project, n);
     Some(Reading {
         shaped,

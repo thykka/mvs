@@ -1,18 +1,19 @@
 //! Keyframes (`features/keyframes.md`): a layer parameter, or a modulator's
-//! `amount`, animated by hand with keys placed on project beats.
+//! `amount` or source `rate`, animated by hand with keys placed on project beats.
 //!
 //! - [`Key`] is the stored data, in sorted lists per path in
 //!   `Layer::keyframes`.
 //! - [`kind`] says which paths can be keyed and with what values.
 //! - [`value_at`] evaluates a path's keys at a frame, and [`resolve`] sets a
 //!   layer's keyed parameters to their values at a frame, before modulation.
+//!   A keyed rate isn't a value but the source's clock ([`super::rate`]).
 
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use super::Easing;
 use super::params::{self, Param};
+use super::{Easing, MIN_RATE, rate};
 use crate::color;
 use crate::project::{Content, Layer, Project};
 use crate::time::frame_containing;
@@ -120,6 +121,9 @@ pub enum Kind {
     Script,
     /// A modulator's `amount`, unbounded.
     Amount,
+    /// An LFO's or random source's `rate` in beats, at least
+    /// [`MIN_RATE`]; interpolated in log space ([`super::rate`]).
+    Rate,
 }
 
 /// Bool parameters every layer has.
@@ -136,9 +140,13 @@ const TEXT_COLORS: &[&str] = &[
 ];
 
 /// The parameter path of a modulator field path
-/// (`modulation.<path>.amount`), with the field's name.
+/// (`modulation.<path>.amount` or `modulation.<path>.source.rate`), with the
+/// field's name.
 pub fn modulator_field(path: &str) -> Option<(&str, &str)> {
     let rest = path.strip_prefix("modulation.")?;
+    if let Some(param) = rest.strip_suffix(".source.rate") {
+        return Some((param, "source.rate"));
+    }
     let (param, field) = rest.rsplit_once('.')?;
     Some((param, field))
 }
@@ -149,11 +157,17 @@ pub fn amount_path(param: &str) -> String {
 }
 
 /// What `path` holds, if it can be keyed on `layer`. A modulator's amount
-/// is keyable while the layer has that modulator.
+/// is keyable while the layer has that modulator, and its rate while its
+/// source is an LFO or random.
 pub fn kind(layer: &Layer, path: &str) -> Option<Kind> {
     let content = &layer.content;
     if let Some((param, field)) = modulator_field(path) {
-        return (field == "amount" && layer.modulation.contains_key(param)).then_some(Kind::Amount);
+        let m = layer.modulation.get(param)?;
+        return match field {
+            "amount" => Some(Kind::Amount),
+            "source.rate" => rate::source_rate(&m.source).map(|_| Kind::Rate),
+            _ => None,
+        };
     }
     if let Some(p) = params::find(content, path) {
         return Some(Kind::Number(*p));
@@ -187,6 +201,7 @@ pub fn validate(layer: &Layer, path: &str, keys: &[Key]) -> Result<(), String> {
         }
         let ok = match (&kind, &key.value) {
             (Kind::Number(_) | Kind::Amount, KeyValue::Number(v)) => v.is_finite(),
+            (Kind::Rate, KeyValue::Number(v)) => v.is_finite() && *v > 0.0,
             (Kind::Bool, KeyValue::Bool(_)) => true,
             (Kind::Color, KeyValue::Color(c)) => color::parse_hex(c).is_some(),
             (Kind::Script, v) => {
@@ -202,6 +217,7 @@ pub fn validate(layer: &Layer, path: &str, keys: &[Key]) -> Result<(), String> {
         if !ok {
             let want = match kind {
                 Kind::Number(_) | Kind::Amount => "a finite number",
+                Kind::Rate => "a positive number of beats",
                 Kind::Bool => "a bool",
                 Kind::Color => "a #rrggbb or #rrggbbaa color",
                 Kind::Script => first.value.type_name(),
@@ -228,11 +244,12 @@ pub fn check_frames(project: &Project, path: &str, keys: &[Key]) -> Result<(), S
 }
 
 /// Tidies keys as they're entered: numbers clamped to the parameter's
-/// range, and bools always holding.
+/// range, rates to at least [`MIN_RATE`], and bools always holding.
 pub fn normalize(kind: Kind, keys: &mut [Key]) {
     for key in keys {
         match (&kind, &mut key.value) {
             (Kind::Number(p), KeyValue::Number(v)) => *v = p.clamp(*v),
+            (Kind::Rate, KeyValue::Number(v)) => *v = v.max(MIN_RATE),
             (_, KeyValue::Bool(_)) => key.ease = Ease::Hold,
             _ => {}
         }

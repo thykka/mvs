@@ -308,6 +308,18 @@
             "value": 40.0,
             "ease": "hold"
           }
+        ],
+        "modulation.content.size.source.rate": [
+          {
+            "beat": 64.0,
+            "value": 1.0,
+            "ease": "linear"
+          },
+          {
+            "beat": 96.0,
+            "value": 0.25,
+            "ease": "hold"
+          }
         ]
       },
       "content": {

@@ -1,6 +1,7 @@
 //! Tier 1 tests for modulation (`features/modulation.md`): guardrail #16
 //! (seek equivalence) and the acceptance criteria that don't need a GPU.
 
+use mvs_core::modulation::rate::{Clock, rate_path};
 use mvs_core::modulation::{
     AudioFeature, AudioFeatures, Ease, Key, KeyValue, Lfo, ModulationState, Modulator, NoAudio,
     Random, Shape, Slew, Source,
@@ -158,6 +159,96 @@ fn keyed_amount_seeks_like_a_continuous_run() {
     assert!(moved, "the keyed amount comes up");
     // Before beat 8, the amount is 0: opacity stays at its base.
     assert_eq!(values(&continuous, &p, 30)[0], 0.0);
+}
+
+/// #16 with a keyed rate (`keyframes.md` → Guardrails): the averaged LFO on
+/// rotation speeds up from 2 beats to 1/4 over 16 beats. A seek matches a
+/// continuous run.
+#[test]
+fn keyed_rate_seeks_like_a_continuous_run() {
+    let mut p = stateful_project();
+    let key = |beat, v, ease| Key {
+        beat,
+        value: KeyValue::Number(v),
+        ease,
+    };
+    p.layers[0].keyframes.insert(
+        rate_path("compositing.transform.rotation"),
+        vec![key(4.0, 2.0, Ease::LINEAR), key(20.0, 0.25, Ease::LINEAR)],
+    );
+    let mut continuous = ModulationState::default();
+    let mut seeked = ModulationState::default();
+    for n in 0..=900u64 {
+        continuous.step(&p, &Track, n);
+        if n % 50 == 49 {
+            seeked.reset();
+            seeked.step(&p, &Track, n);
+            let (c, s) = (values(&continuous, &p, n), values(&seeked, &p, n));
+            for (a, b) in c.iter().zip(&s) {
+                assert!((a - b).abs() < EPS, "frame {n}: {c:?} vs {s:?}");
+            }
+        }
+    }
+}
+
+/// Acceptance: a pulse LFO keyed from 1 beat to 1/4 over 8 bars speeds up
+/// smoothly. Its phase gains `∫ 4^(b/32) db = 96 / ln 4` periods over the
+/// ramp, and every period is shorter than the one before.
+#[test]
+fn keyed_rate_speeds_a_pulse_up_smoothly() {
+    let lfo = Lfo {
+        shape: Shape::Pulse,
+        ..Lfo::default()
+    };
+    let mut m = Modulator::new(Source::Lfo(lfo), 1.0);
+    m.bipolar = false;
+    let mut p = project(vec![("compositing.opacity", m)]);
+    // Keys on frame starts: 120 bpm at 30 fps, beat 0 on frame 0.
+    p.tempo.bpm = 120.0;
+    p.tempo.first_beat = 0.0;
+    p.padding.head = 0.0;
+    let key = |beat, v| Key {
+        beat,
+        value: KeyValue::Number(v),
+        ease: Ease::LINEAR,
+    };
+    let path = rate_path("compositing.opacity");
+    let keys = vec![key(16.0, 1.0), key(48.0, 0.25)];
+    let clock = Clock::new(1.0, Some(&keys), &p);
+    let gained = clock.phase(48.0) - clock.phase(16.0);
+    let want = 96.0 / 4f64.ln();
+    assert!((gained - want).abs() < 1e-6, "{gained} vs {want}");
+    // Period starts, where the phase crosses an integer, found on a fine grid.
+    let mut starts = Vec::new();
+    let mut beat = 16.0;
+    while beat < 48.0 {
+        let next = beat + 1e-3;
+        if clock.phase(next).floor() > clock.phase(beat).floor() {
+            starts.push(next);
+        }
+        beat = next;
+    }
+    let periods: Vec<f64> = starts.windows(2).map(|w| w[1] - w[0]).collect();
+    assert!(
+        periods.windows(2).all(|w| w[1] <= w[0] + 2e-3),
+        "{periods:?}"
+    );
+    // The pipeline uses the keyed clock: the pulse peaks on period starts.
+    p.layers[0].keyframes.insert(path, keys);
+    let s = ModulationState::default();
+    let fps = f64::from(FPS);
+    let mut peaks = 0;
+    for n in 0..1200u64 {
+        let b = p.beat_at(frame_time(n, FPS));
+        let v = values(&s, &p, n)[0];
+        let x = clock.phase(b);
+        assert!(
+            (v - (-(x - x.floor()) * 5.0).exp()).abs() < 1e-9,
+            "frame {n}: {v}"
+        );
+        peaks += usize::from(v > (-5.0 * 2.0 / fps).exp());
+    }
+    assert!(peaks > 0);
 }
 
 /// Acceptance: a pulse LFO at rate 1 hits exactly on the beat grid.

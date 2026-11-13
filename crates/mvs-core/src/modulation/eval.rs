@@ -11,8 +11,10 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 use std::f64::consts::PI;
 
+use super::keyframes::{self, Key};
+use super::params;
+use super::rate::{Clock, rate_path};
 use super::{AudioFeature, Average, Lfo, Modulator, Random, Shape, Slew, Source};
-use super::{keyframes, params};
 use crate::project::{Layer, LayerId, Project};
 use crate::rng::SeededRng;
 use crate::tempo::Tempo;
@@ -43,7 +45,12 @@ fn fract(x: f64) -> f64 {
 /// An LFO at fractional beat `beat`. The position in the period is
 /// `beat / rate + phase`.
 pub fn lfo_value(lfo: &Lfo, beat: f64) -> f64 {
-    let p = fract(beat / lfo.rate + lfo.phase);
+    lfo_at(lfo, beat / lfo.rate)
+}
+
+/// An LFO at clock phase `x` (periods since beat 0, [`Clock::phase`]).
+fn lfo_at(lfo: &Lfo, x: f64) -> f64 {
+    let p = fract(x + lfo.phase);
     match lfo.shape {
         Shape::Sine => 0.5 + 0.5 * (2.0 * PI * p).sin(),
         Shape::Triangle => 1.0 - (2.0 * p - 1.0).abs(),
@@ -68,7 +75,11 @@ fn random_step(seed: u64, k: i64) -> f64 {
 /// Random at fractional beat `beat`: step `k = floor(beat / rate)`, gliding
 /// to step `k + 1` with a cosine when smooth.
 pub fn random_value(r: &Random, beat: f64) -> f64 {
-    let x = beat / r.rate;
+    random_at(r, beat / r.rate)
+}
+
+/// Random at clock phase `x`: step `k = floor(x)`.
+fn random_at(r: &Random, x: f64) -> f64 {
     let k = x.floor();
     let a = random_step(r.seed, k as i64);
     if !r.smooth {
@@ -79,13 +90,20 @@ pub fn random_value(r: &Random, beat: f64) -> f64 {
     a + (b - a) * f
 }
 
-/// A source's value at frame `n`, in `0..=1`.
-pub fn source_value(source: &Source, project: &Project, audio: &dyn AudioFeatures, n: u64) -> f64 {
-    let beat = || project.beat_at(frame_time(n, project.output.fps.max(1)));
+/// A source's value at frame `n`, in `0..=1`. `clock` gives LFO and random
+/// their phase ([`Clock::of`]); audio ignores it.
+pub fn source_value(
+    source: &Source,
+    clock: &Clock,
+    project: &Project,
+    audio: &dyn AudioFeatures,
+    n: u64,
+) -> f64 {
+    let phase = || clock.phase(project.beat_at(frame_time(n, project.output.fps.max(1))));
     match source {
         Source::Audio(f) => audio.feature(n, f),
-        Source::Lfo(lfo) => lfo_value(lfo, beat()),
-        Source::Random(r) => random_value(r, beat()),
+        Source::Lfo(lfo) => lfo_at(lfo, phase()),
+        Source::Random(r) => random_at(r, phase()),
     }
 }
 
@@ -98,11 +116,14 @@ struct Inputs {
     fps: u32,
     tempo: Tempo,
     head: f64,
+    /// The source's rate keys.
+    rate: Option<Vec<Key>>,
 }
 
 impl Inputs {
-    fn of(m: &Modulator, project: &Project) -> Self {
+    fn of(layer: &Layer, path: &str, m: &Modulator, project: &Project) -> Self {
         Self {
+            rate: layer.keyframes.get(&rate_path(path)).cloned(),
             source: m.source.clone(),
             slew: m.slew.clone(),
             average: m.average.clone(),
@@ -124,12 +145,20 @@ struct Filter {
     /// The last `window` frames of slew output, when averaging.
     ring: VecDeque<f64>,
     window: usize,
+    clock: Clock,
 }
 
 impl Filter {
     /// A filter stepped from `n − warmup` to `n`.
-    fn warmed(m: &Modulator, project: &Project, audio: &dyn AudioFeatures, n: u64) -> Self {
-        let inputs = Inputs::of(m, project);
+    fn warmed(
+        layer: &Layer,
+        path: &str,
+        m: &Modulator,
+        project: &Project,
+        audio: &dyn AudioFeatures,
+        n: u64,
+    ) -> Self {
+        let inputs = Inputs::of(layer, path, m, project);
         let fps = f64::from(inputs.fps);
         let window = if m.average.is_neutral() {
             0
@@ -144,6 +173,7 @@ impl Filter {
             y: None,
             ring: VecDeque::with_capacity(window),
             window,
+            clock: Clock::of(layer, path, m, project),
         };
         f.run(m, project, audio, from, n);
         f
@@ -160,7 +190,7 @@ impl Filter {
     ) {
         let dt = 1.0 / f64::from(self.inputs.fps);
         for n in from..=to {
-            let x = source_value(&m.source, project, audio, n);
+            let x = source_value(&m.source, &self.clock, project, audio, n);
             let y = match self.y {
                 None => x,
                 Some(y) => {
@@ -234,27 +264,25 @@ impl ModulationState {
         for layer in &project.layers {
             for (path, m) in &layer.modulation {
                 if m.is_stateful() {
-                    live.insert((layer.id, path.clone()), m);
+                    live.insert((layer.id, path.clone()), (layer, m));
                 }
             }
         }
         self.filters.retain(|key, _| live.contains_key(key));
-        for (key, m) in live {
+        for (key, (layer, m)) in live {
             let fps = f64::from(project.output.fps.max(1));
             let warmup = (m.warmup() * fps).ceil() as u64;
+            let path = key.1.as_str();
+            let same = |f: &Filter| f.inputs == Inputs::of(layer, path, m, project);
             match self.filters.get_mut(&key) {
-                Some(f)
-                    if f.inputs == Inputs::of(m, project)
-                        && f.last < n
-                        && n - f.last <= warmup.max(1) =>
-                {
+                Some(f) if same(f) && f.last < n && n - f.last <= warmup.max(1) => {
                     let from = f.last + 1;
                     f.run(m, project, audio, from, n);
                 }
-                Some(f) if f.inputs == Inputs::of(m, project) && f.last == n => {}
+                Some(f) if same(f) && f.last == n => {}
                 _ => {
-                    self.filters
-                        .insert(key, Filter::warmed(m, project, audio, n));
+                    let f = Filter::warmed(layer, path, m, project, audio, n);
+                    self.filters.insert(key, f);
                 }
             }
         }
@@ -266,21 +294,23 @@ impl ModulationState {
     /// declares. Apply it with [`apply`].
     pub fn shaped(
         &self,
-        id: LayerId,
+        layer: &Layer,
         path: &str,
         m: &Modulator,
         project: &Project,
         audio: &dyn AudioFeatures,
         n: u64,
     ) -> f64 {
-        m.curve.apply(self.signal(id, path, m, project, audio, n))
+        m.curve
+            .apply(self.signal(layer, path, m, project, audio, n))
     }
 
     /// The signal entering the curve at frame `n`: the filter's output when
     /// it was stepped to `n` with these settings, else computed fresh.
+    /// The source runs on its keyed rate, when `layer` has rate keys for it.
     fn signal(
         &self,
-        id: LayerId,
+        layer: &Layer,
         path: &str,
         m: &Modulator,
         project: &Project,
@@ -288,12 +318,13 @@ impl ModulationState {
         n: u64,
     ) -> f64 {
         if !m.is_stateful() {
-            return source_value(&m.source, project, audio, n);
+            let clock = Clock::of(layer, path, m, project);
+            return source_value(&m.source, &clock, project, audio, n);
         }
-        let key = (id, path.to_owned());
+        let key = (layer.id, path.to_owned());
         match self.filters.get(&key) {
-            Some(f) if f.last == n && f.inputs == Inputs::of(m, project) => f.output(),
-            _ => Filter::warmed(m, project, audio, n).output(),
+            Some(f) if f.last == n && f.inputs == Inputs::of(layer, path, m, project) => f.output(),
+            _ => Filter::warmed(layer, path, m, project, audio, n).output(),
         }
     }
 
@@ -317,9 +348,7 @@ impl ModulationState {
             None => None,
         };
         let base = base.or_else(|| params::value(layer, path))?;
-        let shaped = m
-            .curve
-            .apply(self.signal(layer.id, path, m, project, audio, n));
+        let shaped = self.shaped(layer, path, m, project, audio, n);
         let m = keyed(layer, path, m, project, n);
         Some(Reading {
             shaped,
@@ -355,9 +384,7 @@ impl ModulationState {
                 let Some(param) = params::find(&layer.content, path) else {
                     continue;
                 };
-                let shaped = m
-                    .curve
-                    .apply(self.signal(layer.id, path, m, project, audio, n));
+                let shaped = self.shaped(layer, path, m, project, audio, n);
                 let m = keyed(layer, path, m, project, n);
                 if let Some(v) = params::slot(layer, path) {
                     *v = apply(&m, param, *v, shaped);
@@ -425,6 +452,11 @@ mod tests {
         fn feature(&self, n: u64, _: &AudioFeature) -> f64 {
             ((n as f64 * 0.37).sin() * (n as f64 * 0.011).cos()).abs()
         }
+    }
+
+    fn plain(source: &Source) -> Clock {
+        let rate = crate::modulation::rate::source_rate(source).unwrap_or(1.0);
+        Clock::new(rate, None, &project())
     }
 
     fn modulated(p: &mut Project, path: &str, m: Modulator) {
@@ -596,10 +628,10 @@ mod tests {
         for k in 0..4 {
             let n = 30 + 20 * k;
             assert!(
-                (source_value(&src, &p, &NoAudio, n) - 1.0).abs() < 1e-9,
+                (source_value(&src, &plain(&src), &p, &NoAudio, n) - 1.0).abs() < 1e-9,
                 "beat {k}"
             );
-            assert!(source_value(&src, &p, &NoAudio, n + 10) < 0.2);
+            assert!(source_value(&src, &plain(&src), &p, &NoAudio, n + 10) < 0.2);
         }
         // Phase shifts the period.
         let half = Source::Lfo(Lfo {
@@ -607,14 +639,14 @@ mod tests {
             phase: 0.5,
             ..Lfo::default()
         });
-        assert!((source_value(&half, &p, &NoAudio, 30) - 0.5).abs() < 1e-9);
+        assert!((source_value(&half, &plain(&half), &p, &NoAudio, 30) - 0.5).abs() < 1e-9);
         // Rate 4 beats: the saw climbs a quarter per beat.
         let slow = Source::Lfo(Lfo {
             shape: Shape::Saw,
             rate: 4.0,
             ..Lfo::default()
         });
-        assert!((source_value(&slow, &p, &NoAudio, 50) - 0.25).abs() < 1e-9);
+        assert!((source_value(&slow, &plain(&slow), &p, &NoAudio, 50) - 0.25).abs() < 1e-9);
     }
 
     #[test]

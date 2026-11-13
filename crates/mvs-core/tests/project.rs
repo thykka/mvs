@@ -4,6 +4,7 @@
 
 use std::path::{Path, PathBuf};
 
+use mvs_core::modulation::rate::rate_path;
 use mvs_core::modulation::{
     AudioFeature, Ease, Key, KeyValue, Lfo, Modulator, Random, Slew, Source,
 };
@@ -146,20 +147,23 @@ fn modulator(rng: &mut SeededRng) -> Modulator {
     m
 }
 
-/// Keys on opacity, `enabled` or a modulator's amount, or their removal.
+/// Keys on opacity, `enabled`, or a modulator's amount or rate, or their
+/// removal.
 /// Beats at least a beat apart, so no two share a frame at any generated
 /// tempo and fps.
 fn keyframes(l: &Layer, rng: &mut SeededRng) -> Command {
-    let amount = l
-        .modulation
-        .keys()
-        .next()
-        .map(|p| format!("modulation.{p}.amount"));
-    let path = match (pick(rng, 4), amount) {
-        (0, Some(a)) => a,
-        (1, _) => "enabled".into(),
+    let first = l.modulation.iter().next();
+    let amount = first.map(|(p, _)| format!("modulation.{p}.amount"));
+    let rate = first
+        .filter(|(_, m)| !matches!(m.source, Source::Audio(_)))
+        .map(|(p, _)| rate_path(p));
+    let path = match (pick(rng, 5), amount, rate) {
+        (0, Some(a), _) => a,
+        (1, _, Some(r)) => r,
+        (2, _, _) => "enabled".into(),
         _ => "compositing.opacity".into(),
     };
+    let positive = path.ends_with(".rate");
     let eases = Ease::all();
     let keys = (!rng.next_u64().is_multiple_of(4)).then(|| {
         (0..1 + pick(rng, 3))
@@ -167,6 +171,8 @@ fn keyframes(l: &Layer, rng: &mut SeededRng) -> Command {
                 beat: (4 * i + pick(rng, 4)) as f64 - 2.0,
                 value: if path == "enabled" {
                     KeyValue::Bool(rng.next_u64().is_multiple_of(2))
+                } else if positive {
+                    KeyValue::Number(0.25 + unit(rng))
                 } else {
                     KeyValue::Number(unit(rng))
                 },

@@ -8,11 +8,13 @@
 //!   that slew and average keep ([`ModulationState`]).
 //! - [`keyframes`] animates parameters and modulator amounts by hand; keys
 //!   give a parameter its base value before modulation adds to it.
+//! - [`rate`] turns an LFO's or random source's keyed rate into its phase.
 
 pub mod easing;
 pub mod eval;
 pub mod keyframes;
 pub mod params;
+pub mod rate;
 
 use serde::{Deserialize, Serialize};
 

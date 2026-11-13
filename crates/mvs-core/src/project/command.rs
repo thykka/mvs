@@ -174,7 +174,6 @@ impl Project {
                         .validate_modulator(&path, m)
                         .map_err(CommandError)?;
                 }
-                let removing = modulator.is_none();
                 let map = &mut self.layers[index].modulation;
                 let old = match modulator {
                     Some(m) => map.insert(path.clone(), m),
@@ -185,18 +184,19 @@ impl Project {
                     path: path.clone(),
                     modulator: old,
                 };
-                if !removing {
-                    return Ok(restore);
-                }
-                // The keys of a removed modulator's fields go with it, in
-                // the same step; undo brings the modulator back first.
+                // The keys of fields the modulator no longer has go in the
+                // same step: all of them when it's removed, its rate's when
+                // the source changes to audio. Undo brings the modulator
+                // back first.
                 let prefix = format!("modulation.{path}.");
-                let keyed = &mut self.layers[index].keyframes;
-                let fields: Vec<String> = keyed
+                let l = &self.layers[index];
+                let fields: Vec<String> = l
+                    .keyframes
                     .keys()
-                    .filter(|p| p.starts_with(&prefix))
+                    .filter(|p| p.starts_with(&prefix) && keyframes::kind(l, p).is_none())
                     .cloned()
                     .collect();
+                let keyed = &mut self.layers[index].keyframes;
                 if fields.is_empty() {
                     return Ok(restore);
                 }
@@ -666,6 +666,49 @@ mod tests {
         p.apply(redo).unwrap();
         assert!(p.layers[0].modulation.is_empty());
         assert_eq!(p.layers[0].keyframes.len(), 1);
+    }
+
+    #[test]
+    fn rate_keys_follow_the_source() {
+        use crate::modulation::{AudioFeature, Lfo, MIN_RATE, Modulator, Source};
+        let (mut p, a, _) = project();
+        let path = "compositing.opacity";
+        let set_mod = |m: Modulator| Command::SetModulation {
+            layer: a,
+            path: path.into(),
+            modulator: Some(m),
+        };
+        let audio = Modulator::new(Source::Audio(AudioFeature::Bass), 0.5);
+        let lfo = Modulator::new(Source::Lfo(Lfo::default()), 0.5);
+        let rate = "modulation.compositing.opacity.source.rate";
+        p.apply(set_mod(audio.clone())).unwrap();
+        assert!(
+            p.apply(set_keys(a, rate, Some(vec![key(0.0, 1.0)])))
+                .is_err(),
+            "audio has no rate"
+        );
+        p.apply(set_mod(lfo)).unwrap();
+        assert!(
+            p.apply(set_keys(a, rate, Some(vec![key(0.0, 0.0)])))
+                .is_err(),
+            "a rate must be positive"
+        );
+        p.apply(set_keys(a, rate, Some(vec![key(0.0, 1e-6), key(8.0, 4.0)])))
+            .unwrap();
+        assert_eq!(
+            p.layers[0].keyframes[rate][0].value.as_number(),
+            Some(MIN_RATE)
+        );
+        let amount = "modulation.compositing.opacity.amount";
+        p.apply(set_keys(a, amount, Some(vec![key(0.0, 0.2)])))
+            .unwrap();
+        // Switching to audio drops the rate keys but keeps the amount's.
+        let before = p.clone();
+        let inv = p.apply(set_mod(audio)).unwrap();
+        let keys: Vec<_> = p.layers[0].keyframes.keys().collect();
+        assert_eq!(keys, [amount]);
+        p.apply(inv).unwrap();
+        assert_eq!(p, before);
     }
 
     #[test]
