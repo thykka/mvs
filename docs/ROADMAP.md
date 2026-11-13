@@ -41,6 +41,7 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `layers`: separate Scale X and Scale Y in the layer transform, with a toggle that links them (scale Y follows scale X), so images can be flipped and scale animated without keeping the aspect ratio
 - [x] `audio`: keep working when another app takes the audio device (opening OBS Studio while mvs runs stops the preview updating or the playhead moving; see STATUS → Known issues)
 - [x] `ui`: copy and paste: select and copy error and log messages, and copy and paste in text fields
+- [ ] `ui`: hide the right-hand panel (layer list and inspector) until a song is loaded. Today layers can be added before a song, and loading one then discards them, which is unexpected data loss. Disabling the Add buttons would leave the panel with nothing to do, so it goes until there's a song
 - [ ] `modulation`: Keyframed parameters
 - [ ] `video`: Video clip layers (decoding through ffmpeg)
 - [ ] `timeline`: Drag, trim, split and arrange clips on the timeline
