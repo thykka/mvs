@@ -9,6 +9,7 @@ Build a project in the app instead of by hand: add, arrange, hide and remove lay
 ## Shared rules
 
 - **Layout:** one resizable right-hand panel beside the canvas. The layer list is on top, the inspector below, with a draggable split. Width and split use defaults until app settings exist, then are kept there.
+  - The panel is hidden until the project has a song (or layers of its own, as a project saved without a song has). Opening a song starts a new project, so layers added before it would be lost; with Add disabled instead, the panel would have nothing to do.
 - **Every edit is a command**, so it's undoable and sets the dirty flag.
   - A drag is one undo step (`begin_gesture` on drag start, `end_gesture` on drag stop), like the BPM field.
   - A text field (name, text content, hex color) is one undo step per focus: the gesture starts when it gains focus and ends when it loses focus or on Enter. The preview updates live while typing. In the multi-line text content, Enter adds a newline and Ctrl+Enter commits.
@@ -130,6 +131,7 @@ The #7 undo property test already covers the commands the UI issues. The impleme
   - A beat step keeps the offset in frames, capped at the target beat's last frame (beats differ by a frame when frames per beat are fractional).
   - **Set to playhead** is a `playhead` button; reset (in, fades) sets 0, clear (out) sets null.
   - Checked by eye under Xvfb (2026-11-10): the values of the fixture project, typing `5:3.7` and `83.25`, an unreadable value, a drag, clear, and undo.
+- **Panel until a song** (`shows_layer_panel` in `app.rs`, unit tested): the right-hand panel is skipped while the project has no audio and no layers, so the preview takes the whole width. It's the only way to add a layer, and the shortcuts only act on a selection, so no layer can be added without a song.
 - **Copy and paste:** eframe was built without its `clipboard` feature (the workspace turns its default features off), so egui-winit fell back to a clipboard inside the app: copying worked between mvs's own fields and nowhere else. The feature adds arboard for the system clipboard (and smithay-clipboard on Wayland). egui's labels are selectable by default (`Style::interaction.selectable_labels`), and a drag can select across several labels, such as the log's lines.
   - `Fields::error_row` writes a message across the field column (monospace, error color, wrapped): the script's problem, and the media error of an image or of a script that has no problem row (an unreadable file).
   - No app shortcut uses Ctrl+C, Ctrl+X or Ctrl+V, and shortcuts are off while a text field has focus, so nothing competes with egui for them.

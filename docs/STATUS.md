@@ -17,7 +17,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-1. MVP implementation in ROADMAP order. Next is hiding the right-hand panel until a song is loaded (added to the MVP 2026-11-13: loading a song discards layers added before it), then keyframed parameters (`modulation`), which needs a design interview first.
+1. MVP implementation in ROADMAP order. Next is keyframed parameters (`modulation`), which needs a design interview first.
 2. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, the layer panel's width and split, and the loop scrub toggle and length) and the unsaved-changes prompt on close (also before Open replaces a dirty project).
 
 ## Known issues
