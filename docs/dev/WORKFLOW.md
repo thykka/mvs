@@ -96,5 +96,6 @@ Add a line here to introduce a new scope.
 
 - **One-time setup:** install Rust (rustup), the Visual Studio Build Tools (C++ workload), and ffmpeg (`winget install ffmpeg`).
 - **Build:** `cargo xtask dist` produces a native MSVC build in `dist/`. It works on any branch.
+- **Dev builds** (`cargo run -p mvs-app`) compile dependencies optimized (`[profile.dev.package."*"]` in the workspace `Cargo.toml`) and mvs's own crates unoptimized. The first dev build after a dependency change is slower for it. Measure performance in a release build, or note which profile a number came from.
 - **Install the git hooks:** `cargo xtask install-hooks`. Agent sessions install them automatically through a SessionStart hook.
 - **Cross-build from Linux:** `cargo xtask dist x86_64-pc-windows-gnu`, which needs `mingw-w64` (installed by the cloud environment's setup script). Useful for checking that Windows-specific code compiles from a cloud session.

@@ -236,3 +236,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-13 (`ui/add-menu`, merge)
 - What happened: at merge time `git fetch origin main` failed twice in a row with "credential service temporarily unavailable; retry shortly" (HTTP 503 from the session's git proxy), while the MCP servers were reconnecting. The push to the feature branch a few minutes earlier had worked. The rebase that followed in the same command ran against the stale local `origin/main` and said "up to date", which proved nothing. Don't chain the rebase after a fetch with `&&` hidden behind `| tail`: the pipe hides the fetch's failure. Wait a minute and retry the fetch alone.
 - Status: open
+
+### workflow: performance diagnosed without knowing the build profile
+- Count: 1
+- Seen: 2026-11-13 (`video/clip-layers`)
+- What happened: the user reported video playback at under 9 fps. The agent measured release builds only and shipped a proxy-priority change, which didn't help; then built a profiling window. The user had been running `cargo run` (the unoptimized dev profile), where a proxy frame took 102 ms to decode against 2 ms in release. Asking how the app was started, or timing the hot step in both profiles, would have found it at once. Fixed by optimizing dependencies in dev builds.
+- Status: open
