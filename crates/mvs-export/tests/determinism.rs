@@ -10,7 +10,9 @@ use mvs_audio::analysis::{AnalysisParams, AnalysisTrack, FrameFeatures, SPECTRUM
 use mvs_audio::data::AudioData;
 
 use mvs_core::determinism::hash_bytes;
-use mvs_core::modulation::{AudioFeature, Lfo, Modulator, Random, Shape, Slew, Source};
+use mvs_core::modulation::{
+    AudioFeature, Ease, Key, KeyValue, Lfo, Modulator, Random, Shape, Slew, Source,
+};
 use mvs_core::project::{
     BlendMode, Content, Fit, ImageContent, Layer, LayerId, Project, Shadow, TextContent,
 };
@@ -136,6 +138,35 @@ fn project() -> Project {
     };
     top.modulation
         .insert("compositing.transform.x".into(), drift);
+    // Keys (`keyframes.md`): an eased scale, the swing's amount keyed up,
+    // and the layer hidden for a few frames.
+    let key = |beat: f64, value, ease| Key { beat, value, ease };
+    let num = KeyValue::Number;
+    top.keyframes.insert(
+        "compositing.transform.scale_x".into(),
+        vec![
+            key(
+                0.0,
+                num(0.4),
+                Ease::try_from("cubic_in_out".to_string()).unwrap(),
+            ),
+            key(1.5, num(0.8), Ease::LINEAR),
+        ],
+    );
+    top.keyframes.insert(
+        "modulation.compositing.transform.rotation.amount".into(),
+        vec![
+            key(0.5, num(0.0), Ease::LINEAR),
+            key(1.0, num(40.0), Ease::Hold),
+        ],
+    );
+    top.keyframes.insert(
+        "enabled".into(),
+        vec![
+            key(0.4, KeyValue::Bool(false), Ease::Hold),
+            key(0.6, KeyValue::Bool(true), Ease::Hold),
+        ],
+    );
     p.layers.push(top);
     let text = TextContent {
         text: "Title\nline two".into(),
@@ -153,6 +184,13 @@ fn project() -> Project {
         ..Timing::default()
     };
     title.compositing.transform.rotation = -5.0;
+    title.keyframes.insert(
+        "content.color".into(),
+        vec![
+            key(0.0, KeyValue::Color("#0050ff".into()), Ease::LINEAR),
+            key(1.0, KeyValue::Color("#ffd000".into()), Ease::LINEAR),
+        ],
+    );
     p.layers.push(title);
     p.next_layer_id = 4;
     p

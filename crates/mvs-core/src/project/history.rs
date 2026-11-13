@@ -69,6 +69,12 @@ impl Document {
                 ) || matches!(
                     (inverses.last(), &inverse),
                     (
+                        Some(Command::RestoreKeyframes { layer: a, path: p, .. }),
+                        Command::RestoreKeyframes { layer: b, path: q, .. },
+                    ) if a == b && p == q
+                ) || matches!(
+                    (inverses.last(), &inverse),
+                    (
                         Some(Command::SetProjectSetting { path: p, .. }),
                         Command::SetProjectSetting { path: q, .. },
                     ) if p == q

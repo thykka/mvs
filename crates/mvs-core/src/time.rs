@@ -34,6 +34,12 @@ pub fn frame_at(t: f64, fps: u32) -> u64 {
     }
 }
 
+/// The frame containing time `t`, also before 0: the last frame whose
+/// time is `<= t`, counting backwards past frame 0 as negative frames.
+pub fn frame_containing(t: f64, fps: u32) -> i64 {
+    (t * f64::from(fps) + FRAME_EPS).floor() as i64
+}
+
 /// A layer's in/out range and fades, in project seconds.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

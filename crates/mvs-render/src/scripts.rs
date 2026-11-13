@@ -13,13 +13,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use mvs_audio::data::AudioData;
-use mvs_core::modulation::eval::apply;
+use mvs_core::modulation::eval::{apply, keyed};
+use mvs_core::modulation::keyframes::{self, KeyValue};
 use mvs_core::modulation::params::Param;
 use mvs_core::modulation::{AudioFeatures, ModulationState, Reading};
 use mvs_core::project::{Content, Layer, LayerId, Project, SeekChoice};
 use mvs_core::time::{frame_count, frame_time};
 use mvs_script::Options;
-use mvs_script::decl::{Info, ParamKind, ParamValue, SeekMode, resolve};
+use mvs_script::decl::{Info, ParamDecl, ParamKind, ParamValue, SeekMode, resolve};
 use mvs_script::draw::DrawList;
 use mvs_script::script::{FrameInputs, ScriptError, TempoInputs};
 use mvs_script::worker::{Job, Outcome, PREVIEW_WATCHDOG, Reply, Worker};
@@ -417,7 +418,8 @@ impl ScriptLayers {
             let Some(s) = self.layers.get_mut(&layer.id) else {
                 continue;
             };
-            if !s.runnable() || !layer.enabled || !layer.timing.is_visible(t, scene.end) {
+            // A keyed `enabled` only hides the layer: `update` keeps running.
+            if !s.runnable() || !keyframes::runs(layer) || !layer.timing.is_visible(t, scene.end) {
                 continue;
             }
             let first = first_frame(layer.timing.in_, fps).min(n);
@@ -509,7 +511,8 @@ impl ScriptLayers {
             let Some(s) = self.layers.get_mut(&layer.id) else {
                 continue;
             };
-            let visible = layer.enabled && layer.timing.is_visible(t, scene.end);
+            let visible =
+                keyframes::enabled_at(layer, project, n) && layer.timing.is_visible(t, scene.end);
             let current = s.last == Some(n) && s.resim.is_none();
             let stale = s.dirty || s.drawn.as_ref().is_none_or(|d| d.id.frame != n);
             if !(s.runnable() && visible && current && stale) {
@@ -592,7 +595,8 @@ fn resim_chunk(
 }
 
 /// The parameters a script sees at frame `n`: stored values or the
-/// declared defaults, plus modulation within the declared range.
+/// declared defaults, or keyed values, plus modulation within the declared
+/// range.
 pub fn param_values(
     project: &Project,
     audio: &AudioData,
@@ -606,23 +610,56 @@ pub fn param_values(
     };
     let mut values = resolve(&info.params, &content.params);
     for decl in &info.params {
+        let path = format!("content.params.{}", decl.name);
+        if let Some(v) = keyed_param(project, layer, decl, &path, n) {
+            values.insert(decl.name.clone(), v);
+        }
         let ParamKind::Number {
             min, max, integer, ..
         } = decl.kind
         else {
             continue;
         };
-        let path = format!("content.params.{}", decl.name);
         let (Some(m), Some(ParamValue::Number(base))) =
             (layer.modulation.get(&path), values.get(&decl.name))
         else {
             continue;
         };
         let shaped = modulation.shaped(layer.id, &path, m, project, audio, n);
-        let v = apply(m, &Param::script(min, max, integer), *base, shaped);
+        let m = keyed(layer, &path, m, project, n);
+        let v = apply(&m, &Param::script(min, max, integer), *base, shaped);
         values.insert(decl.name.clone(), ParamValue::Number(v));
     }
     values
+}
+
+/// A script parameter's keyed value at frame `n`, within its declared
+/// range. `None` when it isn't keyed, or its keys don't match the type the
+/// script declares: they're kept and come back with the param.
+fn keyed_param(
+    project: &Project,
+    layer: &Layer,
+    decl: &ParamDecl,
+    path: &str,
+    n: u64,
+) -> Option<ParamValue> {
+    if layer.keyframes.is_empty() {
+        return None;
+    }
+    let value = keyframes::value_at(layer.keyframes.get(path)?, project, n)?;
+    match (&decl.kind, value) {
+        (
+            &ParamKind::Number {
+                min, max, integer, ..
+            },
+            KeyValue::Number(v),
+        ) => Some(ParamValue::Number(
+            Param::script(min, max, integer).clamp(v),
+        )),
+        (ParamKind::Color { .. }, KeyValue::Color(c)) => Some(ParamValue::Text(c)),
+        (ParamKind::Bool { .. }, KeyValue::Bool(b)) => Some(ParamValue::Bool(b)),
+        _ => None,
+    }
 }
 
 /// A modulated script parameter's reading at frame `n`, for the
@@ -649,13 +686,17 @@ pub fn script_reading(
     else {
         return None;
     };
-    let ParamValue::Number(base) = decl.value_for(content.params.get(name)) else {
+    let keyed_base = keyed_param(project, layer, decl, path, n);
+    let ParamValue::Number(base) =
+        keyed_base.unwrap_or_else(|| decl.value_for(content.params.get(name)))
+    else {
         return None;
     };
     let shaped = modulation.shaped(layer.id, path, m, project, audio, n);
+    let m = keyed(layer, path, m, project, n);
     Some(Reading {
         shaped,
-        value: apply(m, &Param::script(min, max, integer), base, shaped),
+        value: apply(&m, &Param::script(min, max, integer), base, shaped),
     })
 }
 

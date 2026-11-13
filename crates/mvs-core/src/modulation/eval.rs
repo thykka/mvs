@@ -11,8 +11,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 use std::f64::consts::PI;
 
-use super::params;
 use super::{AudioFeature, Average, Lfo, Modulator, Random, Shape, Slew, Source};
+use super::{keyframes, params};
 use crate::project::{Layer, LayerId, Project};
 use crate::rng::SeededRng;
 use crate::tempo::Tempo;
@@ -298,7 +298,8 @@ impl ModulationState {
     }
 
     /// A modulated parameter's reading at frame `n`; `None` when `path`
-    /// isn't modulated or isn't modulatable.
+    /// isn't modulated or isn't modulatable. Keys give the base value and
+    /// the amount, as in [`ModulationState::effective`].
     pub fn reading(
         &self,
         project: &Project,
@@ -309,29 +310,43 @@ impl ModulationState {
     ) -> Option<Reading> {
         let m = layer.modulation.get(path)?;
         let param = params::find(&layer.content, path)?;
-        let base = params::value(layer, path)?;
+        let base = match layer.keyframes.get(path) {
+            Some(keys) => keyframes::value_at(keys, project, n)
+                .and_then(|v| v.as_number())
+                .map(|v| param.clamp(v)),
+            None => None,
+        };
+        let base = base.or_else(|| params::value(layer, path))?;
         let shaped = m
             .curve
             .apply(self.signal(layer.id, path, m, project, audio, n));
+        let m = keyed(layer, path, m, project, n);
         Some(Reading {
             shaped,
-            value: apply(m, param, base, shaped),
+            value: apply(&m, param, base, shaped),
         })
     }
 
-    /// The project with every modulated parameter set to its effective value
-    /// at frame `n`. Borrowed, at no cost, when nothing is modulated.
+    /// The project with every keyed parameter at its keyed value and every
+    /// modulated one at its effective value, at frame `n`: keys give the
+    /// base value (and a modulator's amount), and modulation adds to it.
+    /// Borrowed, at no cost, when nothing is keyed or modulated.
     pub fn effective<'p>(
         &self,
         project: &'p Project,
         audio: &dyn AudioFeatures,
         n: u64,
     ) -> Cow<'p, Project> {
-        if project.layers.iter().all(|l| l.modulation.is_empty()) {
+        if project
+            .layers
+            .iter()
+            .all(|l| l.modulation.is_empty() && l.keyframes.is_empty())
+        {
             return Cow::Borrowed(project);
         }
         let mut out = project.clone();
         for layer in &mut out.layers {
+            keyframes::resolve(layer, project, n);
             if layer.modulation.is_empty() {
                 continue;
             }
@@ -343,13 +358,35 @@ impl ModulationState {
                 let shaped = m
                     .curve
                     .apply(self.signal(layer.id, path, m, project, audio, n));
+                let m = keyed(layer, path, m, project, n);
                 if let Some(v) = params::slot(layer, path) {
-                    *v = apply(m, param, *v, shaped);
+                    *v = apply(&m, param, *v, shaped);
                 }
             }
             layer.modulation = mods;
         }
         Cow::Owned(out)
+    }
+}
+
+/// `m` with its keyed amount at frame `n`; borrowed when it isn't keyed.
+/// Only the amount: the filter keeps stepping whatever it is, so a
+/// modulator keyed to 0 doesn't jump when it comes back.
+pub fn keyed<'m>(
+    layer: &Layer,
+    path: &str,
+    m: &'m Modulator,
+    project: &Project,
+    n: u64,
+) -> Cow<'m, Modulator> {
+    let amount = keyframes::amount_at(layer, path, m.amount, project, n);
+    if amount == m.amount {
+        Cow::Borrowed(m)
+    } else {
+        Cow::Owned(Modulator {
+            amount,
+            ..m.clone()
+        })
     }
 }
 

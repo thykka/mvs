@@ -2,8 +2,8 @@
 //! (seek equivalence) and the acceptance criteria that don't need a GPU.
 
 use mvs_core::modulation::{
-    AudioFeature, AudioFeatures, Lfo, ModulationState, Modulator, NoAudio, Random, Shape, Slew,
-    Source,
+    AudioFeature, AudioFeatures, Ease, Key, KeyValue, Lfo, ModulationState, Modulator, NoAudio,
+    Random, Shape, Slew, Source,
 };
 use mvs_core::project::{Content, ImageContent, Layer, Project};
 use mvs_core::testkit::seek::check_seek_within;
@@ -123,6 +123,41 @@ fn reset_then_step_matches_a_continuous_run() {
             }
         }
     }
+}
+
+/// #16 with keys (`keyframes.md` → Guardrails): the slewed bass modulator's
+/// amount rests at 0, then is keyed up over 8 beats. Its filter keeps
+/// stepping while the amount is 0, so a seek matches a continuous run.
+#[test]
+fn keyed_amount_seeks_like_a_continuous_run() {
+    let mut p = stateful_project();
+    let key = |beat, v, ease| Key {
+        beat,
+        value: KeyValue::Number(v),
+        ease,
+    };
+    p.layers[0].keyframes.insert(
+        "modulation.compositing.opacity.amount".into(),
+        vec![key(8.0, 0.0, Ease::LINEAR), key(16.0, 1.0, Ease::Hold)],
+    );
+    let mut continuous = ModulationState::default();
+    let mut seeked = ModulationState::default();
+    let mut moved = false;
+    for n in 0..=900u64 {
+        continuous.step(&p, &Track, n);
+        if n % 50 == 49 {
+            seeked.reset();
+            seeked.step(&p, &Track, n);
+            let (c, s) = (values(&continuous, &p, n), values(&seeked, &p, n));
+            moved |= c[0] > 0.0;
+            for (a, b) in c.iter().zip(&s) {
+                assert!((a - b).abs() < EPS, "frame {n}: {c:?} vs {s:?}");
+            }
+        }
+    }
+    assert!(moved, "the keyed amount comes up");
+    // Before beat 8, the amount is 0: opacity stays at its base.
+    assert_eq!(values(&continuous, &p, 30)[0], 0.0);
 }
 
 /// Acceptance: a pulse LFO at rate 1 hits exactly on the beat grid.

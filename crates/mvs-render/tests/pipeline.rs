@@ -187,6 +187,87 @@ impl MediaSource for ScriptFile {
     }
 }
 
+/// `keyframes.md` → Script layers: a keyed `enabled` only skips drawing,
+/// so the script comes back mid-animation; keyed params reach `params`
+/// with the declared range, and a mismatched type is ignored.
+#[test]
+fn a_script_hidden_by_keys_keeps_updating_and_sees_keyed_params() {
+    use mvs_core::modulation::{Ease, Key, KeyValue};
+    let gpu = gpu();
+    let mut p = project();
+    let id = p.alloc_layer_id();
+    let mut layer = Layer::new(
+        id,
+        "count",
+        5,
+        Content::Script(mvs_core::project::ScriptContent {
+            path: "count.lua".into(),
+            ..Default::default()
+        }),
+    );
+    // Stored off, keyed off between beats 1 and 2 (frames 15 to 29 at
+    // 120 bpm and 30 fps), on otherwise.
+    layer.enabled = false;
+    let key = |beat, value, ease| Key { beat, value, ease };
+    layer.keyframes.insert(
+        "enabled".into(),
+        vec![
+            key(0.0, KeyValue::Bool(true), Ease::Hold),
+            key(1.0, KeyValue::Bool(false), Ease::Hold),
+            key(2.0, KeyValue::Bool(true), Ease::Hold),
+        ],
+    );
+    layer.keyframes.insert(
+        "content.params.speed".into(),
+        vec![
+            key(0.0, KeyValue::Number(0.0), Ease::LINEAR),
+            key(2.0, KeyValue::Number(30.0), Ease::LINEAR),
+        ],
+    );
+    layer.keyframes.insert(
+        "content.params.tint".into(),
+        vec![key(0.0, KeyValue::Number(3.0), Ease::Hold)],
+    );
+    p.layers.push(layer);
+    let media = ScriptFile(
+        "params = { speed = {1, min = 0, max = 20}, tint = {\"#ff0000\"} }\n\
+         function init() n = 0 end\n\
+         function update() n = n + 1 end\n\
+         function draw() print(n .. ' ' .. params.speed .. ' ' .. params.tint) end"
+            .into(),
+    );
+    let scene = Scene {
+        project: &p,
+        end: 30.0,
+        media: &media,
+        audio: &SILENT,
+    };
+    let mut pipeline = FramePipeline::new(gpu.device.clone(), gpu.queue.clone());
+    let last = |pipeline: &mut FramePipeline, n| {
+        pipeline.step(&scene, n);
+        draw_hash(&gpu, pipeline, &scene, n);
+        pipeline.script_view(id).unwrap().log.back().cloned()
+    };
+    for n in 0..15 {
+        last(&mut pipeline, n);
+    }
+    // Speed is keyed up a unit per frame, and clamped to its max of 20 at
+    // frame 30; the tint's number keys don't fit a color param: ignored.
+    assert_eq!(last(&mut pipeline, 14).as_deref(), Some("15 14 #ff0000"));
+    for n in 15..30 {
+        assert_eq!(
+            last(&mut pipeline, n).as_deref(),
+            Some("15 14 #ff0000"),
+            "hidden"
+        );
+    }
+    assert_eq!(
+        last(&mut pipeline, 30).as_deref(),
+        Some("31 20 #ff0000"),
+        "back, as if it had run all along"
+    );
+}
+
 #[test]
 fn a_resimulating_script_seeked_through_the_pipeline_matches_a_straight_run() {
     // Guardrail #16, script half, through the pipeline's own protocol:

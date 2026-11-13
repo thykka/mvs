@@ -57,6 +57,7 @@
       },
       "effects": [],
       "modulation": {},
+      "keyframes": {},
       "content": {
         "type": "image",
         "path": "img/bg.png",
@@ -137,6 +138,32 @@
           "bipolar": false,
           "amount": -30.0
         }
+      },
+      "keyframes": {
+        "content.params.color": [
+          {
+            "beat": 0.0,
+            "value": "#ff0080",
+            "ease": "linear"
+          },
+          {
+            "beat": 16.0,
+            "value": "#00e0ff",
+            "ease": "hold"
+          }
+        ],
+        "content.params.speed": [
+          {
+            "beat": -2.0,
+            "value": 1.5,
+            "ease": "quad_out"
+          },
+          {
+            "beat": 8.0,
+            "value": 3.0,
+            "ease": "linear"
+          }
+        ]
       },
       "content": {
         "type": "script",
@@ -225,6 +252,63 @@
           "bipolar": true,
           "amount": 4.0
         }
+      },
+      "keyframes": {
+        "compositing.opacity": [
+          {
+            "beat": 0.0,
+            "value": 0.0,
+            "ease": "cubic_in_out"
+          },
+          {
+            "beat": 4.0,
+            "value": 1.0,
+            "ease": "hold"
+          }
+        ],
+        "content.color": [
+          {
+            "beat": 32.0,
+            "value": "#0050ff",
+            "ease": "cubic_in_out"
+          },
+          {
+            "beat": 36.0,
+            "value": "#ffd000ff",
+            "ease": "linear"
+          }
+        ],
+        "content.outline.enabled": [
+          {
+            "beat": 8.0,
+            "value": false,
+            "ease": "hold"
+          },
+          {
+            "beat": 12.0,
+            "value": true,
+            "ease": "hold"
+          }
+        ],
+        "enabled": [
+          {
+            "beat": 60.0,
+            "value": false,
+            "ease": "hold"
+          }
+        ],
+        "modulation.compositing.transform.rotation.amount": [
+          {
+            "beat": 124.0,
+            "value": 0.0,
+            "ease": "hold"
+          },
+          {
+            "beat": 128.0,
+            "value": 40.0,
+            "ease": "hold"
+          }
+        ]
       },
       "content": {
         "type": "text",

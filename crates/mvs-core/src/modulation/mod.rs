@@ -6,9 +6,12 @@
 //! - [`params`] lists the modulatable parameters with their ranges.
 //! - [`eval`] computes sources and the chain, and holds the per-frame state
 //!   that slew and average keep ([`ModulationState`]).
+//! - [`keyframes`] animates parameters and modulator amounts by hand; keys
+//!   give a parameter its base value before modulation adds to it.
 
 pub mod easing;
 pub mod eval;
+pub mod keyframes;
 pub mod params;
 
 use serde::{Deserialize, Serialize};
@@ -18,6 +21,7 @@ use crate::rng::SeededRng;
 
 pub use easing::Easing;
 pub use eval::{AudioFeatures, ModulationState, NoAudio, Reading};
+pub use keyframes::{Ease, Key, KeyValue};
 
 /// Seek warm-up never simulates more than this many seconds.
 pub const MAX_WARMUP: f64 = 30.0;

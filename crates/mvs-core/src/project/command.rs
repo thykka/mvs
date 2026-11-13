@@ -10,7 +10,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use super::{Layer, LayerId, Modulator, Project};
+use super::{Key, Layer, LayerId, Modulator, Project};
+use crate::modulation::keyframes;
 use crate::time::Timing;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -47,6 +48,23 @@ pub enum Command {
         layer: LayerId,
         path: String,
         modulator: Option<Modulator>,
+    },
+    /// Sets (`Some`) or removes (`None`) the keys of a parameter path
+    /// (`features/keyframes.md` → Data model). Refuses a path that can't be
+    /// keyed, values of the wrong type, and keys out of order or sharing a
+    /// frame. Numbers are clamped to the parameter's range.
+    SetKeyframes {
+        layer: LayerId,
+        path: String,
+        keys: Option<Vec<Key>>,
+    },
+    /// The inverse of [`Command::SetKeyframes`]: puts a path's keys back as
+    /// they were. Checked like `SetKeyframes`, except that keys may share a
+    /// frame: a tempo or fps change since they were set can do that.
+    RestoreKeyframes {
+        layer: LayerId,
+        path: String,
+        keys: Option<Vec<Key>>,
     },
     /// Sets the value at a project setting path, such as `output.fps` or
     /// `tempo.bpm`. Layers have their own commands.
@@ -91,6 +109,9 @@ impl Project {
                 }
                 if path == "modulation" || path.starts_with("modulation.") {
                     return err("use SetModulation to change a layer's modulation");
+                }
+                if path == "keyframes" || path.starts_with("keyframes.") {
+                    return err("use SetKeyframes to change a layer's keys");
                 }
                 let (new, old) = set_path(&self.layers[index], &path, value)
                     .map_err(|e| CommandError(format!("layer {layer}: {e}")))?;
@@ -153,16 +174,48 @@ impl Project {
                         .validate_modulator(&path, m)
                         .map_err(CommandError)?;
                 }
+                let removing = modulator.is_none();
                 let map = &mut self.layers[index].modulation;
                 let old = match modulator {
                     Some(m) => map.insert(path.clone(), m),
                     None => map.remove(&path),
                 };
-                Ok(Command::SetModulation {
+                let restore = Command::SetModulation {
                     layer,
-                    path,
+                    path: path.clone(),
                     modulator: old,
-                })
+                };
+                if !removing {
+                    return Ok(restore);
+                }
+                // The keys of a removed modulator's fields go with it, in
+                // the same step; undo brings the modulator back first.
+                let prefix = format!("modulation.{path}.");
+                let keyed = &mut self.layers[index].keyframes;
+                let fields: Vec<String> = keyed
+                    .keys()
+                    .filter(|p| p.starts_with(&prefix))
+                    .cloned()
+                    .collect();
+                if fields.is_empty() {
+                    return Ok(restore);
+                }
+                let mut inverse = vec![restore];
+                for field in fields {
+                    let keys = keyed.remove(&field);
+                    inverse.push(Command::RestoreKeyframes {
+                        layer,
+                        path: field,
+                        keys,
+                    });
+                }
+                Ok(Command::Batch(inverse))
+            }
+            Command::SetKeyframes { layer, path, keys } => {
+                self.set_keyframes(layer, path, keys, true)
+            }
+            Command::RestoreKeyframes { layer, path, keys } => {
+                self.set_keyframes(layer, path, keys, false)
             }
             Command::SetProjectSetting { path, value } => {
                 let root = path.split('.').next().unwrap_or_default();
@@ -201,6 +254,37 @@ impl Project {
                 Ok(Command::Batch(inverses))
             }
         }
+    }
+
+    /// `SetKeyframes`, and with `new_frames` off, `RestoreKeyframes`.
+    fn set_keyframes(
+        &mut self,
+        layer: LayerId,
+        path: String,
+        keys: Option<Vec<Key>>,
+        new_frames: bool,
+    ) -> Result<Command, CommandError> {
+        let index = self.index_of(layer)?;
+        let old = match keys.filter(|k| !k.is_empty()) {
+            Some(mut keys) => {
+                let l = &self.layers[index];
+                let fail = |e: String| CommandError(format!("layer {layer}: {e}"));
+                keyframes::validate(l, &path, &keys).map_err(fail)?;
+                if new_frames {
+                    keyframes::check_frames(self, &path, &keys).map_err(fail)?;
+                }
+                if let Some(kind) = keyframes::kind(l, &path) {
+                    keyframes::normalize(kind, &mut keys);
+                }
+                self.layers[index].keyframes.insert(path.clone(), keys)
+            }
+            None => self.layers[index].keyframes.remove(&path),
+        };
+        Ok(Command::RestoreKeyframes {
+            layer,
+            path,
+            keys: old,
+        })
     }
 
     fn index_of(&self, id: LayerId) -> Result<usize, CommandError> {
@@ -431,6 +515,157 @@ mod tests {
         assert_eq!(p.layers[0].modulation["compositing.opacity"], m);
         p.apply(inv).unwrap();
         assert!(p.layers[0].modulation.is_empty());
+    }
+
+    fn key(beat: f64, value: f64) -> Key {
+        Key {
+            beat,
+            value: crate::modulation::KeyValue::Number(value),
+            ease: crate::modulation::Ease::LINEAR,
+        }
+    }
+
+    fn set_keys(layer: LayerId, path: &str, keys: Option<Vec<Key>>) -> Command {
+        Command::SetKeyframes {
+            layer,
+            path: path.into(),
+            keys,
+        }
+    }
+
+    #[test]
+    fn set_keyframes_refusals() {
+        let (mut p, a, _) = project();
+        let before = p.clone();
+        let flag = Key {
+            value: crate::modulation::KeyValue::Bool(true),
+            ..key(0.0, 0.0)
+        };
+        for (cmd, why) in [
+            (
+                set_keys(a, "compositing.blend", Some(vec![key(0.0, 1.0)])),
+                "can't be keyed",
+            ),
+            (
+                set_keys(a, "compositing.opacity", Some(vec![flag])),
+                "must be a finite number",
+            ),
+            (
+                set_keys(
+                    a,
+                    "compositing.opacity",
+                    Some(vec![key(2.0, 1.0), key(1.0, 0.0)]),
+                ),
+                "sorted",
+            ),
+            (
+                // 0.01 beats apart: the same frame at 120 bpm and 30 fps.
+                set_keys(
+                    a,
+                    "compositing.opacity",
+                    Some(vec![key(1.0, 1.0), key(1.01, 0.0)]),
+                ),
+                "share a frame",
+            ),
+            (
+                set_keys(
+                    a,
+                    "modulation.compositing.opacity.amount",
+                    Some(vec![key(0.0, 1.0)]),
+                ),
+                "can't be keyed",
+            ),
+            (
+                set_keys(LayerId(99), "compositing.opacity", None),
+                "no layer",
+            ),
+            (set(a, "keyframes", json!({})), "use SetKeyframes"),
+        ] {
+            let e = p.apply(cmd.clone()).unwrap_err();
+            assert!(e.0.contains(why), "{cmd:?}: {e}");
+            assert_eq!(p, before);
+        }
+    }
+
+    #[test]
+    fn set_keyframes_clamps_and_undoes() {
+        let (mut p, a, _) = project();
+        let keys = vec![key(0.0, -1.0), key(4.0, 3.0)];
+        let inv = p
+            .apply(set_keys(a, "compositing.opacity", Some(keys)))
+            .unwrap();
+        let stored = &p.layers[0].keyframes["compositing.opacity"];
+        assert_eq!(stored, &vec![key(0.0, 0.0), key(4.0, 1.0)], "clamped");
+        let redo = p.apply(inv).unwrap();
+        assert!(p.layers[0].keyframes.is_empty());
+        p.apply(redo).unwrap();
+        assert_eq!(p.layers[0].keyframes.len(), 1);
+        // An empty list removes the path, as `None` does.
+        p.apply(set_keys(a, "compositing.opacity", Some(vec![])))
+            .unwrap();
+        assert!(p.layers[0].keyframes.is_empty());
+    }
+
+    #[test]
+    fn undo_restores_keys_that_a_tempo_change_put_on_one_frame() {
+        let (mut p, a, _) = project();
+        let path = "compositing.opacity";
+        let keys = vec![key(1.0, 1.0), key(1.2, 0.0)];
+        p.apply(set_keys(a, path, Some(keys.clone()))).unwrap();
+        p.apply(Command::SetProjectSetting {
+            path: "output.fps".into(),
+            value: json!(1),
+        })
+        .unwrap();
+        let inv = p.apply(set_keys(a, path, None)).unwrap();
+        assert!(matches!(inv, Command::RestoreKeyframes { .. }));
+        p.apply(inv).unwrap();
+        assert_eq!(p.layers[0].keyframes[path], keys);
+        assert!(p.apply(set_keys(a, path, Some(keys))).is_err());
+    }
+
+    #[test]
+    fn removing_a_modulator_removes_its_keys_in_one_step() {
+        let (mut p, a, _) = project();
+        let m = crate::modulation::Modulator::default();
+        p.apply(Command::SetModulation {
+            layer: a,
+            path: "compositing.opacity".into(),
+            modulator: Some(m.clone()),
+        })
+        .unwrap();
+        let amount = "modulation.compositing.opacity.amount";
+        p.apply(set_keys(
+            a,
+            amount,
+            Some(vec![key(0.0, 0.0), key(8.0, 0.5)]),
+        ))
+        .unwrap();
+        p.apply(set_keys(
+            a,
+            "compositing.opacity",
+            Some(vec![key(0.0, 0.5)]),
+        ))
+        .unwrap();
+        let before = p.clone();
+        let inv = p
+            .apply(Command::SetModulation {
+                layer: a,
+                path: "compositing.opacity".into(),
+                modulator: None,
+            })
+            .unwrap();
+        let keys: Vec<_> = p.layers[0].keyframes.keys().collect();
+        assert_eq!(
+            keys,
+            ["compositing.opacity"],
+            "the parameter's own keys stay"
+        );
+        let redo = p.apply(inv).unwrap();
+        assert_eq!(p, before);
+        p.apply(redo).unwrap();
+        assert!(p.layers[0].modulation.is_empty());
+        assert_eq!(p.layers[0].keyframes.len(), 1);
     }
 
     #[test]

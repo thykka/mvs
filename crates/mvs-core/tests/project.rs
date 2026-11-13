@@ -4,7 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-use mvs_core::modulation::{AudioFeature, Lfo, Modulator, Random, Slew, Source};
+use mvs_core::modulation::{
+    AudioFeature, Ease, Key, KeyValue, Lfo, Modulator, Random, Slew, Source,
+};
 use mvs_core::project::file::{self, CURRENT_VERSION, LoadError, Warning};
 use mvs_core::project::{
     AudioRef, Command, Content, Document, ImageContent, Layer, LayerId, Project, ScriptContent,
@@ -144,13 +146,48 @@ fn modulator(rng: &mut SeededRng) -> Modulator {
     m
 }
 
+/// Keys on opacity, `enabled` or a modulator's amount, or their removal.
+/// Beats at least a beat apart, so no two share a frame at any generated
+/// tempo and fps.
+fn keyframes(l: &Layer, rng: &mut SeededRng) -> Command {
+    let amount = l
+        .modulation
+        .keys()
+        .next()
+        .map(|p| format!("modulation.{p}.amount"));
+    let path = match (pick(rng, 4), amount) {
+        (0, Some(a)) => a,
+        (1, _) => "enabled".into(),
+        _ => "compositing.opacity".into(),
+    };
+    let eases = Ease::all();
+    let keys = (!rng.next_u64().is_multiple_of(4)).then(|| {
+        (0..1 + pick(rng, 3))
+            .map(|i| Key {
+                beat: (4 * i + pick(rng, 4)) as f64 - 2.0,
+                value: if path == "enabled" {
+                    KeyValue::Bool(rng.next_u64().is_multiple_of(2))
+                } else {
+                    KeyValue::Number(unit(rng))
+                },
+                ease: eases[pick(rng, eases.len())],
+            })
+            .collect()
+    });
+    Command::SetKeyframes {
+        layer: l.id,
+        path,
+        keys,
+    }
+}
+
 fn generate(p: &Project, rng: &mut SeededRng) -> Command {
     let n = p.layers.len();
     let full = n as u64 + 1 >= p.next_layer_id;
     let kind = match (n, full) {
         (0, _) => 1,
-        (_, true) => 2 + pick(rng, 7),
-        _ => pick(rng, 9),
+        (_, true) => 2 + pick(rng, 8),
+        _ => pick(rng, 10),
     };
     let layer = if n == 0 {
         None
@@ -200,6 +237,7 @@ fn generate(p: &Project, rng: &mut SeededRng) -> Command {
                 value,
             }
         }
+        (9, Some(l)) => keyframes(l, rng),
         (7, Some(l)) => {
             // A gesture-like batch on one layer.
             let cmds = (0..1 + pick(rng, 3))

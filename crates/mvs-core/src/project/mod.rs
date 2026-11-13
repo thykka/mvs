@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub use crate::modulation::Modulator;
+pub use crate::modulation::{Key, Modulator};
 use crate::tempo::Tempo;
 use crate::time::Timing;
 
@@ -172,6 +172,10 @@ pub struct Layer {
     /// Parameter path (`compositing.opacity`, `content.params.count`) → modulator.
     #[serde(default)]
     pub modulation: BTreeMap<String, Modulator>,
+    /// Parameter path → keys sorted by beat (`features/keyframes.md`).
+    /// Modulator amounts use `modulation.<path>.amount`.
+    #[serde(default)]
+    pub keyframes: BTreeMap<String, Vec<Key>>,
     pub content: Content,
 }
 
@@ -191,6 +195,7 @@ impl Layer {
             compositing: Compositing::default(),
             effects: Vec::new(),
             modulation: BTreeMap::new(),
+            keyframes: BTreeMap::new(),
             content,
         }
     }
@@ -234,6 +239,10 @@ impl Layer {
         }
         for (path, m) in &self.modulation {
             self.validate_modulator(path, m)?;
+        }
+        for (path, keys) in &self.keyframes {
+            crate::modulation::keyframes::validate(self, path, keys)
+                .map_err(|e| format!("layer {id}: keyframes: {e}"))?;
         }
         Ok(())
     }
