@@ -1,0 +1,156 @@
+# Keyframes
+
+_Roadmap: Phase 1 / `modulation` (keyframed parameters). Designed with the user in an interview, 2026-11-13._
+
+## Goal
+
+Animate parameters by hand, and change how strongly a modulator acts over the song: a bass modulator that only kicks in after the drop and rests during the breakdown. Parameters without keys cost nothing.
+
+## Behavior
+
+### What can be keyed
+
+- **Layer parameters:**
+  - Every number and integer parameter that `modulation::params` lists, script number params included.
+  - Colors: text `color`, `outline.color`, `shadow.color`, and script `color` params.
+  - Bools: the layer's `enabled`, `compositing.clip`, text `italic`, `outline.enabled`, `shadow.enabled`, and script `bool` params. Not `transform.scale_linked`, since it chooses which stored field applies.
+- **Modulator fields:** `amount`, and the `rate` of LFO and random sources.
+- Not keyable: text, choices, timing, the source type and the other modulator fields (see Future work).
+- A keyed `enabled` gives a layer several on/off stretches within its in/out range.
+
+### Data model
+
+A layer's `keyframes` maps a parameter path to a list of keys sorted by time, next to `modulation`:
+
+```json
+"keyframes": {
+  "compositing.opacity": [
+    { "beat": 0.0, "value": 0.0, "ease": "linear" },
+    { "beat": 64.0, "value": 1.0, "ease": "hold" }
+  ],
+  "modulation.compositing.transform.rotation.amount": [
+    { "beat": 124.0, "value": 0.0, "ease": "hold" },
+    { "beat": 128.0, "value": 40.0, "ease": "hold" }
+  ],
+  "content.color": [
+    { "beat": 32.0, "value": "#0050ff", "ease": "cubic_in_out" },
+    { "beat": 36.0, "value": "#ffd000", "ease": "linear" }
+  ]
+}
+```
+
+- **Paths:**
+  - Layer parameters use their usual paths (`project-model.md` → Parameter paths).
+  - Modulator fields use `modulation.<parameter path>.amount` and `modulation.<parameter path>.source.rate`.
+- **`beat`** is in project beats (`Tempo::beat_at`), absolute in the project rather than relative to the layer. Keys placed on the drop stay on it when the BPM or first beat is corrected. Beats before the first beat are negative.
+- **`ease`** shapes the segment from this key to the next one:
+  - `hold`, `linear`, or one of the 31 Penner easings from `modulation.md`.
+  - A bool key's ease is always `hold`.
+  - The last key's ease is kept but unused.
+- **Two keys of one path can't share a frame.**
+- **The stored parameter value** is "the value when not animated". It's ignored while its path has keys, and used again once the last key is removed.
+- Edits go through a new `SetKeyframes { layer, path, Option<Vec<Key>> }` command. The command refuses:
+  - a path that isn't keyable for the layer's content
+  - a value of the wrong type
+  - unsorted keys, or two keys on one frame
+
+  Number values are clamped to the parameter's range when they're entered.
+- **Orphans:**
+  - Removing a modulator removes the keys of its fields in the same undo step.
+  - Keys on a script param the script no longer declares, or now declares with another type, stay in the file and are ignored. They come back to life with the param, the same rule modulators follow (`script-runtime.md` → Modulation).
+
+### Evaluation
+
+Per frame, for each keyed path:
+1. **Find the segment.** Before the first key and after the last, the value holds. A single key is a constant.
+2. **Time.** A key at beat *b* takes effect on the frame containing *b*. Interpolation runs in frame time between the keys' frames, so the result is the same in preview and export.
+3. **Interpolate.** Map the position in the segment to 0…1, apply the segment's ease, then blend:
+   - numbers: linearly, and integers are rounded afterwards
+   - colors: in **OKLab**, with alpha blended linearly, and the result converted back to `#rrggbbaa` sRGB
+   - bools: they hold
+
+   `back` and `elastic` may overshoot. The result is clamped to the parameter's range, as modulation does.
+
+**Order:** keys first give the parameter's base value. Modulators read their keyed `amount` and `rate` at the same frame. Modulation then adds on top of the base, and the result is clamped (`modulation.md` → Effective value). While `scale_linked` is on, Y follows X's keys as it follows X's modulator.
+
+**Keyed amount.** A modulator whose amount is keyed to 0 still steps its slew and average, so it doesn't jump when the amount comes back.
+
+**Keyed rate.** The source's phase becomes the integral of `1 / rate` over beats, so changing the rate speeds the LFO up or slows it down without a jump:
+- The rate is interpolated in **log space**, so going from 4 beats to 1 beat passes 2 halfway.
+- The phase accumulated by each key is computed once when the keys change. Within a segment, it's integrated with a fixed step count.
+- The source stays a stateless, deterministic function of `t`, so seeks and export stay exact.
+- Random uses the same accumulated phase for its step `k`.
+- Without rate keys, the phase stays `beat / rate`, as today.
+
+**Script layers.** Scripts receive keyed values through `params`, like modulated ones. While a script layer's keyed `enabled` is off, only its drawing is skipped and `update` keeps running. The layer comes back where it would have been, and its state never depends on visibility keys.
+
+**Cost.** `FramePipeline::draw` resolves keys in the same step that builds the frame's effective project for modulation. A layer with no keys is read directly and costs nothing.
+
+### Inspector
+
+- **Key button:** each keyable field gets one, next to **mod** for number fields. Color pickers and checkboxes get it too.
+  - It's hollow while the path has no keys and amber while it has keys. It's filled while the playhead is on a key.
+  - Clicking it adds a key at the playhead with the value shown, or removes the key under the playhead.
+- **◀ ▶** buttons jump the playhead to the path's previous and next key.
+- **Ease row:** while the playhead is on a key, a row under the field offers that key's ease to the next key. It uses the modulation editor's dropdown and curve preview. Bools have no ease row.
+- **Auto-key:** editing the field of a keyed path adds a key at the playhead's frame, or updates the key that's there. Each gesture is one undo step, like a slider drag now.
+- **Displayed value:** while a path has keys, its field shows the keyed value at the playhead, not the stored value.
+- **Modulator fields:** the **mod** editor's amount and rate fields have their own key button, ◀ ▶ and ease row.
+
+### Timeline strip
+
+- **Layer rows:** each layer row gets an expander, collapsed by default.
+  - Collapsed, the row shows a diamond at every frame where any of the layer's paths has a key.
+  - Expanded, one 16 px row per keyed path follows, named after the parameter (for example "Rotation · mod amount").
+- **Value line:** each path row draws its keyed value over time, normalized to the parameter's range. Bools show as a step line, and colors as a color strip. It's for drawing only.
+- **Selecting:**
+  - A click selects a key, and Shift-click adds to the selection.
+  - A drag on an empty part of a path row draws a box selection.
+  - A drag on an empty part of the layer row pans, as now.
+  - Clicking a collapsed row's diamond selects every key at that frame.
+- **Moving:** dragging moves the selected keys together. They snap to frames, or with **Ctrl** to the nearest beat's first frame, as the in/out bars do. One drag is one undo step. A key that lands on a frame holding a key of the same path replaces it.
+- **Delete** removes the selected keys.
+- **Double-click** a key to put the playhead on it, so the inspector shows its value and ease row.
+- **Right-click** opens the ease menu for the selected keys.
+
+## Acceptance criteria
+
+- A bass modulator on rotation stays still until the drop and swings after it: its amount is held at 0, then keyed up on the drop's bar. Correcting the first beat afterwards keeps the change on the drop.
+- Keying a pulse LFO's rate from 1 beat to 1/4 over 8 bars speeds it up smoothly, with no jump in the shape.
+- Opacity keyed 0 → 1 with `cubic_in_out` over a bar plays the eased fade, and a seek into the middle shows the same value as playing up to it.
+- A blue → yellow color key blends in OKLab: its midpoint matches a reference OKLab mix to within 1/255 per channel, without sRGB's dark, desaturated middle.
+- A layer's `enabled`, keyed off and on twice, hides and shows it on those frames. A script layer hidden this way comes back mid-animation.
+- In the inspector, scrubbing and dragging a keyed field blocks out an animation, with one undo step per drag.
+- In the strip, keys can be selected, dragged with frame or beat snapping, deleted and re-eased.
+- A project without keys shows no per-frame cost.
+
+## Guardrails and tests
+
+Implement these before the feature code:
+- **Unit tests:**
+  - evaluation at, between, before and after keys, and with a single key
+  - `hold`, and an easing per segment
+  - integer rounding, and clamping after overshoot
+  - bools holding
+  - OKLab blending hits both end colors exactly, and alpha blends linearly
+  - beat → frame snapping, so a key between frames takes effect on the frame containing it
+  - `SetKeyframes` refusals (path, type, order, shared frame) and undo
+  - removing a modulator removes its keys
+- **#16 Seek equivalence**, extended: an LFO with keyed rate matches, after a seek, a continuous run, and its phase integral matches a fine-stepped sum to within ε. A stateful modulator with keyed amount matches a continuous run as modulation's tests do.
+- **Determinism:** keys are kept in sorted lists and the map is sorted by path (guardrail #3). The export determinism test gets a project with keys.
+- **Round-trip:** a project with number, color, bool and modulator-field keys saves and loads unchanged.
+
+## Open decisions
+
+- **Dragging values in the strip (Q17).** The MVP draws the value line only. The user leans towards also dragging a selected key up or down to change its value, which would be a mini graph editor. Testing decides whether that's needed before a graph editor.
+
+## Future work
+
+Agreed out of scope for the MVP:
+- Bezier handles, and a graph editor.
+- Choosing the color space per parameter (OKLCH, HSV) instead of OKLab only. Not per segment.
+- Key times relative to the layer's in point, chosen by the user per parameter or per layer. This goes with the `timeline` drag/arrange item, since keys should be able to move with their layer.
+- Copying and pasting keys.
+- Scaling the values of selected keys, for example to retune a keyed amount at once.
+- Keying other modulator fields (phase, curve range, slew, and so on), and script choice params.
+- Alt-drag on a keyed field to offset every key.

@@ -6,6 +6,8 @@ _Roadmap: Phase 1 / `modulation` (sources, chain)_
 
 Any numeric parameter can follow the audio or the tempo through a shapeable signal chain. Parameters without modulation cost nothing.
 
+Keyframes (`keyframes.md`) can animate a modulator's `amount`, and the `rate` of LFO and random sources. A keyed rate changes how the phase is computed (`keyframes.md` → Evaluation).
+
 ## Behavior
 
 ### Data model

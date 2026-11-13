@@ -42,7 +42,7 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `audio`: keep working when another app takes the audio device (opening OBS Studio while mvs runs stops the preview updating or the playhead moving; see STATUS → Known issues)
 - [x] `ui`: copy and paste: select and copy error and log messages, and copy and paste in text fields
 - [x] `ui`: hide the right-hand panel (layer list and inspector) until a song is loaded. Today layers can be added before a song, and loading one then discards them, which is unexpected data loss. Disabling the Add buttons would leave the panel with nothing to do, so it goes until there's a song
-- [ ] `modulation`: Keyframed parameters
+- [ ] `modulation`: Keyframed parameters ([spec](features/keyframes.md))
 - [ ] `video`: Video clip layers (decoding through ffmpeg)
 - [ ] `timeline`: Drag, trim, split and arrange clips on the timeline
 - [ ] `docs`: Document the implemented features in README.md, with sections on keyboard shortcuts and command-line arguments
