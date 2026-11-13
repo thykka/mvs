@@ -52,6 +52,13 @@ fn audio_features(analysis: &Option<Arc<AnalysisTrack>>) -> &dyn AudioFeatures {
     }
 }
 
+/// The layer list and inspector show once the project has a song, or
+/// layers of its own (a project saved without one). Without either, there's
+/// nothing to show, and layers added there would be lost when a song opens.
+fn shows_layer_panel(project: &Project) -> bool {
+    project.audio.is_some() || !project.layers.is_empty()
+}
+
 struct Shown {
     frame: u64,
     scale: PreviewScale,
@@ -1386,12 +1393,16 @@ impl eframe::App for App {
 
         egui::Panel::top("top").show(ui, |ui| self.top_bar(ui));
         egui::Panel::bottom("transport").show(ui, |ui| self.transport(ui));
-        // TODO(ui): keep the width in app settings.
-        egui::Panel::right("layers")
-            .resizable(true)
-            .default_size(360.0)
-            .size_range(200.0..=600.0)
-            .show(ui, |ui| self.layer_panel(ui));
+        // Opening a song starts a new project, which would discard layers
+        // added before it, so there's no panel to add them from until then.
+        if shows_layer_panel(self.doc.project()) {
+            // TODO(ui): keep the width in app settings.
+            egui::Panel::right("layers")
+                .resizable(true)
+                .default_size(360.0)
+                .size_range(200.0..=600.0)
+                .show(ui, |ui| self.layer_panel(ui));
+        }
         // Transport input (seeks, scale) is in; render the frame it shows.
         // The preview pauses while an export renders.
         if !self.export.is_running() {
@@ -1422,5 +1433,30 @@ impl eframe::App for App {
             // Keep the audio watchdog running while idle.
             ctx.request_repaint_after(WATCHDOG_INTERVAL);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn layer_panel_waits_for_a_song_or_layers() {
+        let mut p = Project::default();
+        assert!(!shows_layer_panel(&p));
+        p.layers.push(Layer::new(
+            LayerId(1),
+            "bg",
+            1,
+            Content::Image(ImageContent::default()),
+        ));
+        assert!(shows_layer_panel(&p));
+        let song = Project {
+            audio: Some(AudioRef {
+                path: "song.mp3".into(),
+            }),
+            ..Project::default()
+        };
+        assert!(shows_layer_panel(&song));
     }
 }
