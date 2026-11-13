@@ -217,3 +217,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-13 (`timeline/key-rows`)
 - What happened: to check the strip's key rows by eye under Xvfb, the agent ran one command that set up a test project, ran `apt-get install -y xdotool` (as the xdotool entry above suggests) and built the app. The auto-mode classifier refused the whole command ("Undermining Oversight"), so none of it ran. Installing system packages in a cloud session needs the user's approval, or the package in the environment's setup script. Without xdotool, the check used a temporary, uncommitted code change to show the state that needed a click. Keep installs out of compound commands, so a refusal doesn't take the rest with it.
 - Status: resolved → `xdotool` added to the "mvs" environment's setup script by the user (2026-11-13).
+
+### workflow: UI state changed a frame before the project it describes
+- Count: 1
+- Seen: 2026-11-13 (`timeline/editing-keys`)
+- What happened: the strip's key drag set the selection to the keys' new frames in the same frame it sent the move, but the app applies the strip's actions after the strip draws. For that frame the selection named frames the keys weren't on yet, so selected keys drew amber, and a slow drag blinked. The Xvfb check took screenshots only after the drag settled, so it missed it; the user reported it. Fixed by taking up the new selection on the next frame. To catch this kind of bug, take screenshots in the middle of a gesture, right after each pointer step.
+- Status: open

@@ -148,6 +148,8 @@ pub struct Strip {
     /// The layer selection the strip last saw or made: when it changes
     /// elsewhere (the layer list), the key selection goes.
     seen_selected: Option<LayerId>,
+    /// The selection after a drag step, taken up on the next frame.
+    moved_selection: Option<Selection>,
 }
 
 /// What's under the pointer on the rows.
@@ -268,6 +270,10 @@ impl Strip {
         // TODO(timeline): scroll the rows vertically once there are many.
         self.expanded
             .retain(|id| project.layer(*id).is_some_and(|l| !l.keyframes.is_empty()));
+        // A drag step's selection, now that the app has moved its keys.
+        if let Some(keys) = self.moved_selection.take() {
+            self.keys = keys;
+        }
         if self.key_drag.is_none() {
             if cx.selected != self.seen_selected {
                 self.keys.clear();
@@ -883,7 +889,10 @@ impl Strip {
                             keys: Some(new),
                         });
                     }
-                    self.keys = key_edit::shifted(&drag.base, delta);
+                    // The app moves the keys after this frame is drawn, so
+                    // the selection follows them on the next one; until
+                    // then it still names the keys where they're drawn.
+                    self.moved_selection = Some(key_edit::shifted(&drag.base, delta));
                 }
             } else if let (Some(b), Some(pos)) = (&self.boxing, pos) {
                 let mut sel = boxed(egui::Rect::from_two_pos(b.origin, pos));
