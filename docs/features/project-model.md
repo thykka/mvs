@@ -87,9 +87,10 @@ One plain-data project model that all other features read, saved as human-readab
   - `MoveLayer { id, to_index }`
   - `SetTiming { id, timing }`
   - `SetModulation { layer, path, Option<Modulator> }`
+  - `SetKeyframes { layer, path, Option<Vec<Key>> }`, and its inverse `RestoreKeyframes` (`keyframes.md`)
   - `SetProjectSetting { path, value }`
   - `Batch(Vec<Command>)`, all or nothing: if one command fails, the earlier ones are rolled back.
-- **A command that fails changes nothing** and returns an error. `SetParam` only sets paths that exist, and the result must still be a valid layer. Under `content.params` it may add a missing entry, and `null` removes one (back to the script's default). Timing and modulation have their own commands, and `SetProjectSetting` can't touch `layers` or `next_layer_id`.
+- **A command that fails changes nothing** and returns an error. `SetParam` only sets paths that exist, and the result must still be a valid layer. Under `content.params` it may add a missing entry, and `null` removes one (back to the script's default). Timing, modulation and keyframes have their own commands, and `SetProjectSetting` can't touch `layers` or `next_layer_id`.
 - **Coalescing:** the UI marks a gesture's start and end, for example a slider drag. All commands inside one gesture become a single undo step.
 - **Only project data is undoable.** Selection, playhead, preview scale and panel layout aren't.
 - A new command clears the redo stack. History is capped at 1000 steps.

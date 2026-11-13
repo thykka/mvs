@@ -174,6 +174,12 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Then: CLAUDE.md rule "In desktop sessions, run `git fetch`, `git rebase` and `git push` as separate plain commands…", approved by the user 2026-11-12.
 - 2026-11-13 (merging `modulation/keyframes`), a related slip: the agent gave the plain `git push` `allowed_domains` too, following the first paragraph's advice, which predates the exclusion. The tool refused it before running: `allowed_domains` only applies to sandboxed commands, and the excluded push isn't sandboxed. Only `git fetch` takes `allowed_domains`; a plain `git push` takes nothing extra.
 
+### environment: desktop sandbox hides the GPU from targeted GPU tests
+- Count: 1
+- Seen: 2026-11-13 (`modulation/keyframe-core`, macOS desktop session)
+- What happened: a targeted `cargo test -p mvs-render --test pipeline …` run in the Bash sandbox panicked with "metal found no adapters", as the pre-push hook did in the entry above. Re-run with the sandbox disabled (the user's permission flow allowed it this time), the same test found the GPU. That confirms the cause the entry above left unconfirmed: the sandbox hides Metal from wgpu. In desktop sessions, run the GPU integration tests (`mvs-render`, `mvs-export`) outside the sandbox; the unit tests (`--lib`) don't need it.
+- Status: open
+
 ### environment: desktop sandbox refuses writes to `.git/config`
 - Count: 4
 - Seen: 2026-11-12 (merging `docs/roadmap-post-mvp`, `docs/lessons-desktop-merge`, then `docs/lua-api-reference`); 2026-11-13 (creating `modulation/keyframes`)
