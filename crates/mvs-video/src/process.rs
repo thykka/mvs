@@ -22,6 +22,47 @@ pub fn command(program: &Path) -> Command {
     cmd
 }
 
+/// A command for background work, such as making a proxy: at below-normal
+/// priority, so the UI and the decoder the preview is showing get the CPU
+/// first. On Windows a process priority class; elsewhere through `nice`,
+/// when it's on PATH.
+pub fn background_command(program: &Path) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = Command::new(program);
+        // CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS.
+        cmd.creation_flags(0x0800_0000 | 0x0000_4000);
+        cmd
+    }
+    #[cfg(not(windows))]
+    {
+        match find_on_path("nice") {
+            Some(nice) => {
+                let mut cmd = Command::new(nice);
+                cmd.args(["-n", "10"]).arg(program);
+                cmd
+            }
+            None => Command::new(program),
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn find_on_path(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|p| p.is_file())
+}
+
+/// How many threads background work may use: half the cores, at least one,
+/// so playback keeps the rest.
+pub fn background_threads() -> usize {
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+    (cores / 2).max(1)
+}
+
 /// ffprobe next to `ffmpeg`: `ffprobe` on PATH for a bare `ffmpeg`, else
 /// the file beside it, with the same extension (`ffprobe.exe`).
 pub fn ffprobe_for(ffmpeg: &Path) -> PathBuf {

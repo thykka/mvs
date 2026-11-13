@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use crate::decoder::rgba_filter;
 use crate::probe::{ColorTags, VideoInfo};
-use crate::process::{StderrTail, command};
+use crate::process::{StderrTail, background_command, background_threads};
 use crate::{VideoFrame, VideoSource};
 
 const MAGIC: &[u8; 8] = b"MVSPRXY1";
@@ -56,12 +56,15 @@ pub fn proxy_filter(color: &ColorTags, size: [u32; 2]) -> String {
 }
 
 /// The ffmpeg arguments that decode the whole source once, at the proxy
-/// size, into JPEG frames (quality about 85) on stdout.
-pub fn proxy_args(info: &VideoInfo, file: &str) -> Vec<String> {
+/// size, into JPEG frames (quality about 85) on stdout, with at most
+/// `threads` threads for decoding, filtering and encoding each.
+pub fn proxy_args(info: &VideoInfo, file: &str, threads: usize) -> Vec<String> {
     let size = proxy_size(info.width, info.height);
+    let threads = threads.max(1).to_string();
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin"]
         .map(String::from)
         .to_vec();
+    a.extend(["-threads".into(), threads.clone()]);
     a.extend(["-hwaccel", "auto", "-noautorotate", "-i"].map(String::from));
     a.push(file.into());
     a.extend(
@@ -76,8 +79,11 @@ pub fn proxy_args(info: &VideoInfo, file: &str) -> Vec<String> {
         ]
         .map(String::from),
     );
+    a.extend(["-filter_threads".into(), threads.clone()]);
     a.extend(["-vf".into(), proxy_filter(&info.color, size)]);
-    a.extend(["-c:v", "mjpeg", "-q:v", "3", "-f", "image2pipe", "-"].map(String::from));
+    a.extend(["-c:v", "mjpeg", "-q:v", "3", "-threads"].map(String::from));
+    a.push(threads);
+    a.extend(["-f", "image2pipe", "-"].map(String::from));
     a
 }
 
@@ -215,8 +221,14 @@ fn write_proxy(
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
     let mut writer = ProxyWriter::create(out, proxy_size(info.width, info.height))?;
-    let mut child = command(ffmpeg)
-        .args(proxy_args(info, &file.to_string_lossy()))
+    // In the background: playing the preview while a proxy is made must
+    // stay smooth (it took most of the CPU at normal priority).
+    let mut child = background_command(ffmpeg)
+        .args(proxy_args(
+            info,
+            &file.to_string_lossy(),
+            background_threads(),
+        ))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -406,6 +418,29 @@ mod tests {
         assert_eq!(proxy_size(1920, 1080), [960, 540]);
         assert_eq!(proxy_size(1278, 718), [638, 358]);
         assert_eq!(proxy_size(2, 1), [2, 2]);
+    }
+
+    #[test]
+    fn proxy_jobs_cap_their_threads() {
+        let info = crate::probe::parse(
+            r#"{"packets": [{"pts_time": "0"}], "streams": [{"width": 64, "height": 36}]}"#,
+        )
+        .unwrap();
+        let a = proxy_args(&info, "a.mp4", 3);
+        let input = a.iter().position(|x| x == "-i").unwrap();
+        let at = |flag: &str| {
+            a.iter()
+                .enumerate()
+                .filter(|(_, x)| *x == flag)
+                .map(|(i, _)| (i, a[i + 1].as_str()))
+                .collect::<Vec<_>>()
+        };
+        let threads = at("-threads");
+        assert_eq!(threads.len(), 2, "the decoder's and the encoder's");
+        assert!(threads[0].0 < input && threads[1].0 > input);
+        assert!(threads.iter().all(|(_, n)| *n == "3"));
+        assert_eq!(at("-filter_threads")[0].1, "3");
+        assert!(proxy_args(&info, "a.mp4", 0).contains(&"1".to_string()));
     }
 
     #[test]
