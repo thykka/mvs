@@ -16,7 +16,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-1. MVP implementation in ROADMAP order: keyframes are done, so next is the Add… menu (`ui`), then video clip layers (`video`) and the clip editing in the strip (`timeline`), all in `features/video-layer.md`.
+1. MVP implementation in ROADMAP order: the Add… menu is done, so next are video clip layers (`video`) and the clip editing in the strip (`timeline`), all in `features/video-layer.md`.
 2. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, the layer panel's width and split, and the loop scrub toggle and length) and the unsaved-changes prompt on close (also before Open replaces a dirty project).
 
 ## Known issues

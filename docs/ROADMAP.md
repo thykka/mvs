@@ -47,7 +47,7 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `modulation`: keyed LFO and random `rate`: the phase integral with log-space interpolation, its seek-equivalence test, and the rate key button in the mod editor ([spec](features/keyframes.md#evaluation))
 - [x] `timeline`: key rows in the strip: the layer expander, a row per keyed path, diamonds and value lines. Drawing only ([spec](features/keyframes.md#timeline-strip))
 - [x] `timeline`: editing keys in the strip: select, box select, drag with snapping, replace on collision, Delete, double-click and the ease menu. Dragging key values goes to the graph editor ([spec](features/keyframes.md#timeline-strip))
-- [ ] `ui`: one **Add…** button with a layer type menu (Image…, Video…, Text, Script…) instead of a button per type ([spec](features/layer-list-inspector.md#1-layer-list))
+- [x] `ui`: one **Add…** button with a layer type menu (Image…, Video…, Text, Script…) instead of a button per type ([spec](features/layer-list-inspector.md#1-layer-list))
 - [ ] `video`: Video clip layers: `source_in`, frame mapping by pts, decoding through ffmpeg with hardware decoding, and background proxies for the preview ([spec](features/video-layer.md))
 - [ ] `timeline`: body drag for every layer type, moving its keys (Shift: without them); left-edge trim that keeps a clip's picture in place; split for video layers ([spec](features/video-layer.md#timeline-trim-move-and-split))
 - [ ] `docs`: Document the implemented features in README.md, with sections on keyboard shortcuts and command-line arguments
