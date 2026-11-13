@@ -8,7 +8,11 @@
 //! - On the waveform: press to seek, drag to scrub; Shift-drag fine-tunes
 //!   from the playhead. The app decides what each move plays.
 //! - On a layer row: click a bar to select it; drag its in or out edge to
-//!   set the timing, snapped to frames, or to beats with Ctrl.
+//!   set the timing, snapped to frames, or to beats with Ctrl. A video
+//!   clip's in edge trims it, keeping its picture in place
+//!   (`features/video-layer.md` → Timeline). Drag the bar's body to move
+//!   the layer with its keys, snapped the same way; Shift moves it without
+//!   them.
 //! - A layer with keys gets an expander at the row's left end. Collapsed,
 //!   the row shows a diamond on every frame with a key; expanded, a row per
 //!   keyed path follows with its diamonds and value line
@@ -28,7 +32,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use eframe::egui;
 use mvs_audio::peaks::PeakOverview;
 use mvs_core::modulation::keyframes::{Ease, Key, KeyValue, key_frame};
-use mvs_core::project::{Layer, LayerId, Project};
+use mvs_core::project::{Content, Layer, LayerId, Project};
 use mvs_core::time::{Timing, frame_at, frame_time};
 
 use crate::inspector::option_label;
@@ -37,8 +41,8 @@ use crate::key_rows::{self, KEY_AMBER, Row, Track};
 use crate::position::drag_time;
 use crate::time_field::Grid;
 use crate::timeline::{
-    Edge, LineKind, View, drag_edge, edge_at, grid_lines, nearest_beat_time, nearest_frame_time,
-    snap_edge,
+    Edge, LineKind, View, body_delta, drag_edge, edge_at, grid_lines, moved_timing,
+    nearest_beat_time, nearest_frame_time, snap_edge,
 };
 
 const WAVE_HEIGHT: f32 = 64.0;
@@ -89,11 +93,18 @@ pub enum StripAction {
     /// The button that moved the playhead was released.
     Released,
     Select(LayerId),
-    /// An in/out or key drag, or an edit of several key lists, starts or
-    /// ends: one undo step in between.
+    /// An in/out, body or key drag, or an edit of several key lists, starts
+    /// or ends: one undo step in between.
     BeginGesture,
     EndGesture,
     Timing(LayerId, Timing),
+    /// A video clip's in edge was trimmed: its timing with the `source_in`
+    /// that keeps the picture in place.
+    Trim {
+        layer: LayerId,
+        timing: Timing,
+        source_in: f64,
+    },
     /// A path's new key list; `None` removes its keys.
     Keys {
         layer: LayerId,
@@ -117,6 +128,28 @@ struct KeyDrag {
     delta: i64,
 }
 
+/// A drag of a layer bar's body.
+struct BodyDrag {
+    layer: LayerId,
+    origin_x: f32,
+    /// The layer's timing and key lists before the drag: every step moves
+    /// them from here.
+    timing: Timing,
+    keys: BTreeMap<String, Vec<Key>>,
+    /// The key selection before the drag.
+    base: Selection,
+    /// The move sent last: frames, and whether the keys went along.
+    sent: (i64, bool),
+}
+
+/// An in or out edge drag.
+struct EdgeDrag {
+    layer: LayerId,
+    edge: Edge,
+    /// A video clip's timing and `source_in` before an in-edge trim.
+    trim: Option<(Timing, f64)>,
+}
+
 /// A box selection in progress.
 struct BoxSelect {
     origin: egui::Pos2,
@@ -138,7 +171,8 @@ pub struct Strip {
     /// width and the project length.
     view: Option<View>,
     scrub: Option<Scrub>,
-    edge: Option<(LayerId, Edge)>,
+    edge: Option<EdgeDrag>,
+    body: Option<BodyDrag>,
     panning: bool,
     last_playhead: Option<f64>,
     /// Layers whose key rows show.
@@ -276,7 +310,7 @@ impl Strip {
         if let Some(keys) = self.moved_selection.take() {
             self.keys = keys;
         }
-        if self.key_drag.is_none() {
+        if self.key_drag.is_none() && self.body.is_none() {
             if cx.selected != self.seen_selected {
                 self.keys.clear();
             }
@@ -600,7 +634,12 @@ impl Strip {
                 egui::FontId::proportional(10.0),
                 text_color,
             );
-        let grabbed = self.edge.or(hovered_edge).filter(|(id, _)| *id == layer.id);
+        let grabbed = self
+            .edge
+            .as_ref()
+            .map(|e| (e.layer, e.edge))
+            .or(hovered_edge)
+            .filter(|(id, _)| *id == layer.id);
         if let Some((_, edge)) = grabbed {
             let x = match edge {
                 Edge::In => bar.left(),
@@ -803,9 +842,9 @@ impl Strip {
         };
         if self.edge.is_some() || hovered_edge.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-        } else if self.key_drag.is_some() {
+        } else if self.key_drag.is_some() || self.body.is_some() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        } else if let Some(Hit::Key { .. }) = hovered {
+        } else if let Some(Hit::Key { .. } | Hit::Bar(_)) = hovered {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
         } else if let Some(Hit::Expander(_)) = hovered {
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -815,9 +854,31 @@ impl Strip {
             let origin = ui.input(|i| i.pointer.press_origin());
             match origin.and_then(hit) {
                 Some(Hit::Edge(id, edge)) => {
-                    self.edge = Some((id, edge));
+                    let trim = project.layer(id).and_then(|l| match (&l.content, edge) {
+                        (Content::Video(v), Edge::In) => Some((l.timing.clone(), v.source_in)),
+                        _ => None,
+                    });
+                    self.edge = Some(EdgeDrag {
+                        layer: id,
+                        edge,
+                        trim,
+                    });
                     self.select(id, actions);
                     actions.push(StripAction::BeginGesture);
+                }
+                Some(Hit::Bar(id)) => {
+                    if let Some(layer) = project.layer(id) {
+                        self.body = Some(BodyDrag {
+                            layer: id,
+                            origin_x: origin.map_or(0.0, |p| p.x),
+                            timing: layer.timing.clone(),
+                            keys: layer.keyframes.clone().into_iter().collect(),
+                            base: self.keys.clone(),
+                            sent: (0, true),
+                        });
+                        self.select(id, actions);
+                        actions.push(StripAction::BeginGesture);
+                    }
                 }
                 Some(Hit::Key { layer, refs, frame }) => {
                     if !refs.iter().all(|r| self.keys.contains(r)) {
@@ -860,7 +921,13 @@ impl Strip {
         if resp.dragged_by(egui::PointerButton::Primary) {
             let beat_snap = ui.input(|i| i.modifiers.command);
             let pos = resp.interact_pointer_pos();
-            if let Some((id, edge)) = self.edge {
+            if let Some(EdgeDrag {
+                layer: id,
+                edge,
+                trim,
+            }) = &self.edge
+            {
+                let (id, edge) = (*id, *edge);
                 if let (Some(layer), Some(pos)) = (project.layer(id), pos) {
                     let t = view.t_at(pos.x - left).clamp(0.0, end);
                     let tolerance = f64::from(EDGE_GRAB_PX) * view.secs_per_px;
@@ -872,9 +939,50 @@ impl Strip {
                         }
                     });
                     let timing = drag_edge(&layer.timing, edge, t, end);
-                    if timing != layer.timing {
+                    if let (Some((t0, s0)), Content::Video(v)) = (trim, &layer.content) {
+                        let (timing, source_in) = mvs_core::video::trim_in(t0, *s0, timing.in_);
+                        if timing != layer.timing || source_in != v.source_in {
+                            actions.push(StripAction::Trim {
+                                layer: id,
+                                timing,
+                                source_in,
+                            });
+                        }
+                    } else if timing != layer.timing {
                         actions.push(StripAction::Timing(id, timing));
                     }
+                }
+            } else if let (Some(drag), Some(pos)) = (&mut self.body, pos) {
+                let t = drag.timing.in_ + f64::from(pos.x - drag.origin_x) * view.secs_per_px;
+                let target = if beat_snap {
+                    nearest_beat_time(t, grid)
+                } else {
+                    nearest_frame_time(t, fps)
+                };
+                let delta = body_delta(drag.timing.in_, target, fps, end);
+                let with_keys = !shift;
+                if (delta, with_keys) != drag.sent {
+                    drag.sent = (delta, with_keys);
+                    let timing = moved_timing(&drag.timing, delta, fps);
+                    actions.push(StripAction::Timing(drag.layer, timing));
+                    let delta = if with_keys { delta } else { 0 };
+                    for (path, keys) in &drag.keys {
+                        actions.push(StripAction::Keys {
+                            layer: drag.layer,
+                            path: path.clone(),
+                            keys: Some(key_edit::all_moved(keys, project, delta)),
+                        });
+                    }
+                    // The layer's selected keys follow, as for a key drag.
+                    self.moved_selection = Some(
+                        drag.base
+                            .iter()
+                            .map(|r| KeyRef {
+                                frame: r.frame + if r.layer == drag.layer { delta } else { 0 },
+                                ..r.clone()
+                            })
+                            .collect(),
+                    );
                 }
             } else if let (Some(drag), Some(pos)) = (&mut self.key_drag, pos) {
                 let fps_f = f64::from(fps);
@@ -914,7 +1022,9 @@ impl Strip {
             }
         }
         if resp.drag_stopped() {
-            if self.edge.take().is_some() || self.key_drag.take().is_some() {
+            let edge = self.edge.take().is_some();
+            let body = self.body.take().is_some();
+            if edge || body || self.key_drag.take().is_some() {
                 actions.push(StripAction::EndGesture);
             }
             self.boxing = None;

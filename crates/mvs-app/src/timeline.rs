@@ -263,6 +263,39 @@ pub fn drag_edge(timing: &Timing, edge: Edge, t: f64, end: f64) -> Timing {
     new
 }
 
+/// A body drag: how many frames a layer whose in point is `in_` moves when
+/// its in point is dragged to `target` (already snapped). In stays in
+/// `[0, end]`, or where it is when it's already past the end.
+pub fn body_delta(in_: f64, target: f64, fps: u32, end: f64) -> i64 {
+    let fps = f64::from(fps.max(1));
+    let delta = ((target - in_) * fps).round() as i64;
+    let min = -((in_ * fps + 1e-6).floor().max(0.0) as i64);
+    let max = ((end - in_) * fps + 1e-6).floor().max(0.0) as i64;
+    delta.clamp(min, max)
+}
+
+/// `t` moved by `delta` frames. A time on a frame lands exactly on the
+/// frame `delta` later, as [`frame_time`] gives it.
+fn shift_time(t: f64, delta: i64, fps: u32) -> f64 {
+    let fps = f64::from(fps.max(1));
+    let f = t * fps;
+    if (f - f.round()).abs() < 1e-6 {
+        (f.round() + delta as f64) / fps
+    } else {
+        t + delta as f64 / fps
+    }
+}
+
+/// `timing` moved by `delta` frames: in and out together, fades kept. An
+/// out at the project end (`None`) stays there.
+pub fn moved_timing(timing: &Timing, delta: i64, fps: u32) -> Timing {
+    Timing {
+        in_: shift_time(timing.in_, delta, fps).max(0.0),
+        out: timing.out.map(|o| shift_time(o, delta, fps)),
+        ..timing.clone()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -507,5 +540,45 @@ mod tests {
             ..t.clone()
         };
         assert_eq!(drag_edge(&faded, Edge::In, 3.0, 10.0).fade_in, 1.0);
+    }
+
+    #[test]
+    fn body_drags_move_by_whole_frames_inside_the_project() {
+        let fps = 30;
+        let f = |n: u64| frame_time(n, fps);
+        assert_eq!(body_delta(f(30), f(45), fps, 10.0), 15);
+        assert_eq!(body_delta(f(30), f(20), fps, 10.0), -10);
+        // In stops at 0 and at the end.
+        assert_eq!(body_delta(f(30), 0.0, fps, 10.0), -30);
+        assert_eq!(body_delta(f(30), f(1), fps, 10.0), -29);
+        assert_eq!(body_delta(f(30), 20.0, fps, 10.0), 270);
+        // Already past the end: it can come back, but goes no further.
+        assert_eq!(body_delta(12.0, 13.0, fps, 10.0), 0);
+        assert_eq!(body_delta(12.0, 11.0, fps, 10.0), -30);
+    }
+
+    #[test]
+    fn moved_timing_keeps_frames_exact_and_a_null_out() {
+        let fps = 30;
+        let f = |n: u64| frame_time(n, fps);
+        let t = Timing {
+            in_: f(7),
+            out: Some(f(100)),
+            fade_in: 0.5,
+            fade_out: 0.25,
+        };
+        let m = moved_timing(&t, 13, fps);
+        assert_eq!(m.in_, f(20));
+        assert_eq!(m.out, Some(f(113)));
+        assert_eq!((m.fade_in, m.fade_out), (0.5, 0.25));
+        let open = Timing {
+            in_: f(7),
+            ..Timing::default()
+        };
+        let m = moved_timing(&open, -7, fps);
+        assert_eq!((m.in_, m.out), (0.0, None));
+        // Off the frame grid, the offset is kept.
+        let m = moved_timing(&Timing { in_: 0.01, ..open }, 3, fps);
+        assert!(close(m.in_, 0.11));
     }
 }

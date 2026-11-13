@@ -43,6 +43,8 @@ pub enum Edit {
     Randomize,
     /// Picks a new file for the layer's media (`content.path`).
     Replace,
+    /// Splits the video layer at the playhead.
+    Split,
     /// Sets the layer's timing (`Command::SetTiming`).
     Timing(Timing),
     /// Sets (`Some`) or removes (`None`) the modulator of a parameter path
@@ -412,6 +414,7 @@ impl Fields<'_> {
             }
             if let Content::Video(v) = &layer.content {
                 f.source_in_row(ui, v.source_in);
+                f.split_row(ui, &layer.timing, v.source_in);
             }
         });
         self.section(ui, "Compositing", false, |f, ui| {
@@ -1090,6 +1093,24 @@ impl Fields<'_> {
                 "The clip starts {source_in:.3} s into its file. Trimming its left edge \
                  changes it."
             ));
+        });
+    }
+
+    /// Split, enabled while the playhead is inside the clip, at least a
+    /// frame from either edge.
+    fn split_row(&mut self, ui: &mut egui::Ui, timing: &Timing, source_in: f64) {
+        let (t, fps) = (self.time.playhead, self.time.grid.fps);
+        let can = mvs_core::video::split(timing, source_in, t, fps).is_some();
+        self.row(ui, "", None, |f, ui| {
+            let resp = ui
+                .add_enabled(can, egui::Button::new("Split"))
+                .on_hover_text("Split the clip at the playhead (S)")
+                .on_disabled_hover_text(
+                    "Put the playhead inside the clip, at least a frame from either edge",
+                );
+            if resp.clicked() {
+                f.edits.push(Edit::Split);
+            }
         });
     }
 

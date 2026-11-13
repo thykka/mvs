@@ -64,6 +64,47 @@ pub fn replaced(timing: &Timing, source_in: f64, duration: f64) -> (Timing, f64)
     clamp(timing, source_in, duration)
 }
 
+/// A clip with its in point trimmed to `in_`, keeping the picture where it
+/// is in time: `source_in` moves by as much as `in`. `in` stops at the
+/// source start, at 0 and at `out`. `timing` and `source_in` are the clip's
+/// before the trim.
+pub fn trim_in(timing: &Timing, source_in: f64, in_: f64) -> (Timing, f64) {
+    let source_start = timing.in_ - source_in.max(0.0);
+    let out = timing.out.unwrap_or(f64::INFINITY);
+    let in_ = in_.max(source_start).max(0.0).min(out);
+    let source_in = (source_in + (in_ - timing.in_)).max(0.0);
+    let timing = Timing {
+        in_,
+        ..timing.clone()
+    };
+    (timing, source_in)
+}
+
+/// The two halves of a clip split at project time `t`: the original's
+/// timing (`in…t`, no fade-out) and the copy's timing (`t…out`, no fade-in)
+/// with its `source_in`. `None` unless `t` is at least one frame from both
+/// edges, or when the clip has no out.
+pub fn split(timing: &Timing, source_in: f64, t: f64, fps: u32) -> Option<(Timing, Timing, f64)> {
+    let out = timing.out?;
+    let frame = 1.0 / f64::from(fps.max(1));
+    // Frame times are products like `n / fps`: allow for their rounding.
+    let eps = 1e-9;
+    if t < timing.in_ + frame - eps || t > out - frame + eps {
+        return None;
+    }
+    let first = Timing {
+        out: Some(t),
+        fade_out: 0.0,
+        ..timing.clone()
+    };
+    let second = Timing {
+        in_: t,
+        fade_in: 0.0,
+        ..timing.clone()
+    };
+    Some((first, second, source_in + (t - timing.in_)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -137,6 +178,77 @@ mod tests {
         };
         let (t, _) = clamp(&faded, 0.0, 10.0);
         assert_eq!((t.fade_in, t.fade_out), (1.0, 2.0));
+    }
+
+    #[test]
+    fn trimming_the_in_point_keeps_the_picture() {
+        // A clip at 4…10 s showing its source from 1 s.
+        let t = timing(4.0, Some(10.0));
+        let (n, s) = trim_in(&t, 1.0, 6.0);
+        assert_eq!((n.in_, n.out, s), (6.0, Some(10.0), 3.0));
+        // The source time at any project time inside both is unchanged.
+        let v = |s| VideoContent {
+            source_in: s,
+            ..VideoContent::default()
+        };
+        assert_eq!(source_time(&v(1.0), &t, 7.5), source_time(&v(s), &n, 7.5));
+        // Left: stops at the source start.
+        let (n, s) = trim_in(&t, 1.0, 0.5);
+        assert_eq!((n.in_, s), (3.0, 0.0));
+        // And at 0, before the source start.
+        let (n, s) = trim_in(&timing(1.0, Some(5.0)), 3.0, 0.0);
+        assert_eq!((n.in_, s), (0.0, 2.0));
+        // Right: stops at out.
+        let (n, s) = trim_in(&t, 1.0, 12.0);
+        assert_eq!((n.in_, s), (10.0, 7.0));
+        // Fades stay.
+        let faded = Timing {
+            fade_in: 0.5,
+            ..t.clone()
+        };
+        assert_eq!(trim_in(&faded, 1.0, 6.0).0.fade_in, 0.5);
+    }
+
+    #[test]
+    fn splitting_a_clip() {
+        let t = Timing {
+            fade_in: 1.0,
+            fade_out: 2.0,
+            ..timing(2.0, Some(8.0))
+        };
+        let (a, b, s) = split(&t, 0.5, 5.0, 10).unwrap();
+        assert_eq!(
+            a,
+            Timing {
+                in_: 2.0,
+                out: Some(5.0),
+                fade_in: 1.0,
+                fade_out: 0.0
+            }
+        );
+        assert_eq!(
+            b,
+            Timing {
+                in_: 5.0,
+                out: Some(8.0),
+                fade_in: 0.0,
+                fade_out: 2.0
+            }
+        );
+        assert_eq!(s, 3.5);
+        // At least one frame from either edge, with frame times' rounding.
+        let fps = 30;
+        let f = |n: u64| crate::time::frame_time(n, fps);
+        let t = timing(f(60), Some(f(90)));
+        assert!(split(&t, 0.0, f(60), fps).is_none());
+        assert!(split(&t, 0.0, f(61), fps).is_some());
+        assert!(split(&t, 0.0, f(89), fps).is_some());
+        assert!(split(&t, 0.0, f(90), fps).is_none());
+        assert!(split(&t, 0.0, f(30), fps).is_none());
+        assert!(split(&t, 0.0, f(95), fps).is_none());
+        // A one-frame clip can't split; nor one without an out.
+        assert!(split(&timing(f(1), Some(f(2))), 0.0, f(1), fps).is_none());
+        assert!(split(&timing(0.0, None), 0.0, 1.0, fps).is_none());
     }
 
     #[test]

@@ -520,6 +520,12 @@ impl App {
     /// to its source first (`features/video-layer.md` → Data model), with
     /// its `source_in` in the same step when that moves too.
     fn timing_command(&self, id: LayerId, timing: Timing) -> Command {
+        self.clip_command(id, timing, None)
+    }
+
+    /// [`Self::timing_command`] for a video clip given a new `source_in`
+    /// too (a trimmed in edge).
+    fn clip_command(&self, id: LayerId, timing: Timing, source_in: Option<f64>) -> Command {
         let project = self.doc.project();
         let Some(layer) = project.layer(id) else {
             return Command::SetTiming { id, timing };
@@ -527,15 +533,15 @@ impl App {
         let Content::Video(v) = &layer.content else {
             return Command::SetTiming { id, timing };
         };
-        let Some(info) = self.videos.info(&v.path) else {
-            // Not probed: keep the out it has rather than none.
-            let out = timing.out.or(layer.timing.out);
-            return Command::SetTiming {
-                id,
-                timing: Timing { out, ..timing },
-            };
+        let new_source_in = source_in.unwrap_or(v.source_in);
+        let (timing, source_in) = match self.videos.info(&v.path) {
+            Some(info) => mvs_core::video::clamp(&timing, new_source_in, info.duration),
+            None => {
+                // Not probed: keep the out it has rather than none.
+                let out = timing.out.or(layer.timing.out);
+                (Timing { out, ..timing }, new_source_in.max(0.0))
+            }
         };
-        let (timing, source_in) = mvs_core::video::clamp(&timing, v.source_in, info.duration);
         let set_timing = Command::SetTiming { id, timing };
         if source_in == v.source_in {
             return set_timing;
@@ -804,6 +810,9 @@ impl App {
             if pressed(Modifiers::COMMAND, Key::D) {
                 self.list_action(ListAction::Duplicate(id));
             }
+            if pressed(Modifiers::NONE, Key::S) {
+                self.split_selected();
+            }
             for (key, step) in [
                 (Key::ArrowUp, Move::Up),
                 (Key::ArrowDown, Move::Down),
@@ -904,6 +913,44 @@ impl App {
                 self.apply_layers(Command::MoveLayer { id, to_index });
             }
         }
+    }
+
+    /// S, or Split in the inspector: splits the selected video layer at the
+    /// playhead (`features/video-layer.md` → Timeline). The copy, with the
+    /// second half, goes directly above and becomes the selection. One undo
+    /// step.
+    fn split_selected(&mut self) {
+        let Some(id) = self.selected else {
+            return;
+        };
+        let t = frame_time(self.current_frame(), self.fps());
+        let project = self.doc.project();
+        let (Some(index), Some(layer)) = (project.layer_index(id), project.layer(id)) else {
+            return;
+        };
+        let Content::Video(v) = &layer.content else {
+            return;
+        };
+        let Some((first, second, source_in)) =
+            mvs_core::video::split(&layer.timing, v.source_in, t, self.fps())
+        else {
+            return;
+        };
+        let names = project.layers.iter().map(|l| l.name.as_str());
+        let mut copy = layer.clone();
+        copy.name = duplicate_name(names, &layer.name);
+        copy.timing = second;
+        if let Content::Video(v) = &mut copy.content {
+            v.source_in = source_in;
+        }
+        copy.id = self.doc.alloc_layer_id();
+        self.apply_layers(Command::Batch(vec![
+            Command::SetTiming { id, timing: first },
+            Command::AddLayer {
+                index: index + 1,
+                layer: Box::new(copy),
+            },
+        ]));
     }
 
     /// Ctrl+↑/↓ and Ctrl+PgUp/PgDn: moves the selected layer.
@@ -1184,6 +1231,10 @@ impl App {
                     self.replace_dialog();
                     continue;
                 }
+                Edit::Split => {
+                    self.split_selected();
+                    continue;
+                }
             };
             let Some(layer) = self.selected else {
                 continue;
@@ -1450,6 +1501,16 @@ impl App {
                 StripAction::Seek(n) => self.seek_frame(n),
                 StripAction::Timing(id, timing) => {
                     if let Err(e) = self.doc.apply(self.timing_command(id, timing)) {
+                        self.messages = vec![format!("Timing not changed: {e}")];
+                    }
+                }
+                StripAction::Trim {
+                    layer,
+                    timing,
+                    source_in,
+                } => {
+                    let cmd = self.clip_command(layer, timing, Some(source_in));
+                    if let Err(e) = self.doc.apply(cmd) {
                         self.messages = vec![format!("Timing not changed: {e}")];
                     }
                 }

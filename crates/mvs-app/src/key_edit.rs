@@ -102,6 +102,13 @@ pub fn moved(keys: &[Key], project: &Project, frames: &BTreeSet<i64>, delta: i64
     one_per_frame(out)
 }
 
+/// `keys` all moved by `delta` frames, as a moved layer's keys: every key's
+/// frame shifts by exactly `delta`.
+pub fn all_moved(keys: &[Key], project: &Project, delta: i64) -> Vec<Key> {
+    let frames = keys.iter().map(|k| key_frame(project, k.beat)).collect();
+    moved(keys, project, &frames, delta)
+}
+
 /// `keys` without those on `frames`; `None` once none are left.
 pub fn removed(keys: &[Key], project: &Project, frames: &BTreeSet<i64>) -> Option<Vec<Key>> {
     let left: Vec<Key> = keys
@@ -216,6 +223,27 @@ mod tests {
         assert_eq!(k.len(), 1);
         assert_eq!(k[0].value, KeyValue::Number(2.0));
         assert_eq!(key_frame(&p, k[0].beat), 10);
+    }
+
+    #[test]
+    fn a_moved_layers_keys_shift_by_exactly_the_same_frames() {
+        let mut p = project();
+        p.output.fps = 30;
+        p.tempo.bpm = 128.0;
+        p.tempo.first_beat = 0.37;
+        let keys = vec![num(-1.3, 0.0), num(0.0, 1.0), num(1.01, 2.0), num(7.5, 3.0)];
+        for delta in [-41, -1, 1, 17, 300] {
+            let k = all_moved(&keys, &p, delta);
+            assert_eq!(k.len(), keys.len());
+            for (old, new) in keys.iter().zip(&k) {
+                assert_eq!(
+                    key_frame(&p, new.beat),
+                    key_frame(&p, old.beat) + delta,
+                    "{delta}"
+                );
+                assert_eq!(new.value, old.value);
+            }
+        }
     }
 
     #[test]
