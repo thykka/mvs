@@ -38,6 +38,8 @@ use crate::layer_list::{
 use crate::media::{FontFiles, Media, ScriptFiles};
 use crate::position::{bar_beat, beat_step, timecode};
 use crate::preview::{Preview, letterbox};
+use crate::settings::{self, Settings};
+use crate::settings_ui::{SettingsAction, SettingsWindow};
 use crate::stats::{Profile, Stats, Stopwatch};
 use crate::strip::{Strip, StripAction, StripContext};
 use crate::tick::{CATCH_UP_CAP, plan_tick};
@@ -133,11 +135,12 @@ pub struct App {
     inspector: Inspector,
     families: Families,
     strip: Strip,
-    // TODO(ui): keep the loop toggle and length in app settings.
-    /// Whether holding the playhead repeats the audio there.
-    loop_scrub: bool,
-    /// The looping snippet's length in frames.
-    loop_frames: u32,
+    /// App settings (`settings.json`), not part of the project.
+    settings: Settings,
+    /// Where they're kept, if anywhere, and what was last written there.
+    settings_path: Option<PathBuf>,
+    settings_saved: Settings,
+    settings_window: SettingsWindow,
 
     /// The open file dialog, if any.
     dialogs: FileDialogs<Pick>,
@@ -166,12 +169,20 @@ enum Pick {
     /// The new file of this layer's image or script.
     Replace(LayerId),
     ExportTo,
+    Ffmpeg,
 }
 
 impl App {
     /// Opens `path` (a `.mvs.json` project or an audio file), or starts an
     /// empty project.
     pub fn new(cc: &eframe::CreationContext, path: Option<PathBuf>) -> Self {
+        let settings_path = settings::settings_path();
+        let (settings, warning) = settings_path
+            .as_deref()
+            .map_or((Settings::default(), None), settings::load);
+        let ffmpeg = settings.ffmpeg_command();
+        let mut videos = VideoFiles::new(Some(cc.egui_ctx.clone()));
+        videos.set_ffmpeg(&ffmpeg);
         let mut app = Self {
             doc: Document::new(Project::default()),
             project_path: None,
@@ -188,9 +199,9 @@ impl App {
             images: ImageCache::default(),
             fonts: FontFiles::default(),
             scripts: ScriptFiles::new(Some(cc.egui_ctx.clone())),
-            videos: VideoFiles::new(Some(cc.egui_ctx.clone())),
+            videos,
             pending_video: None,
-            export: ExportUi::new(),
+            export: ExportUi::new(&ffmpeg),
             scale: PreviewScale::default(),
             pending_seek: None,
             shown: None,
@@ -204,11 +215,13 @@ impl App {
             inspector: Inspector::default(),
             families: Families::scan(),
             strip: Strip::default(),
-            loop_scrub: true,
-            loop_frames: 2,
+            settings_saved: settings.clone(),
+            settings,
+            settings_path,
+            settings_window: SettingsWindow::default(),
             dialogs: FileDialogs::default(),
             unsaved: UnsavedPrompt::default(),
-            messages: Vec::new(),
+            messages: warning.into_iter().collect(),
             title: String::new(),
         };
         if app.preview.is_none() {
@@ -1009,6 +1022,7 @@ impl App {
                 }
             }
             Pick::ExportTo => self.export.set_output(&path),
+            Pick::Ffmpeg => self.set_ffmpeg(Some(path)),
         }
     }
 
@@ -1133,13 +1147,13 @@ impl App {
             self.inspector_edits(edits);
             return;
         }
-        // TODO(ui): keep the split in app settings.
         let max = (ui.available_height() - 120.0).max(80.0);
-        egui::Panel::top("layer_list")
+        let list = egui::Panel::top("layer_list")
             .resizable(true)
-            .default_size(240.0)
+            .default_size(self.settings.layer_list_height)
             .size_range(80.0..=max)
             .show(ui, |ui| show_list(self, ui));
+        self.settings.layer_list_height = list.response.rect.height();
         let time = self.time_context();
         let readings = self.readings();
         egui::CentralPanel::default().show(ui, |ui| {
@@ -1336,6 +1350,13 @@ impl App {
             {
                 self.open_export();
             }
+            if ui
+                .button("Settings…")
+                .on_hover_text("App settings, such as where ffmpeg is")
+                .clicked()
+            {
+                self.settings_window.open = true;
+            }
             let current = match (&self.project_path, &self.doc.project().audio) {
                 (Some(p), _) => p.display().to_string(),
                 (None, Some(a)) => self.base_dir.join(&a.path).display().to_string(),
@@ -1378,12 +1399,12 @@ impl App {
             ui.selectable_value(&mut scale, PreviewScale::Half, "½");
             ui.selectable_value(&mut scale, PreviewScale::Quarter, "¼");
             ui.separator();
-            ui.checkbox(&mut self.loop_scrub, "Loop scrub").on_hover_text(
+            ui.checkbox(&mut self.settings.loop_scrub, "Loop scrub").on_hover_text(
                 "While the mouse button is held on the timeline, repeat the audio at the playhead",
             );
-            if self.loop_scrub {
+            if self.settings.loop_scrub {
                 ui.add(
-                    egui::DragValue::new(&mut self.loop_frames)
+                    egui::DragValue::new(&mut self.settings.loop_frames)
                         .range(1..=30)
                         .suffix(" fr"),
                 )
@@ -1499,7 +1520,7 @@ impl App {
         for action in actions {
             match action {
                 StripAction::Playhead { t, first } => {
-                    if self.loop_scrub && !self.is_playing() && self.loop_at(t) {
+                    if self.settings.loop_scrub && !self.is_playing() && self.loop_at(t) {
                         continue;
                     }
                     // A Shift press starts at the playhead: nothing to seek.
@@ -1548,7 +1569,7 @@ impl App {
             return false;
         };
         let t = t.clamp(0.0, self.project_end());
-        let len = f64::from(self.loop_frames.max(1)) / f64::from(self.fps());
+        let len = f64::from(self.settings.loop_frames.max(1)) / f64::from(self.fps());
         let start = self.doc.project().audio_time(t);
         out.loop_snippet(
             t,
@@ -1648,6 +1669,53 @@ impl App {
 
     /// The profile window: the last second's timings and video work, and
     /// each video layer's state, with Copy to paste them somewhere.
+    fn settings_ui(&mut self, ctx: &egui::Context) {
+        let detected = self.export.detected().cloned();
+        let actions = self
+            .settings_window
+            .show(ctx, &self.settings, detected.as_ref());
+        for action in actions {
+            match action {
+                SettingsAction::BrowseFfmpeg => {
+                    let dialog = rfd::AsyncFileDialog::new().set_title("Where is ffmpeg?");
+                    let dialog = if cfg!(windows) {
+                        dialog.add_filter("ffmpeg", &["exe"])
+                    } else {
+                        dialog
+                    };
+                    self.dialogs.request(Pick::Ffmpeg, dialog, Mode::Open);
+                }
+                SettingsAction::SetFfmpeg(path) => self.set_ffmpeg(path),
+            }
+        }
+    }
+
+    /// Uses `path` for ffmpeg from now on (`None`: the one on PATH), in
+    /// export and video layers.
+    fn set_ffmpeg(&mut self, path: Option<PathBuf>) {
+        if path == self.settings.ffmpeg {
+            return;
+        }
+        self.settings.ffmpeg = path;
+        let ffmpeg = self.settings.ffmpeg_command();
+        self.export.redetect(&ffmpeg);
+        self.videos.set_ffmpeg(&ffmpeg);
+    }
+
+    /// Writes the settings if they changed since the last write. A failed
+    /// write is reported once, until the next change.
+    fn save_settings(&mut self) {
+        if self.settings == self.settings_saved {
+            return;
+        }
+        if let Some(path) = &self.settings_path
+            && let Err(e) = settings::save(path, &self.settings)
+        {
+            self.messages.push(e);
+        }
+        self.settings_saved = self.settings.clone();
+    }
+
     /// A close request with unsaved changes is held until the prompt is
     /// answered.
     fn hold_close(&mut self, ctx: &egui::Context) {
@@ -1794,6 +1862,10 @@ impl App {
 }
 
 impl eframe::App for App {
+    fn on_exit(&mut self) {
+        self.save_settings();
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let pass = Stopwatch::start();
@@ -1826,12 +1898,12 @@ impl eframe::App for App {
             egui::Panel::bottom("transport").show(ui, |ui| self.transport(ui));
         }
         if started {
-            // TODO(ui): keep the width in app settings.
-            egui::Panel::right("layers")
+            let panel = egui::Panel::right("layers")
                 .resizable(true)
-                .default_size(360.0)
+                .default_size(self.settings.layer_panel_width)
                 .size_range(200.0..=600.0)
                 .show(ui, |ui| self.layer_panel(ui));
+            self.settings.layer_panel_width = panel.response.rect.width();
         }
         // Transport input (seeks, scale) is in; render the frame it shows.
         // The preview pauses while an export renders.
@@ -1843,6 +1915,7 @@ impl eframe::App for App {
             .show(ui, |ui| self.canvas(ui));
         self.export_ui(&ctx, frame.wgpu_render_state());
         self.profile_window(&ctx);
+        self.settings_ui(&ctx);
         self.unsaved_prompt(&ctx);
         // Outside the UI closures, with the window as the dialog's parent.
         self.dialogs.start(&ctx, frame);
@@ -1873,6 +1946,10 @@ impl eframe::App for App {
         if self.show_profile {
             // Fresh numbers while it's open.
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
+        // Not mid-drag: a panel resize would write every frame.
+        if !ctx.input(|i| i.pointer.any_down()) {
+            self.save_settings();
         }
         let ms = pass.ms();
         self.profile.add("UI pass", ms);

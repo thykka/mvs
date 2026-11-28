@@ -1618,6 +1618,7 @@ dependencies = [
  "mvs-video",
  "notify",
  "rfd",
+ "serde",
  "serde_json",
  "wgpu",
 ]

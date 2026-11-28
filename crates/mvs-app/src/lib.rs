@@ -16,6 +16,8 @@ pub mod layer_list;
 pub mod media;
 pub mod position;
 pub mod preview;
+pub mod settings;
+pub mod settings_ui;
 pub mod stats;
 pub mod strip;
 pub mod tick;

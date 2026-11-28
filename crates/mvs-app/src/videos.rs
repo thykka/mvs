@@ -36,9 +36,6 @@ use crate::stats::{Profile, Stopwatch};
 /// proxy frame, in seconds.
 pub const SETTLE: f64 = 0.25;
 
-/// ffmpeg, from PATH until app settings exist.
-const FFMPEG: &str = "ffmpeg";
-
 enum Probe {
     Running(Receiver<Result<VideoInfo, ProbeError>>),
     Ready(Arc<VideoInfo>),
@@ -81,11 +78,16 @@ struct Worker {
 }
 
 impl Worker {
-    fn spawn(file: PathBuf, info: Arc<VideoInfo>, ctx: Option<egui::Context>) -> Self {
+    fn spawn(
+        ffmpeg: PathBuf,
+        file: PathBuf,
+        info: Arc<VideoInfo>,
+        ctx: Option<egui::Context>,
+    ) -> Self {
         let (tx, requests) = channel::<usize>();
         let (results, rx) = channel();
         std::thread::spawn(move || {
-            let mut decoder = Original::new(Path::new(FFMPEG), &file, info);
+            let mut decoder = Original::new(&ffmpeg, &file, info);
             while let Ok(mut index) = requests.recv() {
                 while let Ok(newer) = requests.try_recv() {
                     index = newer;
@@ -130,6 +132,8 @@ struct Clip {
 
 pub struct VideoFiles {
     ctx: Option<egui::Context>,
+    /// The ffmpeg to run (from the app settings); ffprobe is next to it.
+    ffmpeg: PathBuf,
     /// Where proxies go; `None` turns them off (tests, or no cache folder).
     proxy_dir: Option<PathBuf>,
     base_dir: String,
@@ -169,6 +173,7 @@ impl VideoFiles {
         Self {
             proxy_dir: ctx.as_ref().and_then(|_| cache::proxy_dir()),
             ctx,
+            ffmpeg: PathBuf::from("ffmpeg"),
             base_dir: String::new(),
             sources: BTreeMap::new(),
             extra: BTreeSet::new(),
@@ -177,6 +182,17 @@ impl VideoFiles {
             version: 0,
             over_cap_noticed: false,
             work: RefCell::default(),
+        }
+    }
+
+    /// Uses `ffmpeg` from now on. A change starts every file over, so
+    /// files that failed for want of ffmpeg are tried again.
+    pub fn set_ffmpeg(&mut self, ffmpeg: &Path) {
+        if self.ffmpeg != ffmpeg {
+            self.ffmpeg = ffmpeg.to_path_buf();
+            self.sources.clear();
+            self.clips.clear();
+            self.version += 1;
         }
     }
 
@@ -220,8 +236,9 @@ impl VideoFiles {
     fn start_probe(&mut self, path: String) {
         let (tx, rx) = channel();
         let file = PathBuf::from(&path);
+        let ffprobe = ffprobe_for(&self.ffmpeg);
         std::thread::spawn(move || {
-            let _ = tx.send(probe(&ffprobe_for(Path::new(FFMPEG)), &file));
+            let _ = tx.send(probe(&ffprobe, &file));
         });
         let source = Source {
             probe: Probe::Running(rx),
@@ -275,7 +292,7 @@ impl VideoFiles {
             match &source.proxy {
                 Proxy::None => {
                     if let Some(dir) = &self.proxy_dir {
-                        source.proxy = start_proxy(dir, path, info, self.ctx.clone());
+                        source.proxy = start_proxy(&self.ffmpeg, dir, path, info, self.ctx.clone());
                     }
                 }
                 Proxy::Making(job) => {
@@ -309,6 +326,7 @@ impl VideoFiles {
             };
             let worker = clip.worker.get_or_insert_with(|| {
                 Worker::spawn(
+                    self.ffmpeg.clone(),
                     PathBuf::from(&clip.resolved),
                     info.clone(),
                     self.ctx.clone(),
@@ -566,6 +584,7 @@ fn proxy_path(dir: Option<&Path>, source: &str) -> PathBuf {
 
 /// Uses the proxy in `dir` if it's there, else starts making it.
 fn start_proxy(
+    ffmpeg: &Path,
     dir: &Path,
     source: &str,
     info: &Arc<VideoInfo>,
@@ -580,8 +599,9 @@ fn start_proxy(
     let (tx, rx) = channel();
     let (p, c, info) = (progress.clone(), cancel.clone(), info.clone());
     let file = PathBuf::from(source);
+    let ffmpeg = ffmpeg.to_path_buf();
     std::thread::spawn(move || {
-        let made = make_proxy(Path::new(FFMPEG), &file, &info, &path, &p, &c);
+        let made = make_proxy(&ffmpeg, &file, &info, &path, &p, &c);
         let _ = tx.send(made);
         if let Some(ctx) = ctx {
             ctx.request_repaint();

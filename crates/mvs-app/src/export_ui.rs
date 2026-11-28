@@ -80,6 +80,17 @@ enum Detection {
     Done(Result<Detected, String>),
 }
 
+impl Detection {
+    fn start(ffmpeg: &Path) -> Self {
+        let (tx, rx) = channel();
+        let ffmpeg = ffmpeg.to_path_buf();
+        std::thread::spawn(move || {
+            let _ = tx.send(detect(&ffmpeg));
+        });
+        Self::Pending(rx)
+    }
+}
+
 struct Dialog {
     output: String,
     encoder: Encoder,
@@ -116,25 +127,27 @@ pub struct ExportUi {
     result: Option<String>,
 }
 
-impl Default for ExportUi {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl ExportUi {
-    /// Starts looking for ffmpeg (on PATH) and NVENC in the background.
-    pub fn new() -> Self {
-        let (tx, rx) = channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(detect(Path::new("ffmpeg")));
-        });
+    /// Starts looking for `ffmpeg` (a path, or a name on PATH) and NVENC
+    /// in the background.
+    pub fn new(ffmpeg: &Path) -> Self {
         Self {
-            detection: Detection::Pending(rx),
+            detection: Detection::start(ffmpeg),
             dialog: None,
             running: None,
             result: None,
         }
+    }
+
+    /// Looks for ffmpeg again, after its path changed in the settings.
+    pub fn redetect(&mut self, ffmpeg: &Path) {
+        self.detection = Detection::start(ffmpeg);
+    }
+
+    /// What ffmpeg detection found: `None` while it runs.
+    pub fn detected(&mut self) -> Option<&Result<Detected, String>> {
+        self.poll_detection();
+        self.ffmpeg()
     }
 
     /// Whether the export UI is open, so the rest of the app takes no input.
@@ -185,15 +198,7 @@ impl ExportUi {
     }
 
     fn poll(&mut self) {
-        if let Detection::Pending(rx) = &self.detection {
-            match rx.try_recv() {
-                Ok(d) => self.detection = Detection::Done(d),
-                Err(TryRecvError::Empty) => {}
-                Err(TryRecvError::Disconnected) => {
-                    self.detection = Detection::Done(Err("ffmpeg detection stopped".into()))
-                }
-            }
-        }
+        self.poll_detection();
         let Some(run) = &self.running else {
             return;
         };
@@ -211,6 +216,18 @@ impl ExportUi {
             Err(e) => format!("Export failed.\n\n{e}"),
         });
         self.running = None;
+    }
+
+    fn poll_detection(&mut self) {
+        if let Detection::Pending(rx) = &self.detection {
+            match rx.try_recv() {
+                Ok(d) => self.detection = Detection::Done(d),
+                Err(TryRecvError::Empty) => {}
+                Err(TryRecvError::Disconnected) => {
+                    self.detection = Detection::Done(Err("ffmpeg detection stopped".into()))
+                }
+            }
+        }
     }
 
     /// Shows whichever part of the export UI is open.
@@ -294,7 +311,7 @@ impl ExportUi {
                 Some(Err(e)) => {
                     ui.colored_label(
                         ui.visuals().error_fg_color,
-                        format!("ffmpeg wasn't found on PATH ({e}). Install it with `winget install ffmpeg`."),
+                        format!("ffmpeg wasn't found ({e}). Install it with `winget install ffmpeg`, or set its path in Settings…"),
                     );
                 }
                 Some(Ok(d)) if !d.nvenc => {
