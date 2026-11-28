@@ -15,7 +15,7 @@ params = {
 
 -- assets must be loaded at the top level
 local img = load_image("sprites/ship.png")
-local fnt = load_font("Quanta Strike Mono")
+local fnt = load_font("Inter", {weight = 700})
 
 function init() end
 function update(dt) end
@@ -136,11 +136,10 @@ These work the same way in both modes, apart from the [pixel mode differences](#
 | `w, h = text(str, x, y, [col])` | Draw text with `(x, y)` at the top-left of the first line. `\n` breaks lines. Returns the size drawn. |
 | `w, h = text_size(str)` | The size `text` would draw, without drawing. Works anywhere: outside `draw()` it measures in the mode's default font. |
 
-- **Default fonts:** the pen starts at Inter 16 in vector mode, and Quanta Strike Mono 10 in pixel mode.
+- **Default fonts:** the pen starts at Inter 16 in vector mode, and Inter 12 in pixel mode.
 - **Layout:** the line height is 1.2 × the size. Text isn't wrapped. One call takes at most 100,000 bytes.
-- **Bundled fonts:** `load_font("Inter")` and `load_font("Quanta Strike Mono")` are bundled with mvs.
-  - **Quanta Strike Mono** is made of pixel "strikes", each crisp at one size: 6, 10, 12 (with bold), 14, 16, 18 and 20.
-  - **Other sizes** use the largest strike the size is a whole multiple of (24 is the 12 doubled), else the largest strike below it (8 draws as 6). So text can come out smaller than asked; `text` and `text_size` report what's drawn.
+- **Bundled font:** `load_font("Inter")` is bundled with mvs.
+- **Pixel mode hints text** so its strokes land on whole pixels. Sizes round to whole pixels, and every size draws at its own size. Below about 7 pixels, text is hard to read in any font.
 
 ### Images
 

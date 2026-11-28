@@ -80,7 +80,7 @@ Every one of these parameters can be modulated.
   - **Pixel mode** draws into a CPU framebuffer, PICO-8 style:
     - `pget`/`pset`, plus `peek`/`poke` by buffer index
     - an edge mode for out-of-range access: clip (default) or wrap. Out-of-range access is never an error.
-    - software-drawn primitives (`line`, `circfill`, `rectfill`, `image`…), and TTF text without smoothing, in a bundled pixel font (Quanta Strike Mono) by default
+    - software-drawn primitives (`line`, `circfill`, `rectfill`, `image`…), and TTF text without smoothing, hinted to the pixel grid
     - a per-layer resolution, scaled up with nearest or smooth filtering
     - an optional palette (indexed colors with palette swapping)
     - read access to the previous frame
