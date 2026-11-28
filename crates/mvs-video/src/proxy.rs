@@ -324,7 +324,9 @@ impl ProxyReader {
             return Err(fail(&"bad index"));
         }
         let index: Vec<IndexEntry> = table[8..]
-            .chunks_exact(ENTRY)
+            .as_chunks::<ENTRY>()
+            .0
+            .iter()
             .map(|c| IndexEntry {
                 pts: f64::from_le_bytes(c[0..8].try_into().unwrap_or_default()),
                 offset: u64_at(c, 8),
