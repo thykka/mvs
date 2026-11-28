@@ -42,6 +42,7 @@ use crate::stats::{Profile, Stats, Stopwatch};
 use crate::strip::{Strip, StripAction, StripContext};
 use crate::tick::{CATCH_UP_CAP, plan_tick};
 use crate::time_field::Grid;
+use crate::unsaved::{After, Choice, UnsavedPrompt};
 use crate::videos::VideoFiles;
 
 /// The file types Video… and a video layer's Replace… offer.
@@ -140,6 +141,8 @@ pub struct App {
 
     /// The open file dialog, if any.
     dialogs: FileDialogs<Pick>,
+    /// Asks before closing or Open drops unsaved changes.
+    unsaved: UnsavedPrompt,
 
     messages: Vec<String>,
     title: String,
@@ -204,6 +207,7 @@ impl App {
             loop_scrub: true,
             loop_frames: 2,
             dialogs: FileDialogs::default(),
+            unsaved: UnsavedPrompt::default(),
             messages: Vec::new(),
             title: String::new(),
         };
@@ -746,7 +750,11 @@ impl App {
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if ctx.egui_wants_keyboard_input() || self.export.is_modal() || self.dialogs.is_busy() {
+        if ctx.egui_wants_keyboard_input()
+            || self.export.is_modal()
+            || self.dialogs.is_busy()
+            || self.unsaved.is_open()
+        {
             return;
         }
         use egui::{Key, Modifiers};
@@ -1267,9 +1275,15 @@ impl App {
             .request(Pick::Replace(layer.id), dialog, Mode::Open);
     }
 
+    /// The project file's name, if it has one.
+    fn project_name(&self) -> Option<String> {
+        let path = self.project_path.as_ref()?;
+        path.file_name().map(|n| n.to_string_lossy().into_owned())
+    }
+
     fn update_title(&mut self, ctx: &egui::Context) {
-        let name = match (&self.project_path, &self.doc.project().audio) {
-            (Some(p), _) => p.file_name().map(|n| n.to_string_lossy().into_owned()),
+        let name = match (self.project_name(), &self.doc.project().audio) {
+            (Some(n), _) => Some(n),
             (None, Some(a)) => Some(format!("{} (unsaved)", a.path)),
             (None, None) => None,
         };
@@ -1284,8 +1298,17 @@ impl App {
         }
     }
 
-    /// Ctrl+O: picks a project or audio file with the OS file dialog.
+    /// Ctrl+O: picks a project or audio file with the OS file dialog,
+    /// asking first about unsaved changes.
     fn open_dialog(&mut self) {
+        if self.doc.is_dirty() {
+            self.unsaved.ask(After::Open);
+        } else {
+            self.show_open_dialog();
+        }
+    }
+
+    fn show_open_dialog(&mut self) {
         let dialog = self
             .dialog("Open a project or a song")
             .add_filter("Project or audio", &["json", "mp3", "flac"])
@@ -1625,6 +1648,34 @@ impl App {
 
     /// The profile window: the last second's timings and video work, and
     /// each video layer's state, with Copy to paste them somewhere.
+    /// A close request with unsaved changes is held until the prompt is
+    /// answered.
+    fn hold_close(&mut self, ctx: &egui::Context) {
+        let requested = ctx.input(|i| i.viewport().close_requested());
+        if requested && self.unsaved.stops_close(self.doc.is_dirty()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+        }
+    }
+
+    fn unsaved_prompt(&mut self, ctx: &egui::Context) {
+        let name = self.project_name();
+        let Some((after, choice)) = self.unsaved.show(ctx, name.as_deref()) else {
+            return;
+        };
+        // A failed save leaves the project dirty, and its message says why.
+        let saved = choice == Choice::Save && {
+            self.save();
+            !self.doc.is_dirty()
+        };
+        let go = self.unsaved.proceeds(after, choice, saved);
+        if go {
+            match after {
+                After::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                After::Open => self.show_open_dialog(),
+            }
+        }
+    }
+
     fn profile_window(&mut self, ctx: &egui::Context) {
         if !self.show_profile {
             return;
@@ -1757,6 +1808,7 @@ impl eframe::App for App {
             // An upper bound: the callback runs when wgpu next polls.
             self.profile.add("preview GPU done after", ms);
         }
+        self.hold_close(&ctx);
         self.poll_jobs();
         if let Some((pick, path)) = self.dialogs.poll() {
             self.picked(pick, path);
@@ -1791,6 +1843,7 @@ impl eframe::App for App {
             .show(ui, |ui| self.canvas(ui));
         self.export_ui(&ctx, frame.wgpu_render_state());
         self.profile_window(&ctx);
+        self.unsaved_prompt(&ctx);
         // Outside the UI closures, with the window as the dialog's parent.
         self.dialogs.start(&ctx, frame);
 
