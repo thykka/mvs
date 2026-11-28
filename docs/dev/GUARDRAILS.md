@@ -12,7 +12,7 @@ Planning a feature includes deciding which guardrails it needs, and those guardr
    - PreToolUse blocks git invocations that bypass the hooks (`--no-verify`, `commit -n`, setting `core.hooksPath`). It parses the command like a shell (`.claude/hooks/hook-bypass-guard.awk`) and checks only the arguments of commands that are git, so mentions in messages, heredoc bodies and patterns pass, and reading `core.hooksPath` is allowed. Its cases are in `hook-bypass-guard.test.sh`, which `cargo xtask check` runs (on Linux).
    - PostToolUse runs rustfmt after Rust files are edited: after Edit/Write on a `.rs` file, and after any Bash call while git sees a changed or new `.rs` file, since shell edits bypass the Edit/Write branch (`.claude/hooks/fmt-rust.sh`).
 3. **CI** runs Tier 0 and Tier 1 on every push.
-4. **Merge rule:** merge only green branches. This is honor-system, because branch protection isn't available on this private repo's plan.
+4. **Merges don't wait for CI** (decided by the user, 2026-11-28): the hooks run the same tiers with the same pinned toolchain (#19), so a branch the hooks passed should pass CI. CI is the backstop. If it fails, fix it on a new branch.
 
 ## Guardrail list
 
@@ -38,6 +38,7 @@ Status values: `planned`, `partial`, `active`.
 | 16 | Seek equivalence: modulation warm-up and script resimulate after a seek match a continuous run from frame 0 (modulation within ε, scripts by hash). The harness (`mvs_core::testkit::seek`), the modulation tests (`crates/mvs-core/tests/modulation.rs`, plus a pipeline-level seek in `crates/mvs-render/tests/pipeline.rs`) and the script resimulate tests (`crates/mvs-render/tests/scripts.rs` and `pipeline.rs`, by state and frame hash) are active. | Seeking shows what export renders | Test | 1 | active |
 | 17 | Contained unsafe: `unsafe_code` may appear (outside comments) only in files on `UNSAFE_ALLOWLIST` in xtask: the pixel-buffer module (`crates/mvs-script/src/pixel_buffer.rs`). Also fails if a crate opts out of the workspace lints, the workspace drops `unsafe_code = "deny"`, or an allowlist entry is stale. | Memory safety outside one audited spot | xtask | 0 | active |
 | 18 | One GPU device per test process: clippy `disallowed_methods` forbids `Gpu::headless`; tests call `Gpu::shared_for_tests()`, which hands out one device behind a lock. Only that helper and the headless tools (examples) `#[allow]` it. | GPU tests don't crash software drivers (lavapipe in CI) | Clippy | 0 | active |
+| 19 | One pinned Rust toolchain: `rust-toolchain.toml` names the version, clippy and rustfmt. rustup installs it for the hooks, CI (`rustup toolchain install` in `ci.yml`) and local builds alike, so a new clippy lint arrives everywhere at once, when the pin is raised on purpose. From [LESSONS](LESSONS.md#guardrails-local-clippy-older-than-cis). | Local checks and CI agree | rustup, CI | 0 | active |
 
 ## Adding a guardrail
 

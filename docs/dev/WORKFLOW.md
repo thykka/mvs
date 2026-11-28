@@ -86,6 +86,7 @@ Add a line here to introduce a new scope.
 ## CI (GitHub Actions)
 
 - **Every push to a feature branch:** `cargo xtask check` and `cargo xtask ci` on Linux, with caching. Pushes that change only `.md` files don't start a run (`paths-ignore`).
+- **The Rust version is pinned** in `rust-toolchain.toml` (guardrail #19), and rustup installs it everywhere on first use. To move to a newer Rust, raise the pin and fix any new clippy lints in the same branch.
 - **Linux needs the ALSA headers** for cpal (`apt-get install libasound2-dev`). The workflow and the cloud environment's setup script install them.
 - **The render tests need a GPU adapter.** CI uses lavapipe, Mesa's software Vulkan driver (`apt-get install mesa-vulkan-drivers`).
 - **The video tests need ffmpeg** (with libx264) to generate their clip, and skip without it. CI installs it (`apt-get install ffmpeg`).
