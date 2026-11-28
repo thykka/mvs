@@ -77,7 +77,7 @@ Each phase begins with a short design interview, and its results are written int
 - UI for project-wide settings (decided so far: [spec](features/layer-list-inspector.md#later-project-settings))
 - A vector line font for scripts, from the user's PICO-8 line font (gist.github.com/thykka/6fba27b1eafa36c8ecda9cd529a0bf37): glyphs drawn as strokes, neat at many sizes but without every glyph. It would get its own calls rather than `load_font`, `font` and `text`
 - Optional nearest-neighbour filtering per layer (for pixel art)
-- Publish the project under a copyleft license (GPL-3.0 or similar): check what that needs, such as dependency license compatibility (e.g. via `cargo deny`), a LICENSE file, headers and attribution for bundled assets
+- Publish the project under a copyleft license (GPL-3.0 or similar): check what that needs, such as dependency license compatibility (e.g. via `cargo deny`), a LICENSE file, headers and attribution for bundled assets. With the MVP release, pre-built binaries go in the repository's releases, and the README's Getting started points to them instead of building from source (decided by the user, 2026-11-28)
 - Report export progress to the OS, so Windows shows it on the taskbar button
 - A global option for the format of timing values (bars, timecode, seconds)
 - Picking font files for text layers in the UI (the model and renderer already support them)

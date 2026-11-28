@@ -2,6 +2,8 @@
 
 Make music videos that move with the song. Stack images, text, video clips and Lua scripts on a timeline, and let the audio and the tempo drive them.
 
+![mvs with a video clip, a script layer drawing the waveform, and keyframes on the timeline](docs/images/screenshot.webp)
+
 - **Audio-reactive:** any number can follow the bass, mids, treble, loudness or a frequency range, or move in time with the beat.
 - **Keyframes** on a beat-and-bar grid, with easing.
 - **Script layers:** write your own visuals in Lua, with the audio analysis as input. See the [scripting API](docs/scripting/API.md).
