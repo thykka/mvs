@@ -132,10 +132,11 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Status: open
 
 ### guardrails: local clippy older than CI's
-- Count: 1
-- Seen: 2026-11-10 (`text-layers/text-layer`)
+- Count: 2
+- Seen: 2026-11-10 (`text-layers/text-layer`), 2026-11-13 to 2026-11-28 (`video/clip-layers` onward)
 - What happened: the hooks' clippy passed on the cloud box (Rust 1.97), but CI uses `dtolnay/rust-toolchain@stable` (Rust 1.99 that day), whose new `chunks_exact_to_as_chunks` lint failed the push. The agent reported the branch done without checking CI's result; it was found only when asked whether the branch was ready to merge. Check the branch's CI run before calling work ready. If it recurs, pin the toolchain (`rust-toolchain.toml`) so local and CI clippy agree.
-- Status: open
+- Second time: the same lint, on `.chunks_exact(ENTRY)` in `crates/mvs-video/src/proxy.rs`, added on `video/clip-layers` (2026-11-13). Every CI run failed from then on: runs 94 to 101, across three later branches, all merged to `main`. CI had Rust 1.100 by then, and the box still had 1.97. No session checked CI's result before calling work ready or merging, despite this entry. The user noticed on 2026-11-28.
+- Status: proposed (2026-11-28): pin the toolchain in `rust-toolchain.toml`, which CI's setup and rustup both follow, and check CI's result before a merge.
 
 ### testing: edge-case test used a value on the grid
 - Count: 1
