@@ -17,7 +17,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-1. `docs`: document the implemented features in README.md, with keyboard shortcuts and command-line arguments (the last Phase 1 item in ROADMAP).
+- Nothing queued: Phase 1 is done. Pick the next items from `ROADMAP.md`.
 
 ## Known issues
 
