@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-11-13_
+_Last updated: 2026-11-28_
 
 ## Done
 
@@ -17,8 +17,9 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-1. Parts of `project-model.md` that belong to the app shell (`ui`): app settings in `%APPDATA%/mvs/settings.json` (including the ffmpeg path, which export reads from PATH until then, the layer panel's width and split, and the loop scrub toggle and length) and the unsaved-changes prompt on close (also before Open replaces a dirty project).
-2. `docs`: document the implemented features in README.md, with keyboard shortcuts and command-line arguments (the last Phase 1 item in ROADMAP).
+1. `ui`: the unsaved-changes prompt on close and before Open (`project-model.md` → Unsaved changes).
+2. `ui`: app settings in `%APPDATA%/mvs/settings.json`: the ffmpeg path (export and video layers read it from PATH until then), the layer panel's width and split, and the loop scrub toggle and length. Recent projects and window layout wait until after the MVP (`project-model.md` → App settings).
+3. `docs`: document the implemented features in README.md, with keyboard shortcuts and command-line arguments (the last Phase 1 item in ROADMAP).
 
 ## Known issues
 
@@ -27,5 +28,6 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Open questions
 
+- Where the ffmpeg path is set (2026-11-28): the user suggested the export window, but video layers in the preview use ffmpeg too (`project-model.md` → App settings).
 - Pixel font sizing (raised by the user, 2026-11-12; to design later): Quanta Strike Mono's size rule (`script-drawing.md` → Text and images) doesn't grow at every step. Sizes between strikes draw at the strike below (6 and 8 are identical), a doubled strike can look smaller than a larger strike (24, the 12 doubled, against 20), and from about 22 up it looks worse than Inter. The goal: each integer size slightly larger than, and distinct from, the one before. Inter and Quanta Strike cover the MVP meanwhile.
 - The preview doesn't set the watchdog's count hook, because it measured 65 % slower on compiled loops (`script-runtime.md` → Workers, 2026-11-10). That was measured while the JIT was in fact off. With it on, pixel-mode loops ran at about the same speed with and without the hook (2026-11-12). Worth measuring again before deciding whether the preview should use it, so a hung interpreted loop could stop.

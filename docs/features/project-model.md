@@ -100,9 +100,17 @@ One plain-data project model that all other features read, saved as human-readab
 
 `%APPDATA%/mvs/settings.json` holds:
 - the ffmpeg path
-- the script library folder
-- recent projects
-- window layout
+- the layer panel's width and split
+- the loop scrub toggle and length
+
+Decided with the user on 2026-11-28:
+- **Later, not in the MVP:** recent projects, and window layout (what it would hold isn't defined yet).
+- **Out with the script library** (moved out of the MVP on 2026-11-12): the script library folder.
+- **Where the ffmpeg path is set** is still open. The user suggested the export window. But the preview needs ffmpeg too: video layers probe, decode and make proxies with it. So a path set only in the export window would also have to reach video layers, or be set somewhere both use.
+
+### Unsaved changes
+
+With the dirty flag set, closing the window and Open (the button and Ctrl+O) first ask: **Save**, **Don't save** or **Cancel**. Open asks before its file dialog. If Save fails (for a new project, `<audio name>.mvs.json` already exists), nothing closes or opens and the message says why.
 
 ## Implementation notes
 
