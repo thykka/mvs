@@ -8,7 +8,6 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
-- The unsaved-changes prompt (2026-11-28), on Windows: with unsaved changes, closing the window and Open (button and Ctrl+O) ask Save / Don't save / Cancel. Save on a new project whose `<audio name>.mvs.json` already exists stays open with the message. Without changes, both go ahead without asking.
 - Images in scripts on Windows: a script's `load_image` file saved in an editor reloads the layer (the folder watch and event paths were only exercised on Linux, in tests without a watcher).
 - Video layers on Windows with the example capture (1080p HEVC, about 60 fps, variable frame rate): Video… and Replace… through the file dialog, hardware decoding, proxy time and size, smooth scrubbing once the proxy is ready, playback, and export matching the paused preview. Under Xvfb only the parts listed in `video-layer.md` → Implementation notes were checked.
 

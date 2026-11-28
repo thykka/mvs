@@ -125,7 +125,7 @@ The unsaved-changes prompt is in `crates/mvs-app` (2026-11-28):
 - A close request with the dirty flag set is held with `ViewportCommand::CancelClose`. Once the answer allows it, the app sends `ViewportCommand::Close`, and a flag lets that request through.
 - Save calls the app's own save, then goes ahead only if the project is clean afterwards.
 - Shortcuts are off while the prompt is open.
-- Unit tests cover the decisions. The prompt itself was only compiled, not run: there are no UI tests, and closing from the window manager wasn't tried under Xvfb.
+- Unit tests cover the decisions. The user checked the prompt on Windows (2026-11-28).
 
 ## Acceptance criteria
 
