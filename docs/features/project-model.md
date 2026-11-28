@@ -106,7 +106,25 @@ One plain-data project model that all other features read, saved as human-readab
 Decided with the user on 2026-11-28:
 - **Later, not in the MVP:** recent projects, and window layout (what it would hold isn't defined yet).
 - **Out with the script library** (moved out of the MVP on 2026-11-12): the script library folder.
-- **Where the ffmpeg path is set** is still open. The user suggested the export window. But the preview needs ffmpeg too: video layers probe, decode and make proxies with it. So a path set only in the export window would also have to reach video layers, or be set somewhere both use.
+- **The ffmpeg path is set in a Settings window.** The export window alone wouldn't do, since video layers in the preview also probe, decode and make proxies with ffmpeg. App settings stay out of the inspector's planned Project view, so they don't mix with settings that save with the project (`layer-list-inspector.md` → Later: project settings). One window for a single field is a lot, but more settings will get fields there later.
+
+The file is written when a setting changes (not during a drag) and on exit. It goes to a temporary file first, so a failed write leaves the old one whole. A missing file gives the defaults. An unreadable one gives the defaults and a message. Unknown fields are ignored, missing ones take their defaults, and hand-edited values out of range are brought back in range.
+
+#### Settings window
+
+- **Opens from a Settings… button at the right end of the top bar.** The file path label stops before it. The button is there whether or not a song is loaded.
+- **Not modal:** an ordinary window, closed with its ×, so the app stays usable while it's open. The export dialog's backdrop covers it like the rest of the app.
+- **Sections by topic**, so later settings each get their own:
+  - **ffmpeg:** a path field, Browse… (a file dialog, `.exe` only on Windows) and Use PATH.
+    - A blank field means `ffmpeg` on PATH. The hint text says so.
+    - Surrounding quotes are dropped, so a path from Explorer's "Copy as path" pastes as is.
+    - A typed path applies on Enter or when the field loses focus.
+    - A status line says "Looking for ffmpeg…", "Found <path>" (with whether NVENC is available), or "Not found", with the error and the `winget install ffmpeg` hint.
+    - ffprobe is looked for next to ffmpeg.
+    - A change runs the detection again and makes video layers probe their files again, so files that failed for want of ffmpeg recover.
+  - **Scrubbing** (proposed): the loop scrub toggle and length, the same values as in the transport row. Both places stay for now, for discoverability. If the transport row runs out of space, the copies there can go.
+- The panel width and split have no field: they're set by dragging.
+- **Messages about a missing ffmpeg** (the export dialog, Video…) say to set its path in Settings….
 
 ### Unsaved changes
 
