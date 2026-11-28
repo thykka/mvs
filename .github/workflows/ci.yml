@@ -17,9 +17,9 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
+      # The version and components pinned in rust-toolchain.toml, the same
+      # as the hooks use.
+      - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       # cpal (audio output) links ALSA on Linux.
       # The render tests run on lavapipe, Mesa's software Vulkan driver.

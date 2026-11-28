@@ -1,0 +1,7 @@
+# The one Rust version for the hooks, CI and local builds (guardrail #19 in
+# docs/dev/GUARDRAILS.md). rustup installs it on first use. Raise it on
+# purpose, fixing any new clippy lints in the same change.
+[toolchain]
+channel = "1.100.0"
+components = ["clippy", "rustfmt"]
+profile = "minimal"
