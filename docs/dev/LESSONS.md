@@ -249,3 +249,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - What happened: for an Xvfb check, the agent made the test project's silent song a WAV file. The app said "no suitable format reader found": mvs reads MP3 and FLAC only (`features/audio.md`). Converted to FLAC, it loaded. Generate test songs as FLAC.
 - Status: open
 
+
+### workflow: UI built from a one-line decision, without a spec
+- Count: 1
+- Seen: 2026-11-28 (`ui/app-settings`)
+- What happened: the user chose "a settings window" for the ffmpeg path, and the agent started implementing the window right away (its contents, layout and behavior chosen by the agent) without writing them into `project-model.md` first. Partway through, the user asked whether it had been specced, since they had an idea to take into account. Before building a new window or panel, write its spec and get the user's go-ahead.
+- Status: open
