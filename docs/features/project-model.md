@@ -120,6 +120,13 @@ Built in `crates/mvs-core`:
 - `time` has the frame, visibility and fade math; `tempo` the `Tempo` API.
 - The fixtures are `crates/mvs-core/tests/fixtures/project_v<N>.mvs.json`; v2 is the current one, which the Tier 1 tests use as their sample project.
 
+The unsaved-changes prompt is in `crates/mvs-app` (2026-11-28):
+- `unsaved::UnsavedPrompt` holds what waits on the prompt (Close or Open) and shows it as an egui `Modal`. Escape or a click outside counts as Cancel.
+- A close request with the dirty flag set is held with `ViewportCommand::CancelClose`. Once the answer allows it, the app sends `ViewportCommand::Close`, and a flag lets that request through.
+- Save calls the app's own save, then goes ahead only if the project is clean afterwards.
+- Shortcuts are off while the prompt is open.
+- Unit tests cover the decisions. The prompt itself was only compiled, not run: there are no UI tests, and closing from the window manager wasn't tried under Xvfb.
+
 ## Acceptance criteria
 
 - Save → load → save produces byte-identical JSON.

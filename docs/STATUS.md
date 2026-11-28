@@ -8,6 +8,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
+- The unsaved-changes prompt (2026-11-28), on Windows: with unsaved changes, closing the window and Open (button and Ctrl+O) ask Save / Don't save / Cancel. Save on a new project whose `<audio name>.mvs.json` already exists stays open with the message. Without changes, both go ahead without asking.
 - Images in scripts on Windows: a script's `load_image` file saved in an editor reloads the layer (the folder watch and event paths were only exercised on Linux, in tests without a watcher).
 - Video layers on Windows with the example capture (1080p HEVC, about 60 fps, variable frame rate): Video… and Replace… through the file dialog, hardware decoding, proxy time and size, smooth scrubbing once the proxy is ready, playback, and export matching the paused preview. Under Xvfb only the parts listed in `video-layer.md` → Implementation notes were checked.
 
@@ -17,9 +18,8 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-1. `ui`: the unsaved-changes prompt on close and before Open (`project-model.md` → Unsaved changes).
-2. `ui`: app settings in `%APPDATA%/mvs/settings.json`: the ffmpeg path (export and video layers read it from PATH until then), the layer panel's width and split, and the loop scrub toggle and length. Recent projects and window layout wait until after the MVP (`project-model.md` → App settings).
-3. `docs`: document the implemented features in README.md, with keyboard shortcuts and command-line arguments (the last Phase 1 item in ROADMAP).
+1. `ui`: app settings in `%APPDATA%/mvs/settings.json`: the ffmpeg path (export and video layers read it from PATH until then), the layer panel's width and split, and the loop scrub toggle and length. Recent projects and window layout wait until after the MVP (`project-model.md` → App settings).
+2. `docs`: document the implemented features in README.md, with keyboard shortcuts and command-line arguments (the last Phase 1 item in ROADMAP).
 
 ## Known issues
 
