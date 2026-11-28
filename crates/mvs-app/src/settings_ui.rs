@@ -1,6 +1,7 @@
-//! The Settings window: the ffmpeg path, which export and video layers
-//! use. The other settings are kept as they're used (panel sizes, loop
-//! scrub) and have no field here.
+//! The Settings window (`project-model.md` → Settings window): the ffmpeg
+//! path, which export and video layers use, and the proxy cache. The other
+//! settings are kept where they're used (panel sizes, loop scrub) and have
+//! no field here.
 
 use std::path::{Path, PathBuf};
 
@@ -15,13 +16,26 @@ pub enum SettingsAction {
     BrowseFfmpeg,
     /// Use this ffmpeg; `None`: the one on PATH.
     SetFfmpeg(Option<PathBuf>),
+    /// The proxy cache cap, in GB.
+    SetProxyCap(u32),
+    /// Remove the proxies the open project doesn't use.
+    ClearProxies,
 }
 
 #[derive(Default)]
 pub struct SettingsWindow {
-    pub open: bool,
+    open: bool,
     /// The ffmpeg field's text while it's edited.
     field: String,
+    /// What the proxy cache uses, in bytes: read when the window opens and
+    /// after a clear. `None` until read, or without a cache folder.
+    cache_used: Option<u64>,
+    /// The cache size needs reading.
+    stale_size: bool,
+}
+
+fn gb(bytes: u64) -> f64 {
+    bytes as f64 / 1e9
 }
 
 /// A typed path: blank means PATH.
@@ -35,6 +49,21 @@ fn path_text(path: Option<&Path>) -> String {
 }
 
 impl SettingsWindow {
+    pub fn open(&mut self) {
+        self.open = true;
+        self.stale_size = true;
+    }
+
+    /// Whether the window wants [`SettingsWindow::set_cache_used`] called.
+    pub fn wants_cache_size(&self) -> bool {
+        self.open && self.stale_size
+    }
+
+    pub fn set_cache_used(&mut self, bytes: Option<u64>) {
+        self.cache_used = bytes;
+        self.stale_size = false;
+    }
+
     /// `detected`: what looking for the current ffmpeg found, `None` while
     /// it runs.
     pub fn show(
@@ -96,6 +125,35 @@ impl SettingsWindow {
                         );
                     }
                 }
+                ui.separator();
+                ui.heading("Video proxies");
+                ui.label("Smaller copies of video files, made in the background for smooth scrubbing.");
+                ui.horizontal(|ui| {
+                    ui.label("Cache cap:");
+                    let mut cap = settings.proxy_cap_gb;
+                    let field = ui
+                        .add(egui::DragValue::new(&mut cap).range(1..=1000).suffix(" GB"))
+                        .on_hover_text(
+                            "When a proxy is made, proxies other projects use are removed, least recently used first, until the cache fits",
+                        );
+                    if field.changed() && cap != settings.proxy_cap_gb {
+                        actions.push(SettingsAction::SetProxyCap(cap));
+                    }
+                });
+                ui.horizontal(|ui| {
+                    match self.cache_used {
+                        Some(b) => ui.label(format!("In use: {:.1} GB", gb(b))),
+                        None => ui.label("In use: unknown"),
+                    };
+                    if ui
+                        .button("Clear proxy cache")
+                        .on_hover_text("Remove every proxy the open project doesn't use")
+                        .clicked()
+                    {
+                        actions.push(SettingsAction::ClearProxies);
+                        self.stale_size = true;
+                    }
+                });
             });
         self.open = open;
         actions

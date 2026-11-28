@@ -20,6 +20,8 @@ pub struct Settings {
     pub loop_scrub: bool,
     /// The looping snippet's length in frames.
     pub loop_frames: u32,
+    /// The proxy cache's soft cap, in GB (`video-layer.md` → Proxies).
+    pub proxy_cap_gb: u32,
 }
 
 impl Default for Settings {
@@ -30,11 +32,17 @@ impl Default for Settings {
             layer_list_height: 240.0,
             loop_scrub: true,
             loop_frames: 2,
+            proxy_cap_gb: 20,
         }
     }
 }
 
 impl Settings {
+    /// The proxy cache cap in bytes.
+    pub fn proxy_cap_bytes(&self) -> u64 {
+        u64::from(self.proxy_cap_gb) * 1_000_000_000
+    }
+
     /// The ffmpeg to run: the set path, or `ffmpeg` looked up on PATH.
     pub fn ffmpeg_command(&self) -> PathBuf {
         self.ffmpeg
@@ -87,6 +95,7 @@ fn sanitized(mut s: Settings) -> Settings {
         s.layer_list_height = d.layer_list_height;
     }
     s.loop_frames = s.loop_frames.clamp(1, 30);
+    s.proxy_cap_gb = s.proxy_cap_gb.clamp(1, 1000);
     if s.ffmpeg.as_ref().is_some_and(|p| p.as_os_str().is_empty()) {
         s.ffmpeg = None;
     }
@@ -135,6 +144,7 @@ mod tests {
             layer_list_height: 300.0,
             loop_scrub: false,
             loop_frames: 4,
+            proxy_cap_gb: 50,
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path), (s, None));
@@ -174,12 +184,14 @@ mod tests {
             layer_list_height: f32::NAN,
             loop_scrub: true,
             loop_frames: 0,
+            proxy_cap_gb: 0,
         });
         let d = Settings::default();
         assert_eq!(s.ffmpeg, None, "an empty path means PATH");
         assert_eq!(s.layer_panel_width, d.layer_panel_width);
         assert_eq!(s.layer_list_height, d.layer_list_height);
         assert_eq!(s.loop_frames, 1);
+        assert_eq!(s.proxy_cap_gb, 1);
     }
 
     #[test]

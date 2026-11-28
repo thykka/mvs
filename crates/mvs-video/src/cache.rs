@@ -13,9 +13,6 @@ use std::time::UNIX_EPOCH;
 
 use mvs_core::determinism::StableHasher;
 
-/// The default cap, until app settings make it a setting.
-pub const CAP_BYTES: u64 = 20_000_000_000;
-
 pub const EXTENSION: &str = "mvsproxy";
 
 /// The proxy folder, if the platform says where caches go.

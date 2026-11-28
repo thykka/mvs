@@ -145,6 +145,8 @@ pub struct VideoFiles {
     /// Bumped whenever something a frame shows may have changed: a probe,
     /// a proxy or an original frame arriving.
     version: u64,
+    /// The proxy cache's soft cap, in bytes.
+    proxy_cap: u64,
     /// The over-the-cap notice is shown once.
     over_cap_noticed: bool,
     /// Work done since the last [`VideoFiles::profile_into`].
@@ -180,9 +182,36 @@ impl VideoFiles {
             clips: BTreeMap::new(),
             gpu: None,
             version: 0,
+            proxy_cap: 20_000_000_000,
             over_cap_noticed: false,
             work: RefCell::default(),
         }
+    }
+
+    /// The proxy cache's cap from now on. A lower one applies the next time
+    /// a proxy is made.
+    pub fn set_proxy_cap(&mut self, bytes: u64) {
+        self.proxy_cap = bytes;
+    }
+
+    /// What the proxy cache uses on disk, if there's a cache folder.
+    pub fn cache_bytes(&self) -> Option<u64> {
+        let dir = self.proxy_dir.as_ref()?;
+        Some(cache::list(dir).iter().map(|e| e.bytes).sum())
+    }
+
+    /// Removes every proxy the open project doesn't use.
+    pub fn clear_cache(&mut self) {
+        if let Some(dir) = &self.proxy_dir {
+            cache::enforce(dir, &self.proxies_in_use(), 0);
+        }
+    }
+
+    fn proxies_in_use(&self) -> BTreeSet<String> {
+        self.sources
+            .keys()
+            .filter_map(|p| cache::proxy_name_for(Path::new(p)).ok())
+            .collect()
     }
 
     /// Uses `ffmpeg` from now on. A change starts every file over, so
@@ -392,12 +421,7 @@ impl VideoFiles {
     /// project's alone exceed it.
     fn enforce_cap(&mut self) -> Option<String> {
         let dir = self.proxy_dir.as_ref()?;
-        let in_use: BTreeSet<String> = self
-            .sources
-            .keys()
-            .filter_map(|p| cache::proxy_name_for(Path::new(p)).ok())
-            .collect();
-        let over = cache::enforce(dir, &in_use, cache::CAP_BYTES)?;
+        let over = cache::enforce(dir, &self.proxies_in_use(), self.proxy_cap)?;
         if std::mem::replace(&mut self.over_cap_noticed, true) {
             return None;
         }
@@ -405,7 +429,7 @@ impl VideoFiles {
         Some(format!(
             "Proxies for this project use {:.0} GB, over the {:.0} GB cap",
             gb(over),
-            gb(cache::CAP_BYTES)
+            gb(self.proxy_cap)
         ))
     }
 

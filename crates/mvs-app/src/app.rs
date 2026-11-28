@@ -183,6 +183,7 @@ impl App {
         let ffmpeg = settings.ffmpeg_command();
         let mut videos = VideoFiles::new(Some(cc.egui_ctx.clone()));
         videos.set_ffmpeg(&ffmpeg);
+        videos.set_proxy_cap(settings.proxy_cap_bytes());
         let mut app = Self {
             doc: Document::new(Project::default()),
             project_path: None,
@@ -475,7 +476,7 @@ impl App {
             Ok(info) => info,
             Err(ProbeError::NoFfprobe(e)) => {
                 self.messages = vec![format!(
-                    "ffmpeg wasn't found on PATH ({e}). Install it with `winget install ffmpeg`."
+                    "ffmpeg wasn't found ({e}). Install it with `winget install ffmpeg`, or set its path in Settings…"
                 )];
                 return;
             }
@@ -1350,19 +1351,24 @@ impl App {
             {
                 self.open_export();
             }
-            if ui
-                .button("Settings…")
-                .on_hover_text("App settings, such as where ffmpeg is")
-                .clicked()
-            {
-                self.settings_window.open = true;
-            }
             let current = match (&self.project_path, &self.doc.project().audio) {
                 (Some(p), _) => p.display().to_string(),
                 (None, Some(a)) => self.base_dir.join(&a.path).display().to_string(),
                 (None, None) => "No song loaded".into(),
             };
-            ui.label(current);
+            // Settings… at the right end; the path fills the space before it.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .button("Settings…")
+                    .on_hover_text("App settings: where ffmpeg is, the video proxy cache")
+                    .clicked()
+                {
+                    self.settings_window.open();
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(current).truncate());
+                });
+            });
         });
         if let Some(job) = &self.decode {
             ui.add(egui::ProgressBar::new(job.progress()).text("Decoding…"));
@@ -1686,7 +1692,16 @@ impl App {
                     self.dialogs.request(Pick::Ffmpeg, dialog, Mode::Open);
                 }
                 SettingsAction::SetFfmpeg(path) => self.set_ffmpeg(path),
+                SettingsAction::SetProxyCap(gb) => {
+                    self.settings.proxy_cap_gb = gb;
+                    self.videos.set_proxy_cap(self.settings.proxy_cap_bytes());
+                }
+                SettingsAction::ClearProxies => self.videos.clear_cache(),
             }
+        }
+        if self.settings_window.wants_cache_size() {
+            self.settings_window
+                .set_cache_used(self.videos.cache_bytes());
         }
     }
 
