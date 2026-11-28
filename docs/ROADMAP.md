@@ -96,6 +96,11 @@ Each phase begins with a short design interview, and its results are written int
 - State snapshots for instant, accurate seeks in stateful scripts
 - Timeline grid colors and opacities as app settings (not project settings)
 - Color the timeline waveform by frequency content: lows red, mids green, highs blue
+- Before the full release: review the inspector's and layer list's layout and write concrete rules for how a row's items are placed and how they give way when the sidebar is narrow (raised by the user, 2026-11-28, with screenshots). Seen so far:
+  - the keyframe controls can overlap the color hex field, and at a narrower width the `fade` field, with no padding between a field and the keyframe controls
+  - a script's path is cut short although there is room to its right
+  - `reset` buttons move right as the panel narrows, while the keyframe and `mod` buttons stay put until the fields push them
+  - in the layer list, a row's buttons are placed from the right, so when the row doesn't fit, its name and `hide` overlap at the left edge, where sideways scrolling can't reach
 - A plan for the transport toolbar once its controls no longer fit a narrow window (wrapping, overflow, or moving some elsewhere); not a problem yet
 - Vertical scrolling for the timeline's layer rows, and a vertically resizable bottom panel, so a project with many layers can still give the preview most of the window
 - A shortcut that pauses and returns the playhead to where playback started, for homing in on a spot by previewing a longer stretch without losing the starting point

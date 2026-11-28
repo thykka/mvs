@@ -165,6 +165,7 @@ App settings and the Settings window are in `crates/mvs-app` (2026-11-28):
   - with the dialog helper, the Settings, export, progress and result dialogs all centered with the same title bar. Escape closes Settings. The result's X closes it, and the progress dialog's X cancels the export and deletes the partial file.
   - a fresh start with no layers keeping 360 px, and a one-layer list keeping 240 px
   - a drag below the contents' width staying at 200 px mid-drag and after release, with the inspector's fields cut at the edge
+- Checked by the user on Windows (2026-11-28): settings kept across restarts, the ffmpeg path and proxy cap, the dialogs, and the sidebar.
 
 ## Acceptance criteria
 
