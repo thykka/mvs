@@ -290,17 +290,17 @@ impl DrawList {
 
 /// The pen's font size when a `draw()` starts, in vector mode.
 pub const DEFAULT_FONT_SIZE: f64 = 16.0;
-/// The pen's font size when a pixel-mode `draw()` starts, in
-/// [`crate::fonts::PIXEL_FAMILY`].
-pub const DEFAULT_PIXEL_FONT_SIZE: f64 = 10.0;
+/// The pen's font size when a pixel-mode `draw()` starts.
+pub const DEFAULT_PIXEL_FONT_SIZE: f64 = 12.0;
 
 /// The pen's font and size when a `draw()` starts.
 pub fn default_font(pixel: bool) -> (ScriptFont, f64) {
-    if pixel {
-        (ScriptFont::pixel(), DEFAULT_PIXEL_FONT_SIZE)
+    let size = if pixel {
+        DEFAULT_PIXEL_FONT_SIZE
     } else {
-        (ScriptFont::default(), DEFAULT_FONT_SIZE)
-    }
+        DEFAULT_FONT_SIZE
+    };
+    (ScriptFont::default(), size)
 }
 
 /// The current color, stroke, blend, font and transform.
@@ -465,7 +465,7 @@ impl DrawShared {
     }
 
     /// Lays out `text` in the pen's font and size: the current pen's in
-    /// `draw()`, a fresh pen's (Inter, 16) elsewhere.
+    /// `draw()`, a fresh pen's (Inter, 16; 12 in pixel mode) elsewhere.
     pub(crate) fn layout_text(
         &self,
         name: &str,
@@ -485,7 +485,11 @@ impl DrawShared {
         } else {
             default_font(self.pixel_mode.get())
         };
-        Ok(self.shaper.borrow_mut().layout(&font, size as f32, &text))
+        let pixel = self.pixel_mode.get();
+        Ok(self
+            .shaper
+            .borrow_mut()
+            .layout(&font, size as f32, &text, pixel))
     }
 }
 

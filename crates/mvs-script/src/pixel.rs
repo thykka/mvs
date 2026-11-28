@@ -22,6 +22,7 @@ use crate::color;
 use crate::decl::{Edges, Origin};
 use crate::draw::{DrawShared, Pixels};
 use crate::fonts::{GlyphBitmap, GlyphKey, MAX_GLYPH_PX, rasterize};
+use crate::hinting::Hinter;
 use crate::pixel_buffer::PixelBuffer;
 
 /// The most pixels a pixel-mode buffer may have.
@@ -216,7 +217,14 @@ impl PixelState {
         }
     }
 
-    fn glyph(&mut self, face: &crate::fonts::Face, key: GlyphKey) -> Option<Rc<GlyphBitmap>> {
+    /// A glyph hinted for 1-bit output, or unhinted when its face can't be
+    /// hinted (color and bitmap glyphs).
+    fn glyph(
+        &mut self,
+        face: &crate::fonts::Face,
+        key: GlyphKey,
+        hinter: &mut Hinter,
+    ) -> Option<Rc<GlyphBitmap>> {
         let glyphs = &mut self.glyphs;
         if glyphs.cache.len() >= MAX_CACHED_GLYPHS {
             glyphs.cache.clear();
@@ -224,7 +232,12 @@ impl PixelState {
         glyphs
             .cache
             .entry(key)
-            .or_insert_with(|| rasterize(&mut glyphs.context, face, &key).map(Rc::new))
+            .or_insert_with(|| {
+                hinter
+                    .rasterize(face, &key)
+                    .or_else(|| rasterize(&mut glyphs.context, face, &key))
+                    .map(Rc::new)
+            })
             .clone()
     }
 }
@@ -381,6 +394,8 @@ fn draw_text(
     let scale = f64::from(px) / size;
     let v = v as u32;
     let mut state = s.pixels.borrow_mut();
+    let mut shaper = s.shaper.borrow_mut();
+    let hinter = shaper.hinter();
     for run in &layout.runs {
         for g in &run.glyphs {
             let key = GlyphKey {
@@ -390,7 +405,7 @@ fn draw_text(
                 weight: run.weight,
                 fake_italic: run.fake_italic,
             };
-            let Some(bitmap) = state.glyph(&run.face, key) else {
+            let Some(bitmap) = state.glyph(&run.face, key, hinter) else {
                 continue;
             };
             let gx = whole(x + (f64::from(g.x) * scale).round()) + i64::from(bitmap.left);

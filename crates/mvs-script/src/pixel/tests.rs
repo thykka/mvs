@@ -554,27 +554,27 @@ fn poke_of_peek_changes_nothing() {
 }
 
 #[test]
-fn the_default_font_is_the_pixel_font_at_ten() {
+fn the_default_font_is_inter_at_twelve_and_text_never_shrinks() {
     let mut s = script(
         "",
-        "local q = load_font('Quanta Strike Mono')
-         print(text_size('Hi') == select(1, text_size('Hi')))
+        "local inter = load_font('Inter')
          function draw()
            local a, b = text_size('Hi')
-           font(q, 10)
+           font(inter, 12)
            local c, d = text_size('Hi')
-           font(nil, 8)
-           local e, f = text_size('Hi')
-           font(nil, 6)
-           local g, h = text_size('Hi')
-           print(a == c and b == d, e == g and f == h, a, e)
+           local widths = {}
+           for size = 7, 30 do
+             font(nil, size)
+             widths[#widths + 1] = text_size('Hello')
+           end
+           local grows = true
+           for i = 2, #widths do grows = grows and widths[i] >= widths[i - 1] end
+           print(a == c and b == d, grows, widths[#widths] > widths[1] + 40)
          end",
     );
     draw(&mut s, 0).unwrap();
     let log = s.take_log();
-    let parts: Vec<&str> = log[1].split('\t').collect();
-    // Size 8 draws the 6 strike at 6: never blurred.
-    assert_eq!(parts[..2], ["true", "true"], "{log:?}");
-    let (ten, eight): (f64, f64) = (parts[2].parse().unwrap(), parts[3].parse().unwrap());
-    assert!(eight < ten, "{log:?}");
+    // Hinted widths are whole pixels: one size up can keep a short
+    // word's width (it still draws taller), but never narrows it.
+    assert_eq!(log[0], "true\ttrue\ttrue", "{log:?}");
 }

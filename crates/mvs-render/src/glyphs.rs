@@ -260,7 +260,7 @@ mod tests {
             weight,
             ..ScriptFont::default()
         };
-        let layout = Shaper::new(Some(bundled_db())).layout(&font, 16.0, text);
+        let layout = Shaper::new(Some(bundled_db())).layout(&font, 16.0, text, false);
         layout
             .runs
             .iter()

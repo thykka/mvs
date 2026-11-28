@@ -1410,6 +1410,7 @@ mod tests {
             &mvs_script::fonts::ScriptFont::default(),
             size,
             s,
+            false,
         );
         Shape::Text {
             runs: layout.runs,

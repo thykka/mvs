@@ -11,6 +11,7 @@ pub mod color;
 pub mod decl;
 pub mod draw;
 pub mod fonts;
+pub mod hinting;
 pub mod image;
 pub mod pixel;
 pub mod pixel_buffer;

@@ -20,63 +20,13 @@ use swash::scale::{Render, ScaleContext, Source, StrikeWith};
 use swash::zeno::{Angle, Format, Transform};
 
 use crate::assets::FontAsset;
+use crate::hinting::Hinter;
 
 /// The bundled default family, Inter (SIL Open Font License, `fonts/`).
 pub const INTER: &[u8] = include_bytes!("../fonts/InterVariable.ttf");
 pub const INTER_ITALIC: &[u8] = include_bytes!("../fonts/InterVariable-Italic.ttf");
 /// Inter's family name.
 pub use mvs_core::project::DEFAULT_FAMILY as INTER_FAMILY;
-
-/// The bundled pixel font, Quanta Strike Mono (SIL Open Font License,
-/// `fonts/`), as one family: it ships as "strikes", each drawn by hand for
-/// one size in pixels and crisp only at it (or a whole multiple). Text in
-/// this family uses the strike for its size ([`strike_for`]). Pixel mode's
-/// default font.
-pub const PIXEL_FAMILY: &str = "Quanta Strike Mono";
-
-/// The strikes' sizes, smallest first. Each is the family
-/// [`strike_family`]`(size)`.
-pub const STRIKE_SIZES: [u32; 7] = [6, 10, 12, 14, 16, 18, 20];
-
-const STRIKES: [&[u8]; 8] = [
-    include_bytes!("../fonts/quanta-strike-6-mono-regular.ttf"),
-    include_bytes!("../fonts/quanta-strike-10-mono-regular.ttf"),
-    include_bytes!("../fonts/quanta-strike-12-mono-regular.ttf"),
-    include_bytes!("../fonts/quanta-strike-12-mono-bold.ttf"),
-    include_bytes!("../fonts/quanta-strike-14-mono-regular.ttf"),
-    include_bytes!("../fonts/quanta-strike-16-mono-regular.ttf"),
-    include_bytes!("../fonts/quanta-strike-18-mono-regular.ttf"),
-    include_bytes!("../fonts/quanta-strike-20-mono-regular.ttf"),
-];
-
-/// The family of the strike drawn for `size` pixels.
-pub fn strike_family(size: u32) -> String {
-    format!("quanta-strike-{size}-mono")
-}
-
-/// The strike and the size [`PIXEL_FAMILY`] text asked to be `size` pixels
-/// is drawn at, so it's never blurred: the strike of that size; else the
-/// largest strike the size is a whole multiple of (24 is the 12 strike
-/// doubled); else the largest strike below the size, at its own size (8
-/// draws the 6 strike). Below 6, the 6 strike.
-pub fn strike_for(size: f32) -> (u32, f32) {
-    let s = size.round();
-    let smallest = STRIKE_SIZES[0];
-    if s.is_nan() || s < smallest as f32 {
-        return (smallest, smallest as f32);
-    }
-    let s = s.min(10_000.0) as u32;
-    if let Some(k) = STRIKE_SIZES.iter().rev().find(|k| s.is_multiple_of(**k)) {
-        return (*k, s as f32);
-    }
-    let k = STRIKE_SIZES
-        .iter()
-        .rev()
-        .find(|k| **k <= s)
-        .copied()
-        .unwrap_or(smallest);
-    (k, k as f32)
-}
 
 /// A fixed locale, so font fallback doesn't depend on the machine's language.
 pub const LOCALE: &str = "en-US";
@@ -118,9 +68,6 @@ pub fn bundled_db() -> Database {
     let mut db = Database::new();
     db.load_font_data(INTER.to_vec());
     db.load_font_data(INTER_ITALIC.to_vec());
-    for strike in STRIKES {
-        db.load_font_data(strike.to_vec());
-    }
     db
 }
 
@@ -212,16 +159,6 @@ pub struct ScriptFont {
     pub italic: bool,
 }
 
-impl ScriptFont {
-    /// [`PIXEL_FAMILY`], regular: pixel mode's default.
-    pub fn pixel() -> Self {
-        Self {
-            family: PIXEL_FAMILY.into(),
-            ..Self::default()
-        }
-    }
-}
-
 impl Default for ScriptFont {
     /// Inter, regular.
     fn default() -> Self {
@@ -239,6 +176,8 @@ impl Default for ScriptFont {
 #[derive(Clone)]
 pub struct Face {
     pub font: Arc<Font>,
+    /// The face's index in its file (for a collection).
+    pub index: u32,
     pub key: u64,
 }
 
@@ -280,8 +219,8 @@ pub struct GlyphRun {
 pub struct Layout {
     pub runs: Vec<GlyphRun>,
     pub size: [f32; 2],
-    /// The font size laid out at, in pixels: the size asked for, except in
-    /// [`PIXEL_FAMILY`] ([`strike_for`]).
+    /// The font size laid out at, in pixels: the size asked for, rounded to
+    /// whole pixels in pixel mode.
     pub font_size: f32,
 }
 
@@ -325,8 +264,71 @@ impl System {
                 k
             }
         };
-        Some(Face { font, key })
+        let index = self.fonts.db().face(id)?.index;
+        Some(Face { font, index, key })
     }
+}
+
+/// The font system `font` lays out in: the base one, or its file's (built
+/// on first use, and dropped once no handle to the file lives).
+fn system<'a>(
+    base_db: &Database,
+    base: &'a mut Option<System>,
+    files: &'a mut Vec<(Weak<FontAsset>, System)>,
+    font: &ScriptFont,
+) -> &'a mut System {
+    let Some(file) = &font.file else {
+        return base.get_or_insert_with(|| System::new(base_db.clone(), 0));
+    };
+    files.retain(|(w, _)| w.strong_count() > 0);
+    let at = files
+        .iter()
+        .position(|(w, _)| std::ptr::eq(w.as_ptr(), Arc::as_ptr(file)));
+    let at = match at {
+        Some(i) => i,
+        None => {
+            let (db, _) = with_file(base_db, file.data.clone());
+            files.push((Arc::downgrade(file), System::new(db, file.hash)));
+            files.len() - 1
+        }
+    };
+    &mut files[at].1
+}
+
+/// A laid-out glyph before it joins a run: its font, weight, synthesized
+/// italic, place and unhinted advance.
+type Placed = (fontdb::ID, u16, bool, Glyph, f32);
+
+/// Moves one line's glyphs to whole pixels, their hinted advances apart
+/// (plus any kerning, rounded), left to right. Returns the line's width.
+fn hint_line(system: &mut System, hinter: &mut Hinter, line: &mut [Placed], size: f32) -> f32 {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let px = size as u32;
+    // Past the largest raster size, glyphs aren't drawn at `size`: keep
+    // the unhinted advances.
+    let hint = px <= MAX_GLYPH_PX;
+    let mut order: Vec<usize> = (0..line.len()).collect();
+    order.sort_by(|a, b| line[*a].3.x.total_cmp(&line[*b].3.x));
+    let mut width = 0.0f32;
+    // The previous glyph: its place before and after, and its advances.
+    let mut prev: Option<(f32, f32, f32, f32)> = None;
+    for i in order {
+        let (id, weight, fake, glyph, w) = &mut line[i];
+        let hinted = hint
+            .then(|| system.face(*id, *weight, *fake))
+            .flatten()
+            .and_then(|face| hinter.advance(&face, px, *weight, glyph.id))
+            .unwrap_or_else(|| w.round());
+        let x = match prev {
+            None => glyph.x.round(),
+            Some((was, now, linear, advance)) => now + advance + (glyph.x - was - linear).round(),
+        };
+        prev = Some((glyph.x, x, *w, hinted));
+        glyph.x = x;
+        glyph.y = glyph.y.round();
+        width = width.max(x + hinted);
+    }
+    width
 }
 
 /// Lays out script text, on the worker. Kept for the worker's life: the
@@ -337,6 +339,9 @@ pub struct Shaper {
     base: Option<System>,
     /// By font file.
     files: Vec<(Weak<FontAsset>, System)>,
+    /// Hints pixel-mode glyphs: their advances here, their pixels in
+    /// `crate::pixel`.
+    hinter: Hinter,
 }
 
 impl Default for Shaper {
@@ -358,6 +363,7 @@ impl Shaper {
             base_db: db,
             base: None,
             files: Vec::new(),
+            hinter: Hinter::default(),
         }
     }
 
@@ -365,62 +371,39 @@ impl Shaper {
         self.base_db.as_ref().unwrap_or_else(|| base_db())
     }
 
-    fn base(&mut self) -> &mut System {
-        if self.base.is_none() {
-            self.base = Some(System::new(self.base_db().clone(), 0));
-        }
-        self.base.as_mut().expect("just built")
-    }
-
-    /// The base database's name for the family `name`, if it has it
-    /// ([`PIXEL_FAMILY`] included). `"Inter"` is the bundled Inter, whose
-    /// family is named "Inter Variable", unless a family is named exactly
-    /// that.
+    /// The base database's name for the family `name`, if it has it.
+    /// `"Inter"` is the bundled Inter, whose family is named "Inter
+    /// Variable", unless a family is named exactly that.
     pub fn family(&self, name: &str) -> Option<String> {
-        if name.eq_ignore_ascii_case(PIXEL_FAMILY) {
-            return Some(PIXEL_FAMILY.into());
-        }
         find_family(self.base_db(), name).or_else(|| {
             name.eq_ignore_ascii_case("Inter")
                 .then(|| INTER_FAMILY.into())
         })
     }
 
-    fn system(&mut self, font: &ScriptFont) -> &mut System {
-        let Some(file) = &font.file else {
-            return self.base();
-        };
-        self.files.retain(|(w, _)| w.strong_count() > 0);
-        let at = self
-            .files
-            .iter()
-            .position(|(w, _)| std::ptr::eq(w.as_ptr(), Arc::as_ptr(file)));
-        let at = match at {
-            Some(i) => i,
-            None => {
-                let (db, _) = with_file(self.base_db(), file.data.clone());
-                self.files
-                    .push((Arc::downgrade(file), System::new(db, file.hash)));
-                self.files.len() - 1
-            }
-        };
-        &mut self.files[at].1
+    /// The hinter, for drawing pixel-mode glyphs.
+    pub fn hinter(&mut self) -> &mut Hinter {
+        &mut self.hinter
     }
 
     /// Lays out `text` in `font` at `size` pixels, left-aligned, without
     /// wrapping; `\n` breaks lines. Nothing for a size that isn't above 0.
-    pub fn layout(&mut self, font: &ScriptFont, size: f32, text: &str) -> Layout {
+    /// For `pixel` mode, the size rounds to whole pixels and glyphs sit at
+    /// whole pixels, their hinted advances apart.
+    pub fn layout(&mut self, font: &ScriptFont, size: f32, text: &str, pixel: bool) -> Layout {
+        let size = if pixel { size.round() } else { size };
         if !(size > 0.0 && size.is_finite()) || text.is_empty() {
             return Layout::default();
         }
-        let (family, size) = if font.file.is_none() && font.family == PIXEL_FAMILY {
-            let (strike, size) = strike_for(size);
-            (strike_family(strike), size)
-        } else {
-            (font.family.clone(), size)
-        };
+        let family = font.family.clone();
         let line = size * LINE_HEIGHT;
-        let system = self.system(font);
+        let hinter = &mut self.hinter;
+        let system = system(
+            self.base_db.as_ref().unwrap_or_else(|| base_db()),
+            &mut self.base,
+            &mut self.files,
+            font,
+        );
         let fonts = &mut system.fonts;
         let mut buffer = Buffer::new(fonts, Metrics::new(size, line));
         buffer.set_size(None, None);
@@ -438,26 +421,28 @@ impl Shaper {
         let mut placed = Vec::new();
         let (mut width, mut height) = (0.0f32, 0.0f32);
         for run in buffer.layout_runs() {
-            width = width.max(run.line_w);
             height = height.max(run.line_top + run.line_height);
+            let start = placed.len();
             for g in run.glyphs {
                 let x = g.x + g.font_size * g.x_offset;
                 let y = run.line_y + g.y - g.font_size * g.y_offset;
                 let fake = g.cache_key_flags.contains(CacheKeyFlags::FAKE_ITALIC);
-                placed.push((
-                    g.font_id,
-                    g.font_weight.0,
-                    fake,
-                    Glyph {
-                        id: g.glyph_id,
-                        x,
-                        y,
-                    },
-                ));
+                let glyph = Glyph {
+                    id: g.glyph_id,
+                    x,
+                    y,
+                };
+                placed.push((g.font_id, g.font_weight.0, fake, glyph, g.w));
             }
+            let line_w = if pixel {
+                hint_line(system, hinter, &mut placed[start..], size)
+            } else {
+                run.line_w
+            };
+            width = width.max(line_w);
         }
         let mut runs: Vec<GlyphRun> = Vec::new();
-        for (id, weight, fake, glyph) in placed {
+        for (id, weight, fake, glyph, _) in placed {
             if let Some(last) = runs.last_mut()
                 && last.weight == weight
                 && last.fake_italic == fake
@@ -574,49 +559,33 @@ mod tests {
     }
 
     #[test]
-    fn pixel_text_uses_the_strike_for_its_size() {
-        for (asked, strike, drawn) in [
-            (6.0, 6, 6.0),
-            (12.0, 12, 12.0),
-            (12.4, 12, 12.0),
-            (24.0, 12, 24.0),
-            (30.0, 10, 30.0),
-            (32.0, 16, 32.0),
-            (8.0, 6, 6.0),
-            (11.0, 10, 10.0),
-            (13.0, 12, 12.0),
-            (23.0, 20, 20.0),
-            (3.0, 6, 6.0),
-            (f32::NAN, 6, 6.0),
-        ] {
-            assert_eq!(strike_for(asked), (strike, drawn), "{asked}");
-        }
+    fn pixel_text_is_on_whole_pixels_and_grows_at_every_size() {
         let mut shaper = Shaper::new(Some(bundled_db()));
-        let font = ScriptFont::pixel();
-        for (size, drawn) in [(6.0, 6.0), (8.0, 6.0), (24.0, 24.0)] {
-            let layout = shaper.layout(&font, size, "Hi");
-            assert_eq!(layout.font_size, drawn);
-            assert!(!layout.runs.is_empty(), "{size}");
-            // Monospaced: the glyphs' origins are whole pixels apart.
-            let g = &layout.runs[0].glyphs;
-            assert_eq!((g[1].x - g[0].x).fract(), 0.0, "{size}");
+        let font = ScriptFont::default();
+        let mut last = 0.0;
+        for size in 7..=40 {
+            #[allow(clippy::cast_precision_loss)]
+            let layout = shaper.layout(&font, size as f32 + 0.3, "Hello, World!", true);
+            #[allow(clippy::cast_precision_loss)]
+            let want = size as f32;
+            assert_eq!(layout.font_size, want, "the size rounds");
+            for g in layout.runs.iter().flat_map(|r| &r.glyphs) {
+                assert_eq!((g.x.fract(), g.y.fract()), (0.0, 0.0), "{size}: {g:?}");
+            }
+            let w = layout.size[0];
+            assert_eq!(w.fract(), 0.0, "{size}");
+            assert!(w > last, "{size} px is {w} wide, after {last}");
+            last = w;
         }
-        assert_eq!(
-            shaper.family("quanta strike mono").as_deref(),
-            Some(PIXEL_FAMILY)
-        );
+        // Below half a pixel there's nothing to draw.
+        assert_eq!(shaper.layout(&font, 0.4, "a", true), Layout::default());
         assert_eq!(shaper.family("inter").as_deref(), Some(INTER_FAMILY));
     }
 
     #[test]
     fn family_list_is_sorted_and_deduplicated() {
-        // Upright and italic share the family, and so do the 12 strike's
-        // weights: listed once.
-        let mut expected = vec![INTER_FAMILY.to_string()];
-        let mut strikes: Vec<String> = STRIKE_SIZES.iter().map(|k| strike_family(*k)).collect();
-        strikes.sort_by_key(|f| f.to_lowercase());
-        expected.extend(strikes);
-        assert_eq!(families_of(&bundled_db()), expected);
+        // Upright and italic share the family: listed once.
+        assert_eq!(families_of(&bundled_db()), vec![INTER_FAMILY.to_string()]);
         assert_eq!(
             find_family(&bundled_db(), "inter variable").as_deref(),
             Some(INTER_FAMILY)
@@ -628,7 +597,7 @@ mod tests {
     fn lines_stack_and_the_box_holds_them() {
         let mut s = shaper();
         let f = ScriptFont::default();
-        let one = s.layout(&f, 20.0, "Hello");
+        let one = s.layout(&f, 20.0, "Hello", false);
         assert_eq!(one.size[1], 24.0, "one line of 20 × 1.2");
         assert!(one.size[0] > 30.0 && one.size[0] < 70.0, "{:?}", one.size);
         let glyphs: Vec<_> = one.runs.iter().flat_map(|r| &r.glyphs).collect();
@@ -640,7 +609,7 @@ mod tests {
             "{glyphs:?}"
         );
 
-        let two = s.layout(&f, 20.0, "Hello\nHello wide");
+        let two = s.layout(&f, 20.0, "Hello\nHello wide", false);
         assert_eq!(two.size[1], 48.0);
         assert!(two.size[0] > one.size[0]);
         let second = two.runs.iter().flat_map(|r| &r.glyphs).nth(5).unwrap();
@@ -652,21 +621,21 @@ mod tests {
         let mut s = shaper();
         let f = ScriptFont::default();
         for (size, text) in [(16.0, ""), (0.0, "a"), (-3.0, "a"), (f32::NAN, "a")] {
-            assert_eq!(s.layout(&f, size, text), Layout::default());
+            assert_eq!(s.layout(&f, size, text, false), Layout::default());
         }
     }
 
     #[test]
     fn same_text_same_layout_and_weight_changes_the_key() {
         let f = ScriptFont::default();
-        let a = shaper().layout(&f, 16.0, "Same ÅÄÖ");
-        let b = shaper().layout(&f, 16.0, "Same ÅÄÖ");
+        let a = shaper().layout(&f, 16.0, "Same ÅÄÖ", false);
+        let b = shaper().layout(&f, 16.0, "Same ÅÄÖ", false);
         assert_eq!(a, b);
         let bold = ScriptFont {
             weight: 800,
             ..ScriptFont::default()
         };
-        let c = shaper().layout(&bold, 16.0, "Same ÅÄÖ");
+        let c = shaper().layout(&bold, 16.0, "Same ÅÄÖ", false);
         assert_ne!(a.runs[0].face.key, c.runs[0].face.key);
         assert_eq!(c.runs[0].weight, 800);
     }

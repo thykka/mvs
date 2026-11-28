@@ -13,6 +13,8 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 cosmic-text = { version = "0.19", default-features = false, features = ["std", "swash"] }
 wuff = "0.2"
 swash = "0.2"
+# The version swash uses: pixel mode hints with it directly (`hinting.rs`).
+skrifa = "0.44"
 
 [lints]
 workspace = true
