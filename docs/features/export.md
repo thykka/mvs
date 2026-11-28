@@ -17,6 +17,7 @@ Render the whole project, frame by frame, into an MP4 ready for YouTube. The res
 - **Quality:** Standard, High (default) or Maximum, a constant-quality target for either encoder. Still or simple content stays small, and busy content gets more bits, up to a cap.
 - **Info:** resolution and fps (from the project), duration, and the planned audio handling.
 - **ffmpeg is detected at startup** from settings or PATH, with `ffmpeg -encoders` checked for `h264_nvenc`. If NVENC isn't available, x264 is preselected and the dialog says why.
+- **Title bar:** "Export video" with a × that closes the dialog, as Escape does. The × replaces the old Cancel button, so Export is the only button at the bottom. A click on the backdrop does nothing, so a typed path isn't lost to a stray click. The progress and result dialogs share this title bar (`DESIGN.md` → Dialogs).
 
 ### Render
 
@@ -25,7 +26,8 @@ Render the whole project, frame by frame, into an MP4 ready for YouTube. The res
 - It renders frames `0 … N−1` with the frame-exact times from `project-model.md`, at full resolution and with no catch-up cap or skipping.
 - Each frame is read back as RGBA8 (double-buffered) and written to ffmpeg's stdin.
 - **Progress:** a frame counter, an ETA and the current speed (×realtime).
-- **Cancel** stops ffmpeg and deletes the partial file.
+- **Cancel**, or the progress dialog's ×, stops ffmpeg and deletes the partial file. Escape doesn't, so one key press can't throw away a long render.
+- **The result dialog** closes with OK, its × or Escape.
 - **Script errors** abort the export and show the layer, file and line. **ffmpeg failures** show the last 20 lines of its stderr.
 
 ### ffmpeg command

@@ -134,6 +134,8 @@ Every one of these parameters can be modulated.
 - A layer list for adding, removing, duplicating, reordering and toggling layers
 - An inspector for the selected layer's parameters and modulation, with timing values in `bar:beat.ff` (`features/layer-list-inspector.md`)
 - **No icon glyphs:** controls and states use text labels and color (`hide`, `reset`, `error`, a red name). Icons, if they ever come, will be dedicated graphics, not font glyphs (egui's bundled UI font doesn't have most of them anyway).
+- **Dialogs** (Settings, and export's dialog, progress and result) share one look, decided with the user on 2026-11-28. Each is an `egui::Modal`, so it's centered and blocks the app behind a dimmed backdrop. Its first row is a title bar: the title, then a close button at the right, painted as an X like egui's window close button (not a glyph), with a separator below. The X and Escape close the dialog, unless a dialog says otherwise. A click on the backdrop does nothing. The unsaved-changes prompt keeps its plain look: its three buttons are the answer.
+- **The right-hand panel can be narrower than its contents:** they scroll sideways instead of widening the panel. Before, the panel followed a drag below its contents' width and then snapped wider on release, because egui stores the panel's actual width (decided with the user, 2026-11-28).
 
 ## Decided by the implementer
 

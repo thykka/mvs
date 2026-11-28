@@ -114,7 +114,7 @@ The file is written when a setting changes (not during a drag) and on exit. It g
 #### Settings window
 
 - **Opens from a Settings… button at the right end of the top bar.** The file path label stops before it. The button is there whether or not a song is loaded.
-- **Not modal:** an ordinary window, closed with its ×, so the app stays usable while it's open. The export dialog's backdrop covers it like the rest of the app.
+- **Modal and centered**, with the shared dialog title bar (`DESIGN.md` → Dialogs): "Settings", and a × that closes it, as Escape does. Changed from a movable window after the user tried it (2026-11-28), to match the export dialog.
 - **Sections by topic**, so later settings each get their own:
   - **ffmpeg:** a path field, Browse… (a file dialog, `.exe` only on Windows) and Use PATH.
     - A blank field means `ffmpeg` on PATH. The hint text says so.
@@ -151,9 +151,9 @@ The unsaved-changes prompt is in `crates/mvs-app` (2026-11-28):
 
 App settings and the Settings window are in `crates/mvs-app` (2026-11-28):
 - `settings` loads and saves `Settings` with serde (`#[serde(default)]`, so missing fields take their defaults). On Linux the file is under `XDG_CONFIG_HOME`, or `~/.config`. Unit tests cover a missing, partial and broken file, a round trip, and bringing values back in range.
-- `settings_ui::SettingsWindow` draws the window and returns actions for the app to apply.
+- `settings_ui::SettingsWindow` draws the dialog and returns actions for the app to apply. `dialog::show` is the shared dialog: a `Modal` with a fixed width, so the right-aligned close button can't stretch it, and Escape consumed only when `Escape::Closes`.
 - The app saves when the settings differ from the last write and no pointer button is down, and once more in `on_exit`.
-- The panel sizes are read back from each panel's rect after it's drawn, and passed in as `default_size` at start.
+- The panel sizes are read back from each panel's rect after it's drawn, and passed in as `default_size` at start. egui stores a panel's drawn size, not the size it was given, so the sidebar's contents fill its width and the list fills its height. Without that, a project with no layers shrank the panel to 200 px on its first frame, and a short list shrank the split, and both were saved. It was also the cause of the snap on release: contents wider than the dragged size widened the panel. Now the inspector and the list scroll both ways instead.
 - `ExportUi::new` and `redetect` take the ffmpeg path. `VideoFiles::set_ffmpeg` drops every source and clip when the path changes, so they're probed again with the new one. `set_proxy_cap` replaces the old 20 GB constant, and `clear_cache` is `cache::enforce` with a cap of 0.
 - Checked under Xvfb (2026-11-28), with scratch config and cache folders:
   - the button at the right end of the top bar, with no song loaded
@@ -162,6 +162,9 @@ App settings and the Settings window are in `crates/mvs-app` (2026-11-28):
   - Use PATH finding ffmpeg again
   - the cap set to 50 GB and saved
   - 0.5 GB of dummy proxies showing as in use, and Clear removing them
+  - with the dialog helper, the Settings, export, progress and result dialogs all centered with the same title bar. Escape closes Settings. The result's X closes it, and the progress dialog's X cancels the export and deletes the partial file.
+  - a fresh start with no layers keeping 360 px, and a one-layer list keeping 240 px
+  - a drag below the contents' width staying at 200 px mid-drag and after release, with the inspector's fields cut at the edge
 
 ## Acceptance criteria
 
