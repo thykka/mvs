@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui;
 use mvs_export::ffmpeg::Detected;
 
+use crate::dialog::{self, Escape};
 use crate::settings::Settings;
 
 /// What the window asks the app to do.
@@ -73,62 +74,60 @@ impl SettingsWindow {
         detected: Option<&Result<Detected, String>>,
     ) -> Vec<SettingsAction> {
         let mut actions = Vec::new();
-        let mut open = self.open;
-        egui::Window::new("Settings")
-            .open(&mut open)
-            .collapsible(false)
-            .resizable(false)
-            .show(ctx, |ui| {
-                ui.heading("ffmpeg");
-                ui.label("Export and video layers run it. ffprobe is looked for next to it.");
-                ui.horizontal(|ui| {
-                    let field = ui.add(
-                        egui::TextEdit::singleline(&mut self.field)
-                            .hint_text("ffmpeg on PATH")
-                            .desired_width(320.0),
-                    );
-                    if !field.has_focus() {
-                        let current = path_text(settings.ffmpeg.as_deref());
-                        if field.lost_focus() && parse_path(&self.field) != settings.ffmpeg {
-                            actions.push(SettingsAction::SetFfmpeg(parse_path(&self.field)));
-                        } else {
-                            self.field = current;
-                        }
+        if !self.open {
+            return actions;
+        }
+        let ((), close) = dialog::show(ctx, "settings", "Settings", 500.0, Escape::Closes, |ui| {
+            ui.heading("ffmpeg");
+            ui.label("Export and video layers run it. ffprobe is looked for next to it.");
+            ui.horizontal(|ui| {
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut self.field)
+                        .hint_text("ffmpeg on PATH")
+                        .desired_width(320.0),
+                );
+                if !field.has_focus() {
+                    let current = path_text(settings.ffmpeg.as_deref());
+                    if field.lost_focus() && parse_path(&self.field) != settings.ffmpeg {
+                        actions.push(SettingsAction::SetFfmpeg(parse_path(&self.field)));
+                    } else {
+                        self.field = current;
                     }
-                    if ui.button("Browse…").clicked() {
-                        actions.push(SettingsAction::BrowseFfmpeg);
-                    }
-                    if ui
-                        .add_enabled(settings.ffmpeg.is_some(), egui::Button::new("Use PATH"))
-                        .on_hover_text("Run the ffmpeg found on PATH")
-                        .clicked()
-                    {
-                        actions.push(SettingsAction::SetFfmpeg(None));
-                    }
-                });
-                match detected {
-                    None => {
-                        ui.label("Looking for ffmpeg…");
-                    }
-                    Some(Ok(d)) => {
-                        let nvenc = if d.nvenc {
-                            "NVENC available"
-                        } else {
-                            "no NVENC, export uses x264"
-                        };
-                        ui.label(format!("Found {} ({nvenc}).", d.path.display()));
-                    }
-                    Some(Err(e)) => {
-                        ui.colored_label(
+                }
+                if ui.button("Browse…").clicked() {
+                    actions.push(SettingsAction::BrowseFfmpeg);
+                }
+                if ui
+                    .add_enabled(settings.ffmpeg.is_some(), egui::Button::new("Use PATH"))
+                    .on_hover_text("Run the ffmpeg found on PATH")
+                    .clicked()
+                {
+                    actions.push(SettingsAction::SetFfmpeg(None));
+                }
+            });
+            match detected {
+                None => {
+                    ui.label("Looking for ffmpeg…");
+                }
+                Some(Ok(d)) => {
+                    let nvenc = if d.nvenc {
+                        "NVENC available"
+                    } else {
+                        "no NVENC, export uses x264"
+                    };
+                    ui.label(format!("Found {} ({nvenc}).", d.path.display()));
+                }
+                Some(Err(e)) => {
+                    ui.colored_label(
                             ui.visuals().error_fg_color,
                             format!("Not found: {e}. Install it with `winget install ffmpeg`, or set its path here."),
                         );
-                    }
                 }
-                ui.separator();
-                ui.heading("Video proxies");
-                ui.label("Smaller copies of video files, made in the background for smooth scrubbing.");
-                ui.horizontal(|ui| {
+            }
+            ui.separator();
+            ui.heading("Video proxies");
+            ui.label("Smaller copies of video files, made in the background for smooth scrubbing.");
+            ui.horizontal(|ui| {
                     ui.label("Cache cap:");
                     let mut cap = settings.proxy_cap_gb;
                     let field = ui
@@ -140,22 +139,24 @@ impl SettingsWindow {
                         actions.push(SettingsAction::SetProxyCap(cap));
                     }
                 });
-                ui.horizontal(|ui| {
-                    match self.cache_used {
-                        Some(b) => ui.label(format!("In use: {:.1} GB", gb(b))),
-                        None => ui.label("In use: unknown"),
-                    };
-                    if ui
-                        .button("Clear proxy cache")
-                        .on_hover_text("Remove every proxy the open project doesn't use")
-                        .clicked()
-                    {
-                        actions.push(SettingsAction::ClearProxies);
-                        self.stale_size = true;
-                    }
-                });
+            ui.horizontal(|ui| {
+                match self.cache_used {
+                    Some(b) => ui.label(format!("In use: {:.1} GB", gb(b))),
+                    None => ui.label("In use: unknown"),
+                };
+                if ui
+                    .button("Clear proxy cache")
+                    .on_hover_text("Remove every proxy the open project doesn't use")
+                    .clicked()
+                {
+                    actions.push(SettingsAction::ClearProxies);
+                    self.stale_size = true;
+                }
             });
-        self.open = open;
+        });
+        if close {
+            self.open = false;
+        }
         actions
     }
 }

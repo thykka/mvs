@@ -1153,7 +1153,11 @@ impl App {
             .resizable(true)
             .default_size(self.settings.layer_list_height)
             .size_range(80.0..=max)
-            .show(ui, |ui| show_list(self, ui));
+            .show(ui, |ui| {
+                // Fills the panel, so a short list doesn't shrink the split.
+                ui.set_min_height(ui.available_height());
+                show_list(self, ui);
+            });
         self.settings.layer_list_height = list.response.rect.height();
         let time = self.time_context();
         let readings = self.readings();
@@ -1917,7 +1921,12 @@ impl eframe::App for App {
                 .resizable(true)
                 .default_size(self.settings.layer_panel_width)
                 .size_range(200.0..=600.0)
-                .show(ui, |ui| self.layer_panel(ui));
+                .show(ui, |ui| {
+                    // egui keeps a panel's drawn size: contents that don't
+                    // fill it would shrink it, and the saved width with it.
+                    ui.set_min_width(ui.available_width());
+                    self.layer_panel(ui);
+                });
             self.settings.layer_panel_width = panel.response.rect.width();
         }
         // Transport input (seeks, scale) is in; render the frame it shows.

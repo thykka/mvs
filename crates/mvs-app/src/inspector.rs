@@ -331,7 +331,9 @@ impl Inspector {
                 families,
                 script,
             };
-            egui::ScrollArea::vertical()
+            // Both ways: a panel narrower than the fields scrolls sideways
+            // instead of growing (`DESIGN.md` → MVP UI).
+            egui::ScrollArea::both()
                 .auto_shrink([false, false])
                 .show(ui, |ui| f.sections(ui, layer, media_error));
         }

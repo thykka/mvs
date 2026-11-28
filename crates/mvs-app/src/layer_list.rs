@@ -249,7 +249,7 @@ impl LayerList {
         ui.separator();
         let len = project.layers.len();
         let mut row_rects = Vec::with_capacity(len);
-        egui::ScrollArea::vertical()
+        egui::ScrollArea::both()
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 for row in 0..len {

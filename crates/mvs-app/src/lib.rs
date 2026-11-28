@@ -5,6 +5,7 @@
 //! tested; the window itself has no UI tests.
 
 pub mod app;
+pub mod dialog;
 pub mod export_ui;
 pub mod families;
 pub mod file_dialog;

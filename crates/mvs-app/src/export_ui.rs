@@ -21,6 +21,7 @@ use mvs_core::project::{Encoder, Project, Quality};
 use mvs_export::ffmpeg::{AudioInput, Detected, detect};
 use mvs_export::job::{ExportJob, ExportRequest, Outcome};
 
+use crate::dialog::{self, Escape};
 use crate::position::timecode;
 
 /// `<project name>.mp4` next to the project file. A project not saved yet is
@@ -238,24 +239,32 @@ impl ExportUi {
             action = self.dialog_ui(egui_ctx, ctx);
         }
         if let Some(run) = &self.running {
-            let mut cancel = false;
-            egui::Modal::new(egui::Id::unique("export progress")).show(egui_ctx, |ui| {
-                ui.heading("Exporting");
-                cancel = progress_ui(ui, run);
-            });
-            if cancel {
+            let (cancel, close) = dialog::show(
+                egui_ctx,
+                "export progress",
+                "Exporting",
+                400.0,
+                Escape::Ignored,
+                |ui| progress_ui(ui, run),
+            );
+            if cancel || close {
                 run.job.cancel();
             }
             egui_ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         if let Some(text) = &self.result {
-            let mut close = false;
-            egui::Modal::new(egui::Id::unique("export result")).show(egui_ctx, |ui| {
-                ui.set_max_width(640.0);
-                ui.label(text);
-                close = ui.button("OK").clicked();
-            });
-            if close {
+            let (ok, close) = dialog::show(
+                egui_ctx,
+                "export result",
+                "Export",
+                520.0,
+                Escape::Closes,
+                |ui| {
+                    ui.label(text);
+                    ui.button("OK").clicked()
+                },
+            );
+            if ok || close {
                 self.result = None;
             }
         }
@@ -271,85 +280,101 @@ impl ExportUi {
             return Action::None;
         };
         let mut start = false;
-        let mut close = false;
         let mut browse = false;
         let out = &ctx.project.output;
         let fps = out.fps.max(1);
-        egui::Modal::new(egui::Id::unique("export dialog")).show(egui_ctx, |ui| {
-            ui.set_width(520.0);
-            ui.heading("Export video");
-            ui.horizontal(|ui| {
-                ui.label("Output:");
-                ui.add(egui::TextEdit::singleline(&mut dialog.output).desired_width(360.0));
-                browse = ui.button("Browse…").clicked();
-            });
-            let nvenc = matches!(&ffmpeg, Some(Ok(d)) if d.nvenc);
-            ui.horizontal(|ui| {
-                ui.label("Encoder:");
-                ui.add_enabled_ui(nvenc, |ui| {
-                    ui.radio_value(&mut dialog.encoder, Encoder::Nvenc, "NVENC (GPU)");
+        let ((), close) = dialog::show(
+            egui_ctx,
+            "export dialog",
+            "Export video",
+            520.0,
+            Escape::Closes,
+            |ui| {
+                ui.horizontal(|ui| {
+                    ui.label("Output:");
+                    ui.add(egui::TextEdit::singleline(&mut dialog.output).desired_width(360.0));
+                    browse = ui.button("Browse…").clicked();
                 });
-                ui.radio_value(&mut dialog.encoder, Encoder::X264, "x264 (CPU, slower)");
-            });
-            ui.horizontal(|ui| {
-                ui.label("Quality:");
-                for (q, name, tip) in [
-                    (Quality::Standard, "Standard", "Smaller files; fine for most uploads"),
-                    (Quality::High, "High", "The default: a good balance for YouTube uploads"),
-                    (Quality::Maximum, "Maximum", "Biggest files; for archiving or further editing"),
-                ] {
-                    ui.radio_value(&mut dialog.quality, q, name).on_hover_text(tip);
-                }
-            });
-            ui.label(
+                let nvenc = matches!(&ffmpeg, Some(Ok(d)) if d.nvenc);
+                ui.horizontal(|ui| {
+                    ui.label("Encoder:");
+                    ui.add_enabled_ui(nvenc, |ui| {
+                        ui.radio_value(&mut dialog.encoder, Encoder::Nvenc, "NVENC (GPU)");
+                    });
+                    ui.radio_value(&mut dialog.encoder, Encoder::X264, "x264 (CPU, slower)");
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Quality:");
+                    for (q, name, tip) in [
+                        (
+                            Quality::Standard,
+                            "Standard",
+                            "Smaller files; fine for most uploads",
+                        ),
+                        (
+                            Quality::High,
+                            "High",
+                            "The default: a good balance for YouTube uploads",
+                        ),
+                        (
+                            Quality::Maximum,
+                            "Maximum",
+                            "Biggest files; for archiving or further editing",
+                        ),
+                    ] {
+                        ui.radio_value(&mut dialog.quality, q, name)
+                            .on_hover_text(tip);
+                    }
+                });
+                ui.label(
                 "Quality sets a constant-quality target: still or simple content stays small, busy content gets more bits (up to a cap).",
             );
-            match &ffmpeg {
-                None => {
-                    ui.label("Looking for ffmpeg…");
-                }
-                Some(Err(e)) => {
-                    ui.colored_label(
+                match &ffmpeg {
+                    None => {
+                        ui.label("Looking for ffmpeg…");
+                    }
+                    Some(Err(e)) => {
+                        ui.colored_label(
                         ui.visuals().error_fg_color,
                         format!("ffmpeg wasn't found ({e}). Install it with `winget install ffmpeg`, or set its path in Settings…"),
                     );
+                    }
+                    Some(Ok(d)) if !d.nvenc => {
+                        ui.label("NVENC isn't available here (no NVIDIA GPU or driver, or ffmpeg was built without it), so x264 is used.");
+                    }
+                    Some(Ok(_)) => {}
                 }
-                Some(Ok(d)) if !d.nvenc => {
-                    ui.label("NVENC isn't available here (no NVIDIA GPU or driver, or ffmpeg was built without it), so x264 is used.");
+                ui.separator();
+                ui.label(format!("{} × {} at {fps} fps", out.width, out.height));
+                match ctx.audio_len {
+                    Some(len) => {
+                        let duration = ctx.project.duration(len);
+                        let frames = mvs_core::time::frame_count(duration, fps);
+                        ui.label(format!(
+                            "Duration {} ({frames} frames)",
+                            timecode(frames, fps)
+                        ));
+                    }
+                    None => {
+                        ui.label("Waiting for the audio to decode…");
+                    }
                 }
-                Some(Ok(_)) => {}
-            }
-            ui.separator();
-            ui.label(format!("{} × {} at {fps} fps", out.width, out.height));
-            match ctx.audio_len {
-                Some(len) => {
-                    let duration = ctx.project.duration(len);
-                    let frames = mvs_core::time::frame_count(duration, fps);
-                    ui.label(format!(
-                        "Duration {} ({frames} frames)",
-                        timecode(frames, fps)
-                    ));
+                ui.label(audio_text(ctx.project));
+                let waiting = needs_analysis(ctx.project) && ctx.analysis.is_none();
+                if waiting {
+                    ui.label(
+                        "Waiting for the audio analysis (audio modulators and scripts read it)…",
+                    );
                 }
-                None => {
-                    ui.label("Waiting for the audio to decode…");
-                }
-            }
-            ui.label(audio_text(ctx.project));
-            let waiting = needs_analysis(ctx.project) && ctx.analysis.is_none();
-            if waiting {
-                ui.label("Waiting for the audio analysis (audio modulators and scripts read it)…");
-            }
-            ui.separator();
-            let ready = matches!(&ffmpeg, Some(Ok(_)))
-                && ctx.audio_len.is_some()
-                && !waiting
-                && ctx.render_state.is_some()
-                && !dialog.output.trim().is_empty();
-            ui.horizontal(|ui| {
+                ui.separator();
+                let ready = matches!(&ffmpeg, Some(Ok(_)))
+                    && ctx.audio_len.is_some()
+                    && !waiting
+                    && ctx.render_state.is_some()
+                    && !dialog.output.trim().is_empty();
                 start = ui.add_enabled(ready, egui::Button::new("Export")).clicked();
-                close = ui.button("Cancel").clicked();
-            });
-        });
+            },
+        );
         if close {
             self.dialog = None;
             return Action::None;
