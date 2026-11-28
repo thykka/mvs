@@ -52,7 +52,7 @@ Why a proxy: long-GOP HEVC (a keyframe every 1–2 s in typical captures) means 
 - **Format:** mvs's own frame store. ffmpeg decodes the source once (`-hwaccel auto`) at half the source size (960×540 for 1080p) and emits JPEG frames at quality about 85. mvs writes them into one file with an index of pts → offset. The preview decodes a frame in-process with a Rust JPEG decoder. About 300 MB per minute of 1080p60.
 - **Location:** `%LOCALAPPDATA%/mvs/proxies/`, keyed by a hash of the source's absolute path, size and modification time. The project folder stays clean, and a changed source gets a new proxy.
 - **Generation:** in the background, on import and on project open when a proxy is missing. Progress shows on the layer's bar in the timeline and in its list row.
-- **Cap:** 20 GB by default (a constant until app settings exist, then a setting, with a "Clear proxy cache" action). The cap is soft. When a new proxy is made, proxies of other projects are removed, least recently used first. Proxies the open project uses are never removed. If they alone exceed the cap, they're kept and the app shows a one-time notice ("Proxies for this project use 34 GB, over the 20 GB cap").
+- **Cap:** 20 GB by default, set in the Settings window, which also has a "Clear proxy cache" action (`project-model.md` → Settings window). The cap is soft. When a new proxy is made, proxies of other projects are removed, least recently used first. Proxies the open project uses are never removed. If they alone exceed the cap, they're kept and the app shows a one-time notice ("Proxies for this project use 34 GB, over the 20 GB cap").
 
 ### Timeline: trim, move and split
 

@@ -100,6 +100,7 @@ One plain-data project model that all other features read, saved as human-readab
 
 `%APPDATA%/mvs/settings.json` holds:
 - the ffmpeg path
+- the proxy cache cap (`video-layer.md` → Proxies)
 - the layer panel's width and split
 - the loop scrub toggle and length
 
@@ -122,8 +123,11 @@ The file is written when a setting changes (not during a drag) and on exit. It g
     - A status line says "Looking for ffmpeg…", "Found <path>" (with whether NVENC is available), or "Not found", with the error and the `winget install ffmpeg` hint.
     - ffprobe is looked for next to ffmpeg.
     - A change runs the detection again and makes video layers probe their files again, so files that failed for want of ffmpeg recover.
-  - **Scrubbing** (proposed): the loop scrub toggle and length, the same values as in the transport row. Both places stay for now, for discoverability. If the transport row runs out of space, the copies there can go.
-- The panel width and split have no field: they're set by dragging.
+  - **Video proxies:**
+    - The cap in GB (1–1000, default 20). A lower cap applies the next time a proxy is made, as the cap always has.
+    - What the cache uses now, read when the window opens and after a clear.
+    - **Clear proxy cache:** removes every proxy the open project doesn't use. The ones it uses are being read, and would only be made again at once. The size readout updates after it.
+- **No fields for** the panel width and split (set by dragging) or the loop scrub toggle and length (in the transport row). The user decided against repeating loop scrub in the window (2026-11-28): two places for one setting would mostly confuse.
 - **Messages about a missing ffmpeg** (the export dialog, Video…) say to set its path in Settings….
 
 ### Unsaved changes
