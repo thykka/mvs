@@ -17,7 +17,7 @@ This document holds the agreed product and architecture decisions. Changes made 
 | `docs/dev/WORKFLOW.md` | Branches, commits, merging, testing, CI, session ritual |
 | `docs/dev/GUARDRAILS.md` | Every guardrail: what it protects and how it's enforced |
 | `docs/dev/LESSONS.md` | Mistake log feeding the CLAUDE.md and guardrail loop |
-| `docs/user/*.md` | User guide pages (shortcuts and gestures), until the repository is public and they move to its wiki |
+| `docs/user/*.md` | User docs (the guide, shortcuts and gestures), until the repository is public and they move to its wiki |
 | `docs/scripting/API.md` | Lua scripting reference, gathered from `script-runtime.md` and `script-drawing.md`; the specs win where they differ |
 
 ## Stack

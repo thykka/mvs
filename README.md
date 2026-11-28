@@ -1,65 +1,22 @@
 # mvs: music visualizer studio
 
-A personal Windows tool for building audio-reactive music videos and rendering them to MP4. You load a song, stack layers of images, text, video clips and Lua scripts on a timeline, make their parameters move with the music, and export.
+Make music videos that move with the song. Stack images, text, video clips and Lua scripts on a timeline, and let the audio and the tempo drive them.
 
-The design is in [`docs/DESIGN.md`](docs/DESIGN.md), and the current state in [`docs/STATUS.md`](docs/STATUS.md).
+- **Audio-reactive:** any number can follow the bass, mids, treble, loudness or a frequency range, or move in time with the beat.
+- **Keyframes** on a beat-and-bar grid, with easing.
+- **Script layers:** write your own visuals in Lua, with the audio analysis as input. See the [scripting API](docs/scripting/API.md).
+- **What you preview is what you export:** every frame renders the same way in both.
 
 ## Getting started
 
-1. **Open a song:** Open… (Ctrl+O) takes an MP3 or FLAC and starts a new project around it. Or pass the file on the command line.
-2. **Set the tempo:** type the BPM in the transport row, and put the playhead on the first downbeat and click **Beat 1 here**. The timeline's beat and bar grid, beat snapping and tempo-synced modulation all follow it.
-3. **Add layers** with **Add…** above the layer list. A new layer goes above the selected one.
-4. **Edit the selected layer** in the inspector, below the list. Most values can be keyframed with the key button next to a field, and numbers can be **modulated** with `mod`.
-5. **Save** with Ctrl+S. A new project is saved next to its song as `<song name>.mvs.json`. The window title shows `*` while there are unsaved changes, and closing or opening another project asks first.
-6. **Export** (Ctrl+E) renders the project to MP4 with ffmpeg, using NVENC on an NVIDIA GPU or x264 otherwise.
+mvs runs on Windows and macOS, and is built from source.
 
-ffmpeg must be installed (`winget install ffmpeg`). It's found on PATH, or set its path in **Settings…** (top right).
+1. Install [Rust](https://rustup.rs), and a C compiler: the Visual Studio Build Tools (C++ workload) on Windows, or `xcode-select --install` on macOS.
+2. Install ffmpeg: `winget install ffmpeg` on Windows, `brew install ffmpeg` on macOS.
+3. Build it: `cargo xtask dist`. The app is in `dist/`.
 
-Keyboard shortcuts and timeline gestures are in [`docs/user/shortcuts.md`](docs/user/shortcuts.md).
-
-## Layers
-
-| Type | What it is |
-|---|---|
-| Image | A PNG or JPEG, fitted to the canvas in one of several modes. |
-| Text | Text in any installed font, with outline and shadow. |
-| Video | A clip from an MP4, MOV, MKV, WebM or AVI file. It plays at the source's own speed, and can be trimmed, moved and split. mvs makes a smaller proxy of each file in the background, so scrubbing stays smooth. |
-| Script | A Lua file that draws each frame, with the audio analysis and its own parameters as input. The API is in [`docs/scripting/API.md`](docs/scripting/API.md). A script reloads when its file is saved. |
-
-Every layer has timing (in and out points and fades), opacity, a blend mode (normal, add, screen, multiply or difference), a transform (position, scale, rotation and anchor) and a seed for randomness.
-
-**Modulation** adds a moving value to a parameter's base value. Its source is an audio feature (RMS, the bass, mid and treble bands, or an FFT bin range), a tempo LFO (sine, saw, square or a pulse on each beat), or seeded random at a tempo-based rate. Each modulation can smooth, shape, invert and scale its source.
-
-## Command line
-
-```
-mvs [project.mvs.json | song.mp3 | song.flac]
-```
-
-With a project file, mvs opens it. With a song, it starts a new project around it. With nothing, it starts empty.
-
-## Files
-
-- **Projects** are single `.mvs.json` files. Media is stored by path relative to the project file, so a project folder can move as a whole.
-- **Exports** go to `<project name>.mp4` next to the project by default.
-- **App settings** are in `%APPDATA%\mvs\settings.json`: the ffmpeg path, the proxy cache cap, the sidebar's size and the loop scrub setting.
-- **Video proxies** are in `%LOCALAPPDATA%\mvs\proxies\`, capped at 20 GB by default. Settings… shows their size, changes the cap, and can clear the ones the open project doesn't use.
+Then open a song (MP3 or FLAC) and start adding layers. The [user guide](docs/user/guide.md) walks through the rest, and the [shortcuts](docs/user/shortcuts.md) page lists the keys.
 
 ## Development
 
-### Setup (Windows)
-
-1. Install [Rust](https://rustup.rs) and the Visual Studio Build Tools (C++ workload). The Rust version is pinned in `rust-toolchain.toml`, and rustup installs it on the first build.
-2. Install ffmpeg: `winget install ffmpeg`
-3. Install the git hooks: `cargo xtask install-hooks`
-
-### Commands
-
-| Command | What it does |
-|---|---|
-| `cargo run -p mvs-app` | Run the app |
-| `cargo xtask dist` | Release build into `dist/` |
-| `cargo xtask check` | Tier 0 checks (pre-commit hook) |
-| `cargo xtask ci` | Tier 1 checks (pre-push hook, CI) |
-
-CI runs both check tiers on every push. Windows builds are local only. How work is done in this repo is in [`docs/dev/WORKFLOW.md`](docs/dev/WORKFLOW.md).
+Install the git hooks with `cargo xtask install-hooks`, and run the app with `cargo run -p mvs-app`. The hooks run the checks: `cargo xtask check` before each commit and `cargo xtask ci` before each push. How work is done here is in [`docs/dev/WORKFLOW.md`](docs/dev/WORKFLOW.md), and the design in [`docs/DESIGN.md`](docs/DESIGN.md).

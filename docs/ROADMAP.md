@@ -50,7 +50,7 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `ui`: one **Add…** button with a layer type menu (Image…, Video…, Text, Script…) instead of a button per type ([spec](features/layer-list-inspector.md#1-layer-list))
 - [x] `video`: Video clip layers: `source_in`, frame mapping by pts, decoding through ffmpeg with hardware decoding, and background proxies for the preview ([spec](features/video-layer.md))
 - [x] `timeline`: body drag for every layer type, moving its keys (Shift: without them); left-edge trim that keeps a clip's picture in place; split for video layers ([spec](features/video-layer.md#timeline-trim-move-and-split))
-- [x] `docs`: Document the implemented features in README.md, with command-line arguments; keyboard shortcuts and gestures in `docs/user/shortcuts.md` (moved out of the README to keep it short, 2026-11-28)
+- [x] `docs`: Document the implemented features: a short README (what mvs is, installing, development), with the user guide, command-line arguments and files in `docs/user/guide.md` and the keyboard shortcuts and gestures in `docs/user/shortcuts.md` (the user asked for a concise README, 2026-11-28)
 
 ## Phase 2: Effects
 
