@@ -149,6 +149,20 @@ The unsaved-changes prompt is in `crates/mvs-app` (2026-11-28):
 - Shortcuts are off while the prompt is open.
 - Unit tests cover the decisions. The user checked the prompt on Windows (2026-11-28).
 
+App settings and the Settings window are in `crates/mvs-app` (2026-11-28):
+- `settings` loads and saves `Settings` with serde (`#[serde(default)]`, so missing fields take their defaults). On Linux the file is under `XDG_CONFIG_HOME`, or `~/.config`. Unit tests cover a missing, partial and broken file, a round trip, and bringing values back in range.
+- `settings_ui::SettingsWindow` draws the window and returns actions for the app to apply.
+- The app saves when the settings differ from the last write and no pointer button is down, and once more in `on_exit`.
+- The panel sizes are read back from each panel's rect after it's drawn, and passed in as `default_size` at start.
+- `ExportUi::new` and `redetect` take the ffmpeg path. `VideoFiles::set_ffmpeg` drops every source and clip when the path changes, so they're probed again with the new one. `set_proxy_cap` replaces the old 20 GB constant, and `clear_cache` is `cache::enforce` with a cap of 0.
+- Checked under Xvfb (2026-11-28), with scratch config and cache folders:
+  - the button at the right end of the top bar, with no song loaded
+  - the window opening
+  - a wrong typed path showing "Not found" and being saved
+  - Use PATH finding ffmpeg again
+  - the cap set to 50 GB and saved
+  - 0.5 GB of dummy proxies showing as in use, and Clear removing them
+
 ## Acceptance criteria
 
 - Save → load → save produces byte-identical JSON.

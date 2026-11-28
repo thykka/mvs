@@ -8,7 +8,7 @@ Build a project in the app instead of by hand: add, arrange, hide and remove lay
 
 ## Shared rules
 
-- **Layout:** one resizable right-hand panel beside the canvas. The layer list is on top, the inspector below, with a draggable split. Width and split use defaults until app settings exist, then are kept there.
+- **Layout:** one resizable right-hand panel beside the canvas. The layer list is on top, the inspector below, with a draggable split. Width and split are kept in app settings.
   - The panel is hidden until the project has a song (or layers of its own, as a project saved without a song has). Opening a song starts a new project, so layers added before it would be lost; with Add disabled instead, the panel would have nothing to do.
 - **Every edit is a command**, so it's undoable and sets the dirty flag.
   - A drag is one undo step (`begin_gesture` on drag start, `end_gesture` on drag stop), like the BPM field.

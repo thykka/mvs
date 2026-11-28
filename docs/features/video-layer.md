@@ -69,7 +69,7 @@ Why a proxy: long-GOP HEVC (a keyframe every 1–2 s in typical captures) means 
 
 - **Add…** opens the layer type menu (`layer-list-inspector.md` → Layer list). **Video…** opens the file dialog for `.mp4 .mov .mkv .webm .avi`, one file at a time. Cancelling adds nothing.
 - The layer is named after the file stem. It starts at the playhead and runs for the whole source. Past the project end it simply isn't rendered. Fit is `cover`.
-- `ffprobe` is found next to `ffmpeg` (PATH until app settings exist). When it's missing, Video… shows the same "ffmpeg not found" message as export.
+- `ffprobe` is found next to `ffmpeg` (PATH, or the path set in the Settings window). When it's missing, Video… shows the same "ffmpeg not found" message as export.
 - **Inspector:** fit, blur and dim, `source_in` as a read-only timing value, and the path with **Replace…** (one undo step; works for a missing file or a present one). On a shorter replacement, `out` is clamped to the new source end, and when `source_in` is at or past it, `source_in` resets to 0 first.
 - **Failures:** as for images. The preview leaves the layer out until its first frame arrives. While a seek is pending, it holds the last decoded frame of that clip. A missing file shows `error` in the list row, and export fails, as it does when a needed frame can't be decoded.
 
