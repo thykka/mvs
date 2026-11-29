@@ -72,10 +72,11 @@ pub fn running_def<'a>(
     content: &Content,
     user: impl FnOnce(&str) -> Option<&'a Arc<FilterDef>>,
 ) -> Option<&'a Arc<FilterDef>> {
+    if let Some(path) = content.user_shader() {
+        return user(path);
+    }
     match content {
-        Content::Filter(f) if f.is_user() => user(&f.source),
         Content::Filter(f) => filter::find(&f.filter),
-        Content::Shader(s) if !s.source.is_empty() => user(&s.source),
         Content::Shader(_)
         | Content::Script(_)
         | Content::Image(_)

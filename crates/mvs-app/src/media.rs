@@ -118,7 +118,8 @@ fn wanted_scripts(project: &Project, base_dir: &str) -> BTreeSet<String> {
             Content::Script(ScriptContent { path, .. }) if !path.is_empty() => {
                 Some(media_path::resolve(base_dir, path))
             }
-            other => mvs_render::filter::user::source(other)
+            other => other
+                .user_shader()
                 .map(|path| media_path::resolve(base_dir, path)),
         })
         .collect()
@@ -310,14 +311,15 @@ impl ScriptFiles {
         Path::new(&path).parent().map(Path::to_path_buf)
     }
 
-    /// Why a script file couldn't be read.
-    pub fn error(&self, stored: &str) -> Option<String> {
+    /// Why a file couldn't be read, for the UI: `kind` names it, such as
+    /// `script` or `shader`.
+    pub fn error(&self, stored: &str, kind: &str) -> Option<String> {
         self.read_error(stored)
-            .map(|e| format!("the script file couldn't be read: {e}"))
+            .map(|e| format!("the {kind} file couldn't be read: {e}"))
     }
 
     /// Why a file couldn't be read, as the OS said it.
-    pub fn read_error(&self, stored: &str) -> Option<String> {
+    fn read_error(&self, stored: &str) -> Option<String> {
         self.entry(stored)?.as_ref().err().cloned()
     }
 
@@ -397,7 +399,7 @@ mod tests {
         let errors = s.sync_with(&p, dir, false, read);
         assert_eq!(errors, ["Couldn't read the script /proj/b.lua: gone"]);
         assert_eq!(s.script("a.lua").as_deref(), Some("a1"));
-        assert!(s.error("b.lua").unwrap().contains("gone"));
+        assert!(s.error("b.lua", "script").unwrap().contains("gone"));
         let v = s.version();
         // A change elsewhere: same text, same version, same Arc.
         let before = s.script("a.lua").unwrap();

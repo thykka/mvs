@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use mvs_core::project::{Content, Project};
+use mvs_core::project::Project;
 use wgpu::naga;
 
 use super::FilterDef;
@@ -121,17 +121,8 @@ pub fn sources(project: &Project) -> BTreeSet<&str> {
     project
         .layers
         .iter()
-        .filter_map(|l| source(&l.content))
+        .filter_map(|l| l.content.user_shader())
         .collect()
-}
-
-/// A layer's user shader file, if it has one.
-pub fn source(content: &Content) -> Option<&str> {
-    match content {
-        Content::Filter(f) if f.is_user() => Some(&f.source),
-        Content::Shader(s) if !s.source.is_empty() => Some(&s.source),
-        _ => None,
-    }
 }
 
 /// A user shader file's state, for the UI.
@@ -219,7 +210,7 @@ impl UserShaders {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mvs_core::project::{FilterContent, FilterScope, Layer, LayerId, ShaderContent};
+    use mvs_core::project::{Content, FilterContent, FilterScope, Layer, LayerId, ShaderContent};
     use std::cell::RefCell;
 
     const GOOD: &str = "/* mvs-filter\n[[params]]\nname = \"gain\"\ntype = \"number\"\ndefault = 1.0\n*/\n\nfn pixel(uv: vec2f) -> vec4f {\n    return sample_input(uv) * params.gain;\n}\n";

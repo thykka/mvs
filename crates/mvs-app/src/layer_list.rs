@@ -11,7 +11,8 @@ use std::ops::RangeInclusive;
 
 use eframe::egui;
 use mvs_core::project::{Content, FilterScope, FontRef, Layer, LayerId, Project};
-use mvs_render::filter::user::{self, ShaderStatus};
+use mvs_render::declarations::running_def;
+use mvs_render::filter::user::ShaderStatus;
 
 use crate::families::Families;
 use crate::images::ImageCache;
@@ -197,7 +198,7 @@ pub fn layer_error(layer: &Layer, media: MediaState) -> Option<String> {
         scripts,
         shaders,
     } = media;
-    if let Some(source) = user::source(&layer.content) {
+    if let Some(source) = layer.content.user_shader() {
         let status = shaders.get(source);
         return status.and_then(|s| s.error.clone()).or_else(|| {
             let running = status.is_some_and(|s| s.running.is_some());
@@ -227,24 +228,18 @@ pub fn layer_error(layer: &Layer, media: MediaState) -> Option<String> {
 /// The row's type label: the content type, or a filter's or user
 /// shader's name in lower case, such as `blur`.
 fn type_label(content: &Content, shaders: &BTreeMap<String, ShaderStatus>) -> String {
-    if let Some(source) = user::source(content) {
-        let running = shaders.get(source).and_then(|s| s.running.as_ref());
-        let kind = if matches!(content, Content::Shader(_)) {
-            "shader"
-        } else {
-            "filter"
-        };
-        return running.map_or_else(|| kind.into(), |d| d.name.to_lowercase());
-    }
-    match content {
-        Content::Image(_) => "image".into(),
-        Content::Text(_) => "text".into(),
-        Content::Script(_) => "script".into(),
-        Content::Video(_) => "video".into(),
-        Content::Shader(_) => "shader".into(),
-        Content::Filter(f) => mvs_render::filter::find(&f.filter)
-            .map_or_else(|| "filter".into(), |d| d.name.to_lowercase()),
-    }
+    let kind = match content {
+        Content::Image(_) => "image",
+        Content::Text(_) => "text",
+        Content::Script(_) => "script",
+        Content::Video(_) => "video",
+        Content::Shader(_) => "shader",
+        Content::Filter(_) => "filter",
+    };
+    running_def(content, |path| {
+        shaders.get(path).and_then(|s| s.running.as_ref())
+    })
+    .map_or_else(|| kind.into(), |d| d.name.to_lowercase())
 }
 
 /// A small ↳, painted: egui's built-in fonts lack the glyph.

@@ -246,7 +246,7 @@ impl Layer {
                     "layer {id}: a filter has a built-in's id or a source file, not both"
                 ));
             }
-            _ => {}
+            Content::Filter(_) | Content::Shader(_) | Content::Script(_) | Content::Image(_) => {}
         }
         for (path, m) in &self.modulation {
             self.validate_modulator(path, m)?;
@@ -282,9 +282,9 @@ impl Layer {
             },
             Content::Script(s) => vec![s.path.as_str()],
             Content::Video(v) => vec![v.path.as_str()],
-            Content::Filter(f) if !f.source.is_empty() => vec![f.source.as_str()],
-            Content::Filter(_) => Vec::new(),
-            Content::Shader(s) => vec![s.source.as_str()],
+            Content::Filter(_) | Content::Shader(_) => {
+                self.content.user_shader().into_iter().collect()
+            }
         }
     }
 
@@ -297,9 +297,9 @@ impl Layer {
             },
             Content::Script(s) => vec![&mut s.path],
             Content::Video(v) => vec![&mut v.path],
-            Content::Filter(f) if !f.source.is_empty() => vec![&mut f.source],
-            Content::Filter(_) => Vec::new(),
-            Content::Shader(s) => vec![&mut s.source],
+            c @ (Content::Filter(_) | Content::Shader(_)) => {
+                c.user_shader_mut().into_iter().collect()
+            }
         }
     }
 }
@@ -520,6 +520,49 @@ impl Content {
             Content::Image(_) | Content::Text(_) | Content::Video(_) => None,
         }
     }
+
+    /// The user shader file a layer runs, by stored path: a user filter's
+    /// or a shader layer's. `None` for a built-in filter, a shader layer
+    /// with no file, and other content. The one answer to "is this a user
+    /// shader?"; [`Content::user_shader_mut`] must agree with it.
+    pub fn user_shader(&self) -> Option<&str> {
+        match self {
+            Content::Filter(f) if f.is_user() => Some(&f.source),
+            Content::Shader(s) if !s.source.is_empty() => Some(&s.source),
+            Content::Filter(_)
+            | Content::Shader(_)
+            | Content::Script(_)
+            | Content::Image(_)
+            | Content::Text(_)
+            | Content::Video(_) => None,
+        }
+    }
+
+    /// As [`Content::user_shader`], for rewriting the path.
+    pub fn user_shader_mut(&mut self) -> Option<&mut String> {
+        match self {
+            Content::Filter(f) if f.is_user() => Some(&mut f.source),
+            Content::Shader(s) if !s.source.is_empty() => Some(&mut s.source),
+            Content::Filter(_)
+            | Content::Shader(_)
+            | Content::Script(_)
+            | Content::Image(_)
+            | Content::Text(_)
+            | Content::Video(_) => None,
+        }
+    }
+
+    /// The param path of the file Replace… changes: `content.path` for
+    /// images, scripts and videos, `content.source` for filters and shader
+    /// layers. `None` for text and built-in filters, which have no file.
+    pub fn file_param(&self) -> Option<&'static str> {
+        match self {
+            Content::Image(_) | Content::Script(_) | Content::Video(_) => Some("content.path"),
+            Content::Filter(f) if !f.is_user() => None,
+            Content::Filter(_) | Content::Shader(_) => Some("content.source"),
+            Content::Text(_) => None,
+        }
+    }
 }
 
 impl FilterContent {
@@ -668,6 +711,38 @@ impl Project {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A user filter and a shader layer with a file are user shaders; a
+    /// built-in and a shader layer with no file aren't. Replace… on either
+    /// shader kind writes `content.source`, with or without a file.
+    #[test]
+    fn user_shaders_and_their_file_param() {
+        let user = Content::Filter(FilterContent {
+            source: "fx/a.wgsl".into(),
+            ..FilterContent::default()
+        });
+        let builtin = Content::Filter(FilterContent {
+            filter: "blur".into(),
+            ..FilterContent::default()
+        });
+        let shader = Content::Shader(ShaderContent {
+            source: "fx/b.wgsl".into(),
+            ..ShaderContent::default()
+        });
+        let empty = Content::Shader(ShaderContent::default());
+        assert_eq!(user.user_shader(), Some("fx/a.wgsl"));
+        assert_eq!(builtin.user_shader(), None);
+        assert_eq!(shader.user_shader(), Some("fx/b.wgsl"));
+        assert_eq!(empty.user_shader(), None);
+        assert_eq!(user.file_param(), Some("content.source"));
+        assert_eq!(builtin.file_param(), None);
+        assert_eq!(empty.file_param(), Some("content.source"));
+        let mut layer = Layer::new(LayerId(1), "s", 1, empty);
+        assert!(layer.media_paths().is_empty());
+        assert!(layer.media_paths_mut().is_empty());
+        layer.content = shader;
+        assert_eq!(layer.media_paths(), vec!["fx/b.wgsl"]);
+    }
 
     #[test]
     fn ids_are_never_reused() {

@@ -55,7 +55,7 @@ pub fn default_output(
 pub fn needs_analysis(project: &Project) -> bool {
     let reads_audio = |l: &mvs_core::project::Layer| {
         matches!(l.content, mvs_core::project::Content::Script(_))
-            || mvs_render::filter::user::source(&l.content).is_some()
+            || l.content.user_shader().is_some()
             || l.modulation
                 .values()
                 .any(|m| matches!(m.source, Source::Audio(_)))

@@ -635,7 +635,7 @@ impl App {
                 let Content::Script(s) = &l.content else {
                     return None;
                 };
-                let problem = self.scripts.error(&s.path).or_else(|| {
+                let problem = self.scripts.error(&s.path, "script").or_else(|| {
                     let view = pipeline?.script_view(l.id)?;
                     view.problem()
                         .map(|p| p.lines().next().unwrap_or_default().to_string())
@@ -655,9 +655,9 @@ impl App {
             .into_iter()
             .filter_map(|path| {
                 let status = pipeline.and_then(|p| p.shader_status(path)).cloned();
-                let status = match self.scripts.read_error(path) {
+                let status = match self.scripts.error(path, "shader") {
                     Some(e) => ShaderStatus {
-                        error: Some(format!("the shader file couldn't be read: {e}")),
+                        error: Some(e),
                         ..status.unwrap_or_default()
                     },
                     None => status?,
@@ -1108,17 +1108,15 @@ impl App {
             }
             Pick::Replace(layer) => {
                 let value = self.stored_path(path).into();
-                let user_shader = self
+                let Some(path) = self
                     .doc
                     .project()
                     .layer(layer)
-                    .is_some_and(|l| user::source(&l.content).is_some());
-                let path = if user_shader {
-                    "content.source"
-                } else {
-                    "content.path"
-                }
-                .into();
+                    .and_then(|l| l.content.file_param())
+                else {
+                    return;
+                };
+                let path = path.into();
                 if let Err(e) = self.doc.apply(Command::SetParam { layer, path, value }) {
                     self.messages = vec![format!("Not changed: {e}")];
                 }
@@ -1328,7 +1326,7 @@ impl App {
                     .preview
                     .as_ref()
                     .and_then(|p| p.pipeline.script_view(layer.id)),
-                shader: user::source(&layer.content).and_then(|s| shaders.get(s)),
+                shader: layer.content.user_shader().and_then(|s| shaders.get(s)),
                 declared: self
                     .preview
                     .as_ref()
@@ -1440,13 +1438,11 @@ impl App {
             Content::Video(_) => self
                 .dialog("Replace the video")
                 .add_filter("Video", &VIDEO_TYPES),
-            Content::Filter(f) if f.is_user() => self
+            Content::Filter(f) if !f.is_user() => return,
+            Content::Filter(_) | Content::Shader(_) => self
                 .dialog("Replace the shader file")
                 .add_filter("WGSL shader", &["wgsl"]),
-            Content::Shader(_) => self
-                .dialog("Replace the shader file")
-                .add_filter("WGSL shader", &["wgsl"]),
-            Content::Text(_) | Content::Filter(_) => return,
+            Content::Text(_) => return,
         };
         self.dialogs
             .request(Pick::Replace(layer.id), dialog, Mode::Open);
