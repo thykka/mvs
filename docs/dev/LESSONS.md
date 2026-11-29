@@ -92,10 +92,11 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - What happened: to smoke-test the app shell, the agent ran `target/debug/mvs` under Xvfb. It panicked at startup with "Library libxkbcommon-x11.so could not be loaded"; the environment's setup script doesn't install it. `apt-get install -y libxkbcommon-x11-0` fixed it for the session, after which Xvfb plus `import -window root` gave a screenshot (lavapipe Vulkan, no audio device). - Status: resolved → `libxkbcommon-x11-0` added to the "mvs" environment's setup script (2026-11-10). Xvfb is already in the image.
 
 ### environment: xdotool keys didn't reach the app under Xvfb
-- Count: 1
-- Seen: 2026-11-10 (`ui/inspector-core`)
+- Count: 2
+- Seen: 2026-11-10 (`ui/inspector-core`), 2026-11-29 (`ui/filter-layers`)
 - What happened: checking undo by eye, the agent clicked the canvas and sent `xdotool key ctrl+z`, and nothing happened, though mouse clicks and drags worked. Xvfb runs without a window manager, so a click doesn't give the window keyboard focus. `xdotool windowfocus $(xdotool search --name mvs | head -1)` before the keys fixed it. `xdotool` is in the environment's setup script since 2026-11-13.
-- Status: open
+- Second time: a Shift-drag (`xdotool keydown shift`, then a mouse drag) moved one row instead of the chain, as the Shift never arrived. With `windowfocus` first it worked.
+- Status: proposed (2026-11-29): fold the focus into the Xvfb helper script proposed below ("the app started before Xvfb was listening"), so it focuses the window once the app is up.
 
 ### workflow: read one command's output as another's
 - Count: 1

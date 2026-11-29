@@ -35,6 +35,8 @@ Shortcuts are off while a text field has focus or a dialog is open.
 | S | Split the selected video layer at the playhead |
 | Ctrl+↑ / Ctrl+↓ | Move the selected layer up or down |
 | Ctrl+PgUp / Ctrl+PgDn | Move the selected layer to the top or bottom |
+| Ctrl+Shift with the above | Move the selected layer together with the ↳ filters directly above it |
+| Shift-drag a layer row | Move the layer together with the ↳ filters directly above it |
 
 **In the inspector**
 

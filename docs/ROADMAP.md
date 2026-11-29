@@ -58,7 +58,7 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `filters`: filter layers core: `content.type = "filter"`, the v3 migration dropping `effects`, `"below"` and `"layer"` scope with chains, pass-through and mix, the definition format with its prelude, and the **color adjust** filter. No UI ([spec](features/filter-layers.md))
 - [x] `filters`: **kaleidoscope** and the `edge` modes of `sample_edge` ([spec](features/filter-layers.md#built-in-filters))
 - [x] `filters`: **blur**, a native filter reusing `blur_plan` ([spec](features/filter-layers.md#built-in-filters))
-- [ ] `ui`: filter layers in the app: Add… → Filter, the Mix and Filter inspector sections, the ↳ marker, and Shift chain moves ([spec](features/filter-layers.md#ui))
+- [x] `ui`: filter layers in the app: Add… → Filter, the Mix and Filter inspector sections, the ↳ marker, and Shift chain moves ([spec](features/filter-layers.md#ui))
 - [ ] User authorable shader filters
 
 ## Phase 3: Video enhancements

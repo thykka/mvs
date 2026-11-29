@@ -21,8 +21,9 @@ mvs finds ffmpeg on PATH. If it's installed somewhere else, set its path in **Se
 | Text | Text in any installed font, with outline and shadow. |
 | Video | A clip from an MP4, MOV, MKV, WebM or AVI file. It plays at the source's own speed, and can be trimmed, moved and split. mvs makes a smaller proxy of each file in the background, so scrubbing stays smooth. |
 | Script | A Lua file that draws each frame, with the audio analysis and its own parameters as input. The API is in [`docs/scripting/API.md`](../scripting/API.md). A script reloads when its file is saved. |
+| Filter | Changes the picture under it: **Color adjust** (exposure, contrast, saturation, hue, gamma, tint), **Kaleidoscope** or **Blur**. With **Layer below** as its scope (the default when a layer is selected as it's added), it filters just the layer directly under it, marked ↳ in the list, and filters stack into a chain. With **Everything below** (when nothing is selected), it filters the whole frame so far. Its opacity is the mix with the unfiltered picture, and its blend combines the two: a blur with blend add makes a glow. |
 
-Every layer has timing (in and out points and fades), opacity, a blend mode (normal, add, screen, multiply or difference), a transform (position, scale, rotation and anchor) and a seed for randomness.
+Every layer has timing (in and out points and fades), opacity, a blend mode (normal, add, screen, multiply or difference), a transform (position, scale, rotation and anchor) and a seed for randomness. Filters have no transform: a chain is drawn with its bottom layer's.
 
 ## Modulation
 
