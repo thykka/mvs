@@ -82,7 +82,7 @@ choices = ["transparent", "clamp", "mirror", "repeat"]
 default = "mirror"
 */
 
-fn filter_pixel(uv: vec2f) -> vec4f { ... }
+fn pixel(uv: vec2f) -> vec4f { ... }
 ```
 
 - **Param types:** `number` (with `min`, `max`, `default` and a `unit` of `"units"`, `"degrees"` or none), `integer`, `bool`, `color` (`#rrggbb[aa]`), `choice`. There's no vector type: a point is an `_x`/`_y` pair, as in the transform. Numbers and integers are modulatable. Numbers, integers, bools and colors are keyable, as for script params (`keyframes.md`); colors are keyed in OKLab. Choices aren't keyable, like script choice params (keyframes' Future work).
@@ -107,6 +107,7 @@ Format v1. Its names match the Lua API (`API.md`), with the same meanings. Every
 | `input.size`, `input.center`, `input.px_per_unit` | The input's size in pixels, the canvas center's position in it (it differs for a `"layer"` input with clip off), and pixels per unit |
 | `sample_input(uv)`, `sample_edge(uv, mode)`, `EDGE_TRANSPARENT` … `EDGE_REPEAT` | The input as straight color: clamped, or with one of the edge modes `transparent`, `clamp`, `mirror` or `repeat`, in shader math, since hardware clamp-to-border isn't on every device |
 | `uv_to_units(uv)`, `units_to_uv(p)` | Between `uv` and units from the canvas center, y down |
+| `linear_blending` (`bool`) | Whether linear blending is on: colors are linear light when true, sRGB-encoded numbers when false |
 | `to_linear(rgb)`, `from_linear(rgb)`, `linear_to_oklab(c)`, `oklab_to_linear(lab)`, `unpremultiply(c)`, `PI`, `TAU` | Color helpers and constants |
 | `Params`, `params` | The generated struct and its uniform |
 
@@ -188,7 +189,7 @@ A shader can't be stopped once it's running. A loop that never ends, or a shader
 
 Filter layers core (`filters/core`, 2026-11-29):
 - **Model** (`mvs-core`): `Content::Filter(FilterContent { filter, scope, params })`, with `FilterScope::{Below, Layer}`, `below` by default. Schema v3 (`v2_to_v3`) drops `effects`; the v3 fixture adds a `"layer"` color adjust with a modulated and a keyed param. In the core, a filter's `content.params.<name>` paths are modulatable and keyable like a script's (`params::script_param`), with their type and range left to the renderer, so the core needs no filter definitions. A filter's only other modulatable number is `compositing.opacity`: it has no transform.
-- **Definitions** (`mvs_render::filter`): the manifest is parsed with the `toml` crate into the script param types (`mvs_script::decl::ParamDecl`), plus a unit per param. The built-ins are `include_str!`ed and parsed once; `filter::find(id)` looks one up. `layout` and `pack` write the `Params` uniform (f32 for numbers, i32 for integers, u32 for bools and a choice's index, `vec4f` for colors, 16-byte aligned), and `params_struct` generates its WGSL. The prelude's helpers so far: `sample_input(uv)` (clamped), `unpremultiply`, `uv_to_units` and `units_to_uv`, `to_linear` and `from_linear`, `linear_to_oklab` and `oklab_to_linear`, and `sample_edge` (below). The frame uniform also carries `linear` (1 when linear blending is on), which color math needs.
+- **Definitions** (`mvs_render::filter`): the manifest is parsed with the `toml` crate into the script param types (`mvs_script::decl::ParamDecl`), plus a unit per param. The built-ins are `include_str!`ed and parsed once; `filter::find(id)` looks one up. `layout` and `pack` write the `Params` uniform (f32 for numbers, i32 for integers, u32 for bools and a choice's index, `vec4f` for colors, 16-byte aligned), and `params_struct` generates its WGSL. The prelude's helpers so far: `sample_input(uv)` (clamped), `unpremultiply`, `uv_to_units` and `units_to_uv`, `to_linear` and `from_linear`, `linear_to_oklab` and `oklab_to_linear`, and `sample_edge` (below). The frame uniform also carries `linear` (1 when linear blending is on), which color math needs. (Format v1 renamed and extended these; see its notes below.)
 - **Values:** `scripts::declared_values` resolves stored values, keys and modulation for both scripts and filters, so a filter param keys and modulates exactly as a script param does.
 - **Chains:** `frame::steps` turns the shown layers into steps: a layer with its chain, or a `"below"` filter. It's pure and unit-tested. A `"layer"` filter with no layer below it is left out, since no built-in draws from nothing. An unknown filter id gets no effect, which is the same as passing through.
 - **Drawing:** the compositor takes `FrameItem`s: `Layer` (the layer's content, then its chain through the existing ping-pong `Effect` plumbing, then the composite) or `Filter` (an effect from one accumulator into the other). `ShaderFilter` is the `Effect`: one full-target pass whose `fs_main` calls `filter_pixel`, premultiplies, and mixes with the input pixel: `mix(d, B(s, d), opacity × fade)`, where `B` is the compositor's blend formula, except that normal is `s`. All built-in pipelines are compiled when the compositor is made.
@@ -214,6 +215,14 @@ Filter layers in the app (`ui/filter-layers`, 2026-11-29):
 - **Timeline strip:** filter layers needed nothing new; their keyed params' rows follow the manifest's order (`key_rows::order`).
 - Checked under Xvfb in the cloud: adding filters with and without a selection, the inspector, Ctrl+Shift+↓, Shift-drag with its outline, undo of both in one step, and an unknown id.
 - The acceptance criteria, for all three filters and the UI, were checked on Windows by the user (2026-11-29).
+
+Format v1 (`filters/format-v1`, 2026-11-29):
+- **Prelude** (`prelude.wgsl`): the host uploads one `MvsGlobals` uniform; `mvs_init()`, called first in `fs_main`, copies it into the private globals `t`, `frame`, `fps`, `dt`, `seed`, `tempo`, `audio`, `input` and `linear_blending`. `linear_blending` was added in this item so the built-ins, which the user docs offer as starting points, use no `mvs_` names. The entry point is `pixel`; `parse` checks for `fn pixel` as words.
+- **Values** (`pipeline::filter_clock`): `t` and `frame` count from the layer's in point (`frame_count(in, fps)`, as `scripts::first_frame`), and the tempo is the project's at `t`. Before, filters saw project time.
+- **Audio** (`gpu::FilterAudio`): binding 5 is a read-only storage buffer of `AUDIO_LEN` f32s, the spectrum, raw spectrum and waveform of project frame `n`, from `AudioData` as the scripts' are. `FilterDef::audio` (`AudioUse`) records whether the shader's code names `spectrum_raw` or `band` (the raw spectrum) or `waveform`, as whole words; the others stay zero, so the FFT runs only for such a shader. The `x` lookup interpolates between neighbouring entries. `band` is a port of `mvs_audio::analysis::band` (bin sum with the Hann ENBW, or interpolation when no bin center is in the band, then −80…0 dB → 0…1).
+- **User files** (`filter::parse_user(source, stem)`): an `id` is an error, and `name` defaults to the stem. An `api` key is an unknown key, so a future `api = 2` file is refused by this build. The definition's `id` is empty.
+- **Pipelines** are cached by their whole WGSL module, the built-ins' compiled with the compositor and any other on first use (a `Mutex`, as `Effect::apply` has a shared `DrawContext`). Item 2 validates a user file with naga before it gets here.
+- **Tests:** a naga-validated user shader reading every v1 name; the Rust `GlobalsUniform` against naga's layout of `MvsGlobals`, member by member; user manifests (`id`, default name, `api`, no `pixel`); `AudioUse`; `filter_clock` counting from the in point; a GPU test of a user shader writing the globals, the levels, `spectrum`, `band` (against the CPU `band` on a 1 kHz sine), `spectrum_raw`, `waveform` and `seed` into pixels.
 
 ## Acceptance criteria
 

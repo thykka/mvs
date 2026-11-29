@@ -60,7 +60,7 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `filters`: **blur**, a native filter reusing `blur_plan` ([spec](features/filter-layers.md#built-in-filters))
 - [x] `ui`: filter layers in the app: Add… → Filter, the Mix and Filter inspector sections, the ↳ marker, and Shift chain moves ([spec](features/filter-layers.md#ui))
 - User authorable shaders, designed with the user on 2026-11-29 ([spec](features/filter-layers.md#user-shaders)):
-  - [ ] `filters`: format v1: the `pixel` entry point, the prelude named as the Lua API (`t`, `frame`, `fps`, `dt`, `seed`, `tempo`, `audio`, `input`), the audio buffer with `spectrum`, `spectrum_raw`, `waveform` and `band`, no `id` in user files, and "no `api` key is version 1". The built-ins move to it ([spec](features/filter-layers.md#the-prelude))
+  - [x] `filters`: format v1: the `pixel` entry point, the prelude named as the Lua API (`t`, `frame`, `fps`, `dt`, `seed`, `tempo`, `audio`, `input`), the audio buffer with `spectrum`, `spectrum_raw`, `waveform` and `band`, no `id` in user files, and "no `api` key is version 1". The built-ins move to it ([spec](features/filter-layers.md#the-prelude))
   - [ ] `filters`: user shader files in the app: `source` on filters and the `"shader"` content type (schema bump), naga validation with mapped error lines, hot reload, missing and never-compiled files, export failing up front; Add… → Filter ▸ From file… and Add… → Shader…, the inspector's path row and errors, the type label
   - [ ] `render`: device-loss recovery: the recovery file, exit, and reopening with the drawing user-shader layers disabled
   - [ ] `docs`: `docs/scripting/SHADERS.md` and the two examples (written alongside the items above, which use the examples as fixtures)
