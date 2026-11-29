@@ -78,6 +78,11 @@ In `filter-layers.md` → Filter definitions, replace the re-listed param types 
 
 None changes, apart from the user-shader key-row order (now manifest order). The project file, the shader format and the Lua API stay the same.
 
+Merging the two copies changed four more things, each where they had disagreed. The user accepted them after the Phase 2 review (2026-11-29), details in Implementation notes:
+- Script key rows follow the script's `params` order, not names, so authors keep them in a logical order.
+- A manifest integer without a `step` has none, and one with a `step` drags one step per pixel: both as for a Lua integer.
+- A script number with a step finer than 0.001 shows the step's decimals. Accepted for now; the user may revisit it.
+
 ## Steps
 
 1. Branch `filters/declared-params` from `filters/user-shader-files` (or from `main` once that's merged; ask the user which).

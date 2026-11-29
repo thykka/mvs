@@ -27,10 +27,6 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Open questions
 
-- Code and spec disagree, from the Phase 2 review (2026-11-29), each awaiting the user's call on which is right:
-  - A shader layer's `input.size` is its texture's size (`filter/gpu.rs`), where `filter-layers.md` → User shaders says "the canvas's".
-  - A `"layer"` filter at the bottom of the stack is dropped (`frame.rs` `steps`), where `filter-layers.md` → Scope says it "gets an empty, transparent input". User filters can draw without their input, so the notes' reason no longer holds.
-  - The declared-params work changed more than `declared-params.md` → Behavior allows: script key rows in declaration order, no implied `step = 1` for manifest integers, one step per pixel when dragging a manifest integer, and a script number's decimals following a fine step.
 
 - What a "unit" should be (raised by the user, 2026-11-29, "a deeper discussion to be had"): today 1 unit is 1 px at 1080p on the short side. In shaders the user thinks of the canvas as 1 wide (`uv_to_units(uv) / 1920`), so `uv_to_canvas` was added for now.
 - Minimum supported window width (raised by the user, 2026-11-28): the transport row is close to full, and in a window under about 1280 px wide its controls start to overflow. The user works at 1920 px.

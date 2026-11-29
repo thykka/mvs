@@ -64,7 +64,7 @@ Each phase begins with a short design interview, and its results are written int
   - [x] `filters`: user shader files in the app: `source` on filters and the `"shader"` content type (schema bump), naga validation with mapped error lines, hot reload, missing and never-compiled files, export failing up front; Add… → Filter ▸ From file… and Add… → Shader…, the inspector's path row and errors, the type label
   - [x] `filters`: declared params through one path for scripts, filters and shader layers: one source of a layer's declarations, one validation, one inspector widget ([spec](features/declared-params.md))
   - [ ] `render`: device-loss recovery: the recovery file, exit, and reopening with the drawing user-shader layers disabled
-  - [ ] `docs`: `docs/scripting/SHADERS.md` and the two examples (written alongside the items above, which use the examples as fixtures)
+  - [ ] `docs`: `docs/scripting/SHADERS.md` and the two examples (written alongside the items above, which use the examples as fixtures). TODO: say that raw `uv` spans the whole input, so on a shader layer or `"layer"` input with clip off it includes the margin around the canvas (`input.size` is the texture's, `input.canvas` the canvas's): a shader that wants the canvas uses `uv_to_canvas` or `uv_to_units`, not `uv` (the user, 2026-11-29)
 
 ## Phase 3: Video enhancements
 
