@@ -8,7 +8,9 @@
 //! ([`ParamDecl`]), so values resolve, key and modulate as script params do.
 
 pub mod color_adjust;
+pub mod edge;
 pub mod gpu;
+pub mod kaleidoscope;
 
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
@@ -41,7 +43,10 @@ pub enum Unit {
     Degrees,
 }
 
-const BUILTIN_SOURCES: &[&str] = &[include_str!("color_adjust.wgsl")];
+const BUILTIN_SOURCES: &[&str] = &[
+    include_str!("color_adjust.wgsl"),
+    include_str!("kaleidoscope.wgsl"),
+];
 
 /// The filters built into mvs, parsed once. A built-in that doesn't parse
 /// is a bug, which the unit tests catch.

@@ -57,6 +57,34 @@ fn sample_input(uv: vec2f) -> vec4f {
     return unpremultiply(textureSampleLevel(mvs_input, mvs_sampler, uv, 0.0));
 }
 
+// Edge modes, as `sample_edge`'s `mode`. A filter's `edge` choice param
+// lists them in this order: ["transparent", "clamp", "mirror", "repeat"].
+const EDGE_TRANSPARENT: u32 = 0u;
+const EDGE_CLAMP: u32 = 1u;
+const EDGE_MIRROR: u32 = 2u;
+const EDGE_REPEAT: u32 = 3u;
+
+// The texture coordinates sampled for `uv` in an edge mode other than
+// transparent. The CPU copy is `Edge::map` in `edge.rs`.
+fn mvs_edge_coord(uv: vec2f, mode: u32) -> vec2f {
+    switch mode {
+        case 2u: { return 1.0 - abs(1.0 - (uv - 2.0 * floor(uv * 0.5))); }
+        case 3u: { return fract(uv); }
+        default: { return clamp(uv, vec2f(0.0), vec2f(1.0)); }
+    }
+}
+
+// The input at `uv`, as straight color, with `mode` saying what lies
+// outside it: transparent, its edge pixels (clamp), its reflection
+// (mirror) or itself again (repeat). In shader math, since hardware
+// clamp-to-border isn't on every device.
+fn sample_edge(uv: vec2f, mode: u32) -> vec4f {
+    if mode == EDGE_TRANSPARENT && (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) {
+        return vec4f(0.0);
+    }
+    return sample_input(mvs_edge_coord(uv, mode));
+}
+
 // A position in the input → units from the canvas center, y down.
 fn uv_to_units(uv: vec2f) -> vec2f {
     return (uv * frame.size - frame.center) / frame.unit;

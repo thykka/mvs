@@ -1,7 +1,7 @@
 //! Filter layers through the frame pipeline (`features/filter-layers.md`):
 //! chains, `"below"` scope, pass-through, the mix, keyed params, unknown
-//! filters, the color adjust shader against its CPU reference, and render
-//! determinism (#5). Pixel checks, not reference images (guardrail #10).
+//! filters, the color adjust shader against its CPU reference, the
+//! kaleidoscope and its edge modes, and render determinism (#5). Pixel checks, not reference images (guardrail #10).
 
 mod common;
 
@@ -51,7 +51,27 @@ impl Solids {
             .collect();
         Self { textures }
     }
+
+    /// Adds [`SPLIT`]: an image red on its left half, blue on its right.
+    fn with_split(mut self, gpu: &Gpu) -> Self {
+        let px = [
+            [255, 0, 0, 255],
+            [255, 0, 0, 255],
+            [0, 0, 255, 255],
+            [0, 0, 255, 255],
+        ]
+        .concat()
+        .repeat(4);
+        let data = ImageData::new([4, 4], px).unwrap();
+        let texture = ImageTexture::new(&gpu.device, &gpu.queue, &data);
+        self.textures.insert(SPLIT.into(), Arc::new(texture));
+        self
+    }
 }
+
+const SPLIT: &str = "split";
+const RED: [u8; 3] = [255, 0, 0];
+const BLUE: [u8; 3] = [0, 0, 255];
 
 impl MediaSource for Solids {
     fn image(&self, path: &str) -> Option<Arc<ImageTexture>> {
@@ -81,19 +101,28 @@ fn project(linear: bool, layers: Vec<Content>) -> Project {
 }
 
 fn image(rgb: [u8; 3]) -> Content {
+    image_at(&hex(rgb))
+}
+
+fn image_at(path: &str) -> Content {
     Content::Image(ImageContent {
-        path: hex(rgb),
+        path: path.into(),
         fit: Fit::Stretch,
         ..ImageContent::default()
     })
 }
 
+/// A color adjust filter.
 fn filter(scope: FilterScope, params: Value) -> Content {
+    filter_of("color_adjust", scope, params)
+}
+
+fn filter_of(id: &str, scope: FilterScope, params: Value) -> Content {
     let Value::Object(params) = params else {
         panic!("params are an object");
     };
     Content::Filter(FilterContent {
-        filter: "color_adjust".into(),
+        filter: id.into(),
         scope,
         params: params.into_iter().collect(),
     })
@@ -111,6 +140,11 @@ fn draw(gpu: &Gpu, p: &Project, media: &Solids) -> Frame {
     let output = pipeline.draw(&mut encoder, &scene, 0, PreviewScale::Full);
     gpu.queue.submit([encoder.finish()]);
     readback::read_texture(&gpu.device, &gpu.queue, output).expect("readback")
+}
+
+fn rgb(f: &Frame, x: u32, y: u32) -> [u8; 3] {
+    let [r, g, b, _] = pixel(f, x, y);
+    [r, g, b]
 }
 
 /// The center pixel's red, green and blue.
@@ -297,6 +331,59 @@ fn color_adjust_matches_its_cpu_reference() {
     assert!(near(got, want, 2), "got {got:?}, want {want:?}");
 }
 
+#[test]
+fn kaleidoscope_mirrors_the_frame_below() {
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[]).with_split(&gpu);
+    let mut p = project(
+        false,
+        vec![
+            image_at(SPLIT),
+            filter_of("kaleidoscope", FilterScope::Below, json!({ "segments": 1 })),
+        ],
+    );
+    let f = draw(&gpu, &p, &media);
+    // One segment mirrors the right half onto the left.
+    assert_eq!(rgb(&f, W / 4, H / 2), BLUE);
+    assert_eq!(rgb(&f, W * 3 / 4, H / 2), BLUE);
+    // Half a turn samples the left half instead.
+    p.layers[1].content = filter_of(
+        "kaleidoscope",
+        FilterScope::Below,
+        json!({ "segments": 1, "angle": 180.0 }),
+    );
+    let f = draw(&gpu, &p, &media);
+    assert_eq!(rgb(&f, W / 4, H / 2), RED);
+    assert_eq!(rgb(&f, W * 3 / 4, H / 2), RED);
+}
+
+#[test]
+fn kaleidoscope_edge_modes() {
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[]).with_split(&gpu);
+    // At zoom 0.1 the corner pixel (2, 2) samples 10× as far from the
+    // center, mirrored to the right: x at u ≈ 5.11, far outside the input.
+    // Mirror folds that to 0.89 and repeat wraps it to 0.11.
+    let corner = |edge: &str| {
+        let p = project(
+            false,
+            vec![
+                image_at(SPLIT),
+                filter_of(
+                    "kaleidoscope",
+                    FilterScope::Below,
+                    json!({ "segments": 1, "zoom": 0.1, "edge": edge }),
+                ),
+            ],
+        );
+        rgb(&draw(&gpu, &p, &media), 2, 2)
+    };
+    assert_eq!(corner("transparent"), [0, 0, 0]);
+    assert_eq!(corner("clamp"), BLUE);
+    assert_eq!(corner("mirror"), BLUE);
+    assert_eq!(corner("repeat"), RED);
+}
+
 /// #5 at render level: a scene with filters of both scopes renders the
 /// same twice.
 #[test]
@@ -313,6 +400,11 @@ fn filtered_frames_are_deterministic() {
                 json!({ "hue": 90.0, "saturation": 1.5 }),
             ),
             filter(FilterScope::Below, json!({ "contrast": 1.4, "gamma": 0.8 })),
+            filter_of(
+                "kaleidoscope",
+                FilterScope::Below,
+                json!({ "segments": 5, "angle": 12.5, "center_x": 30.0, "zoom": 1.3 }),
+            ),
         ],
     );
     p.layers[1].compositing.transform.set_scale(0.6);

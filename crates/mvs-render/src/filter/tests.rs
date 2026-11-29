@@ -46,6 +46,44 @@ fn color_adjust_declares_the_spec_params() {
 }
 
 #[test]
+fn kaleidoscope_declares_the_spec_params() {
+    let def = find("kaleidoscope").unwrap();
+    let names: Vec<_> = def.params.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(
+        names,
+        ["segments", "angle", "center_x", "center_y", "zoom", "edge"]
+    );
+    assert_eq!(
+        def.units,
+        [
+            Unit::None,
+            Unit::Degrees,
+            Unit::Units,
+            Unit::Units,
+            Unit::None,
+            Unit::None
+        ]
+    );
+}
+
+/// The shader gets a choice as its index, so every built-in's `edge`
+/// choice lists the modes in `sample_edge`'s order.
+#[test]
+fn edge_choices_follow_the_prelude_order() {
+    let mut seen = 0;
+    for def in builtins() {
+        for p in def.params.iter().filter(|p| p.name == "edge") {
+            let ParamKind::Choice { choices, .. } = &p.kind else {
+                panic!("{}: edge is a choice", def.id);
+            };
+            assert_eq!(choices, &edge::Edge::NAMES, "{}", def.id);
+            seen += 1;
+        }
+    }
+    assert!(seen > 0);
+}
+
+#[test]
 fn every_param_type_parses() {
     let def = with_params(
         r##"

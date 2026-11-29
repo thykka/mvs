@@ -24,6 +24,11 @@
 //!      to 60% and rotated; a `"below"` filter (hue +120°) with an
 //!      unfiltered copy at 40% above it; exposure −1 and contrast 1.5 at a
 //!      50% mix; and an unchanged copy with blend add, which brightens.
+//! 12.  Kaleidoscopes on the cover-fitted image: the defaults (6 segments,
+//!      mirror edges) as `"below"`; 3 segments turned 20° around a center
+//!      moved right, as `"layer"` on the image scaled to 60% and rotated;
+//!      then zoom 0.4 with each edge mode: transparent, clamp, mirror and
+//!      repeat.
 
 // Guardrail #18: a tool that owns its process opens its own device.
 #![allow(clippy::disallowed_methods)]
@@ -78,7 +83,17 @@ fn render(gpu: &Gpu, compositor: &mut Compositor, s: FrameSettings, layers: &mut
 
 /// A color adjust filter with these params (the rest at their defaults).
 fn color_adjust(params: &[(&str, ParamValue)], mix: f64, blend: BlendMode) -> Box<dyn Effect> {
-    let def = filter::find("color_adjust").expect("a built-in");
+    shader_filter("color_adjust", params, mix, blend)
+}
+
+/// The built-in filter `id` with these params (the rest at their defaults).
+fn shader_filter(
+    id: &str,
+    params: &[(&str, ParamValue)],
+    mix: f64,
+    blend: BlendMode,
+) -> Box<dyn Effect> {
+    let def = filter::find(id).expect("a built-in");
     let values = params
         .iter()
         .map(|(k, v)| ((*k).to_owned(), v.clone()))
@@ -158,6 +173,75 @@ fn filter_row(
         draw(&mut [layer(&plain, &mut e, &mut grade)]),
         draw(&mut [layer(&plain, &mut f, &mut add)]),
     ]
+}
+
+/// Row 12: see the module docs.
+fn kaleidoscope_row(
+    gpu: &Gpu,
+    compositor: &mut Compositor,
+    texture: &Arc<ImageTexture>,
+    s: FrameSettings,
+) -> Vec<Frame> {
+    let image = || Image {
+        texture: texture.clone(),
+        fit: Fit::Cover,
+        blur: 40.0,
+        dim: 0.6,
+    };
+    let num = ParamValue::Number;
+    let text = |v: &str| ParamValue::Text(v.into());
+    let kaleidoscope = |params: &[(&str, ParamValue)]| {
+        shader_filter("kaleidoscope", params, 1.0, BlendMode::Normal)
+    };
+    let plain = Compositing::default();
+    let mut small = Compositing::default();
+    small.transform.set_scale(0.6);
+    small.transform.rotation = 15.0;
+    let mut draw = |items: &mut [FrameItem]| {
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        compositor.render(&gpu.device, &gpu.queue, &mut encoder, &s, items);
+        gpu.queue.submit([encoder.finish()]);
+        let output = compositor.output().expect("rendered");
+        readback::read_texture(&gpu.device, &gpu.queue, output).expect("readback")
+    };
+    let mut frames = Vec::new();
+    let mut a = image();
+    let mut k = kaleidoscope(&[]);
+    frames.push(draw(&mut [
+        FrameItem::Layer(LayerInput {
+            compositing: &plain,
+            fade: 1.0,
+            content: &mut a,
+            effects: &mut [],
+        }),
+        FrameItem::Filter(k.as_mut()),
+    ]));
+    let mut b = image();
+    let mut chain = vec![kaleidoscope(&[
+        ("segments", num(3.0)),
+        ("angle", num(20.0)),
+        ("center_x", num(60.0)),
+    ])];
+    frames.push(draw(&mut [FrameItem::Layer(LayerInput {
+        compositing: &small,
+        fade: 1.0,
+        content: &mut b,
+        effects: &mut chain,
+    })]));
+    for edge in ["transparent", "clamp", "mirror", "repeat"] {
+        let mut c = image();
+        let mut k = kaleidoscope(&[("zoom", num(0.4)), ("edge", text(edge))]);
+        frames.push(draw(&mut [
+            FrameItem::Layer(LayerInput {
+                compositing: &plain,
+                fade: 1.0,
+                content: &mut c,
+                effects: &mut [],
+            }),
+            FrameItem::Filter(k.as_mut()),
+        ]));
+    }
+    frames
 }
 
 fn render_content(
@@ -489,6 +573,12 @@ fn main() {
     ]);
 
     rows.push(filter_row(
+        &gpu,
+        &mut c,
+        &texture,
+        settings(w * 3 / 5, h * 3 / 5, full, true),
+    ));
+    rows.push(kaleidoscope_row(
         &gpu,
         &mut c,
         &texture,
