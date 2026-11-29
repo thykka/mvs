@@ -8,6 +8,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
+- Declared params through one path (`filters/declared-params`, on top of `filters/user-shader-files`): checked under Xvfb, not yet on Windows. To try: in a project with a script, a built-in filter, a user filter and a shader layer, open a modulated param's mod editor on each (the "now" row shows a value), change an unkeyed param (reset enables), and expand each layer's key rows in the strip (they follow the declaration order). Two small changes to check: a manifest integer with a `step` drags one step per pixel, like a script's, and a script's keyed rows follow its `params` order instead of names.
 - User shader files in the app (`filters/user-shader-files`): checked under Xvfb, not yet on Windows. To try: put `docs/scripting/examples/plasma.wgsl` and `spectrum_warp.wgsl` next to a project, add them with Add… → Shader… and Add… → Filter ▸ From file…, then edit and save one with a mistake (the error and its line show; the last good version keeps running) and fix it.
 
 ## In progress
@@ -16,7 +17,6 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-- **First: declared params, one path** ([spec](features/declared-params.md), a handoff from the `filters/user-shader-files` session, 2026-11-29). Scripts, filters and shader layers handle their params through parallel copies, which caused two bugs found by the user that day. Ask the user whether to branch from `filters/user-shader-files` or from `main` after merging it.
 - The rest of the user shader items in `ROADMAP.md` (designed 2026-11-29, `filter-layers.md` → User shaders): device-loss recovery, then `SHADERS.md` (the two examples exist already, in `docs/scripting/examples/`). Then Phase 3.
 
 ## Known issues
