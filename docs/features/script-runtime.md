@@ -26,7 +26,7 @@ meta = {
   palette = false,                   -- pixel mode: indexed colors
 }
 params = {
-  count = {200, min = 1, max = 5000},           -- number; integer if default and step are integers
+  count = {200, min = 1, max = 5000, on_change = "restart"}, -- number; integer if default and step are integers
   speed = {1.5, min = 0, max = 10, step = 0.1},
   color = {"#ff0080", type = "color"},
   trails = {true},                               -- bool
@@ -93,6 +93,22 @@ function draw() end        -- drawing only
 - **Reset (default):** on seek, `init()` runs at the seek time, so state starts fresh from there.
 - **Resimulate:** on seek, `init()` runs at the layer's in point, then `update(dt)` steps every frame up to the target **without drawing**, in chunks, with a progress bar and Cancel. Cancel falls back to reset.
 
+### Live edits while paused
+
+_Specified 2026-11-29 with the user._
+
+Editing a param (or anything else `draw()` reads) while paused shows at once, without playing or moving the playhead.
+
+- **What redraws:** a layer whose **draw inputs** differ from those of its last draw at this frame: its resolved params (after declaration, clamping, keyframes and modulation), `tempo` and `audio`. Only `draw()` runs again, at the same frame; `update()` and `init()` don't, so state isn't stepped twice and the preview stays equal to export. Changes the compositor alone uses (transform, opacity, blend, timing that keeps the layer visible) never call Lua.
+- **Once per tick:** the redraw happens in the preview's normal tick, with that tick's inputs, so a slider drag or fast typing gives at most one `draw()` per tick.
+- **Persisted canvases:** a redraw starts from the canvas before this frame, so nothing applies twice. Vector `persist` already does this. In pixel mode the buffer from before the frame's first `draw()` is kept and copied back before each redraw.
+- **`draw()` may run more than once per frame while paused.** State changed in `draw()` is changed again on each redraw, and the preview then differs from export. Scripts keep state changes in `update()`. This is documented, not enforced.
+- **`on_change = "restart"`** on a param is for one that `init()` or `update()` reads (a particle count, say), whose edit `draw()` alone can't show. Editing it starts the layer over at the current frame:
+  - **While paused**, following the seek mode: a reset, or a resimulation from the in point with the progress bar and Cancel.
+  - **While playing**, always as a reset, even in resimulate mode, so playback never stalls behind a resimulation.
+  - **Only the stored value triggers it:** an edit, undo or redo. Keyframes and modulation move the effective value without restarting; they change the draw inputs, so the layer redraws as for any param.
+  - The default is `on_change = "draw"`. Any other value is a declaration error. The inspector marks restart params with ↻ after the label (tooltip: "Changing this restarts the layer").
+
 ### Library and project copies
 
 _Post-MVP draft (ROADMAP Phase 4, 2026-11-12); needs redesign before it's built. A flat `scripts/` folder conflicts with assets living in the script's own folder._
@@ -121,6 +137,8 @@ _Post-MVP (ROADMAP Phase 4, 2026-11-12). The MVP has a `docs/scripting/API.md` g
 - Four heavy script layers use several CPU cores.
 - Resimulate mode after a seek gives the same frame as playing continuously to that point.
 - Editing a parameter's range in the script updates the inspector without losing other values.
+- While paused, editing a text param that the script draws shows the new text at once, and stepping on plays as if the value had been there.
+- While paused, editing an `on_change = "restart"` param shows the layer started over at the playhead.
 
 ## Guardrails and tests
 
@@ -132,7 +150,8 @@ Implement these before the feature code:
 - **Unit and integration tests:**
   - lifecycle call order
   - draw-in-update raises an error
-  - `params` parsing and type inference
+  - `params` parsing and type inference, including `on_change`
+  - live edits while paused (`crates/mvs-render/tests/scripts.rs`): a param edit calls `draw()` once more at the frame and not `update()`; a transform-only change makes no Lua call; a tempo change redraws; several edits in one tick give one `draw()`; a pixel-mode script without `cls()` redrawn after an edit equals one draw over the buffer before the frame; a restart param edit gives a fresh reset's state at the frame (reset mode), a continuous run's (resimulate mode, #16) and a reset during playback; a modulated restart param doesn't restart as its value moves
   - hot-reload state preservation and param merging
   - error recovery
   - watchdog trips on an infinite loop (with the JIT off in the test, so it trips quickly)

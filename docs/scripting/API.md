@@ -52,7 +52,7 @@ Each entry is `name = {default, options…}` and shows as a field in the inspect
 
 ```lua
 params = {
-  count  = {200, min = 1, max = 5000},                 -- integer: whole default (and step)
+  count  = {200, min = 1, max = 5000, on_change = "restart"}, -- integer: whole default (and step)
   speed  = {1.5, min = 0, max = 10, step = 0.1},       -- number
   color  = {"#ff0080"},                                -- color: #rrggbb[aa]
   trails = {true},                                     -- boolean
@@ -68,6 +68,7 @@ params = {
   - A string that looks like a hex color is a **color**.
   - Any other string is **text**.
 - **`type`** forces the type: `"number"`, `"bool"`, `"color"`, `"choice"` or `"text"`.
+- **`on_change`** says what an edit does in the preview. With `"draw"` (the default), `draw()` runs again at the frame, so a param only `draw()` reads shows at once, even while paused. With `"restart"`, the layer starts over at the playhead, for a param that `init()` or `update()` reads. Paused, it follows the seek mode; playing, it's always a reset. Keyframes and modulation never restart. The inspector marks such params with ↻.
 - **Reading values:** `params.<name>` holds the effective value. Number params can be modulated, so the value includes modulation, clamped to the declared range and rounded for integers.
 - `params` is read-only, and `pairs(params)` doesn't work on it.
 
@@ -233,6 +234,7 @@ With `meta.palette = true`, the buffer holds one index per pixel, 0…255, and a
   - **Drawing calls work only inside `draw()`.** Calling one at the top level, in `init()` or in `update()` raises `cls() draws, so it can only be called in draw(), not in update()`. Setting the pen (`color`, `font`, `stroke`, `blend`, `push`…) counts as drawing.
   - **`load_image` and `load_font` work only at the top level.** A script that picks an asset by a param loads every choice up front.
   - **Helpers that don't draw work anywhere:** `rgb`, `hsv`, `rnd`, `text_size`, `img.w`, `img.h` and `img:sprite`.
+- **`draw()` can run more than once per frame:** while paused, editing a param redraws the frame. Keep state changes in `init()` and `update()`, or the preview drifts from export.
 - **The pen resets at the start of every `draw()`:** white, stroke 1, normal blending, an empty transform stack, and the mode's default font. So a frame never depends on what an earlier frame left set.
 
 ### Seek modes
