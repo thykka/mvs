@@ -140,6 +140,16 @@ pub fn defaults_for(layer: &Layer) -> Layer {
     Layer::new(layer.id, "", 1, content)
 }
 
+/// The decimals a step needs to show: 0.25 → 2, 5 → 0. At most 6.
+fn step_decimals(step: f64) -> usize {
+    (0..=6)
+        .find(|&d| {
+            let scaled = step * 10f64.powi(d as i32);
+            (scaled - scaled.round()).abs() < 1e-9 * scaled.abs().max(1.0)
+        })
+        .unwrap_or(6)
+}
+
 /// A filter layer's definition: a built-in's, or the running version of a
 /// user file.
 fn filter_def<'a>(
@@ -617,14 +627,18 @@ impl Fields<'_> {
     /// One declared filter param, with the unit its manifest gives.
     fn filter_param(&mut self, ui: &mut egui::Ui, decl: &ParamDecl, unit: filter::Unit) {
         let ParamKind::Number {
-            min, max, integer, ..
+            min,
+            max,
+            integer,
+            step,
+            ..
         } = &decl.kind
         else {
             return self.declared_param(ui, decl);
         };
         let path = format!("content.params.{}", decl.name);
         let label = decl.name.replace('_', " ");
-        let shown = match unit {
+        let mut shown = match unit {
             filter::Unit::Units => UNITS,
             filter::Unit::Degrees => DEGREES,
             filter::Unit::None => {
@@ -644,6 +658,12 @@ impl Fields<'_> {
                 }
             }
         };
+        if let Some(step) = *step {
+            // The manifest's step: a drag moves one step per pixel (an
+            // integer's, one per 5 pixels), and the field shows its decimals.
+            shown.speed = if *integer { 0.2 * step } else { step };
+            shown.decimals = shown.decimals.max(step_decimals(step));
+        }
         let param = Param::script(*min, *max, *integer);
         self.param_with(ui, &label, &path, shown, &param);
     }
@@ -937,11 +957,11 @@ impl Fields<'_> {
                 }
                 return;
             }
-            let stored = match &self.layer.content {
-                Content::Script(s) => s.params.contains_key(name),
-                Content::Filter(f) => f.params.contains_key(name),
-                _ => false,
-            };
+            let stored = self
+                .layer
+                .content
+                .declared_params()
+                .is_some_and(|p| p.contains_key(name));
             if ui
                 .add_enabled(stored, egui::Button::new("reset").small())
                 .on_hover_text(format!("Back to {whose}, {}", show_default(&default)))
@@ -1597,6 +1617,15 @@ fn show_default(v: &Value) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn step_decimals_show_the_step() {
+        assert_eq!(step_decimals(5.0), 0);
+        assert_eq!(step_decimals(0.5), 1);
+        assert_eq!(step_decimals(0.25), 2);
+        assert_eq!(step_decimals(0.001), 3);
+        assert_eq!(step_decimals(1.0 / 3.0), 6);
+    }
     use super::*;
     use mvs_core::project::{BlendMode, Fit, LayerId, TextAlign, TextAnchor};
 

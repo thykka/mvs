@@ -264,8 +264,8 @@ fn param(p: &Table) -> Result<(ParamDecl, Unit), String> {
         .and_then(Value::as_str)
         .ok_or_else(|| what("needs a type (number, integer, bool, color or choice)"))?;
     let allowed: &[&str] = match ty {
-        "number" => &["min", "max", "default", "unit"],
-        "integer" => &["min", "max", "default"],
+        "number" => &["min", "max", "default", "unit", "step"],
+        "integer" => &["min", "max", "default", "step"],
         "bool" | "color" => &["default"],
         "choice" => &["choices", "default"],
         other => return Err(what(&format!("unknown type {other:?}"))),
@@ -297,6 +297,16 @@ fn param(p: &Table) -> Result<(ParamDecl, Unit), String> {
             if !(min <= default && default <= max) {
                 return Err(what(&format!("default {default} is outside {min}…{max}")));
             }
+            let step = p
+                .get("step")
+                .map(|v| number(v, &what("step")))
+                .transpose()?;
+            if step.is_some_and(|s| !(s > 0.0 && s.is_finite())) {
+                return Err(what("step must be above 0"));
+            }
+            if integer && step.is_some_and(|s| s.fract() != 0.0) {
+                return Err(what("an integer param's step is a whole number"));
+            }
             if let Some(u) = p.get("unit") {
                 unit = match u.as_str() {
                     Some("units") => Unit::Units,
@@ -308,7 +318,7 @@ fn param(p: &Table) -> Result<(ParamDecl, Unit), String> {
                 default,
                 min,
                 max,
-                step: integer.then_some(1.0),
+                step: step.or(integer.then_some(1.0)),
                 integer,
             }
         }

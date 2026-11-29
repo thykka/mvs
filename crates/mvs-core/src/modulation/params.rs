@@ -112,11 +112,7 @@ pub fn script_param<'p>(content: &Content, path: &'p str) -> Option<&'p str> {
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
-    let declares = matches!(
-        content,
-        Content::Script(_) | Content::Filter(_) | Content::Shader(_)
-    );
-    (declares && ident).then_some(name)
+    (content.declared_params().is_some() && ident).then_some(name)
 }
 
 /// The parameter at `path`, if a layer with this content can modulate it.

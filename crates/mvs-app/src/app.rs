@@ -778,12 +778,7 @@ impl App {
                 .and_then(|s| pipeline.shader_def(s))
                 .map(|d| d.params.clone()),
         };
-        let stored = match &layer.content {
-            Content::Script(s) => Some(&s.params),
-            Content::Filter(f) => Some(&f.params),
-            Content::Shader(s) => Some(&s.params),
-            _ => None,
-        };
+        let stored = layer.content.declared_params();
         let declared = decls
             .as_deref()
             .zip(stored)

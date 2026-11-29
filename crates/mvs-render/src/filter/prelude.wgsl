@@ -12,6 +12,7 @@
 struct MvsGlobals {
     size: vec2f,
     center: vec2f,
+    canvas: vec2f,
     px_per_unit: f32,
     t: f32,
     dt: f32,
@@ -57,6 +58,10 @@ struct Input {
     // The canvas center's position in the input, in pixels.
     center: vec2f,
     px_per_unit: f32,
+    // The canvas's size in the input's pixels: the same as `size`, except
+    // for a `"layer"` input or a shader layer with clip off, which is
+    // larger.
+    canvas: vec2f,
 }
 
 struct Tempo {
@@ -98,7 +103,7 @@ fn mvs_init() {
     seed = g.seed;
     tempo = Tempo(g.bpm, g.beat, g.bar, g.beat_phase, g.bar_phase);
     audio = Audio(g.rms, g.bass, g.mid, g.treble);
-    input = Input(g.size, g.center, g.px_per_unit);
+    input = Input(g.size, g.center, g.px_per_unit, g.canvas);
     linear_blending = g.linear == 1u;
 }
 
@@ -223,6 +228,20 @@ fn uv_to_units(uv: vec2f) -> vec2f {
 // Units from the canvas center → a position in the input.
 fn units_to_uv(p: vec2f) -> vec2f {
     return (p * input.px_per_unit + input.center) / input.size;
+}
+
+// A position in the input → a point from the canvas center, y down, where
+// the canvas is 1 wide: x runs from -0.5 to 0.5 across it, and y by the
+// same scale (-0.28…0.28 on a 16:9 canvas), so shapes keep their aspect
+// ratio at every output size and preview scale.
+fn uv_to_canvas(uv: vec2f) -> vec2f {
+    return (uv * input.size - input.center) / input.canvas.x;
+}
+
+// A point from the canvas center, the canvas 1 wide → a position in the
+// input.
+fn canvas_to_uv(p: vec2f) -> vec2f {
+    return (p * input.canvas.x + input.center) / input.size;
 }
 
 fn mvs_decode(c: f32) -> f32 {

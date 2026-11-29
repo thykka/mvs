@@ -506,6 +506,22 @@ pub struct FilterContent {
     pub params: BTreeMap<String, Value>,
 }
 
+impl Content {
+    /// The values stored for the params this content declares (a script's,
+    /// a filter's or a shader's), by name; `None` for content without
+    /// declared params. Code that treats declared params alike goes
+    /// through this, so a new content type with params is handled
+    /// everywhere at once.
+    pub fn declared_params(&self) -> Option<&BTreeMap<String, Value>> {
+        match self {
+            Content::Script(s) => Some(&s.params),
+            Content::Filter(f) => Some(&f.params),
+            Content::Shader(s) => Some(&s.params),
+            Content::Image(_) | Content::Text(_) | Content::Video(_) => None,
+        }
+    }
+}
+
 impl FilterContent {
     /// Whether this filter is a user shader file rather than a built-in.
     pub fn is_user(&self) -> bool {

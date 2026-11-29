@@ -84,6 +84,7 @@ pub fn shader_module(def: &FilterDef) -> (String, usize) {
 struct GlobalsUniform {
     size: [f32; 2],
     center: [f32; 2],
+    canvas: [f32; 2],
     px_per_unit: f32,
     t: f32,
     dt: f32,
@@ -101,7 +102,7 @@ struct GlobalsUniform {
     fps: u32,
     seed: u32,
     linear: u32,
-    _pad: [u32; 3],
+    _pad: [u32; 1],
 }
 
 /// The audio buffer's length: the spectrum, the raw spectrum and the
@@ -367,6 +368,7 @@ impl FilterEffect {
         let globals = GlobalsUniform {
             size: dst.space.size.map(|v| v as f32),
             center: center.map(|v| v as f32),
+            canvas: dst.canvas.map(|v| v as f32),
             px_per_unit: dst.unit as f32,
             t: c.t as f32,
             dt: 1.0 / c.fps.max(1) as f32,
@@ -384,7 +386,7 @@ impl FilterEffect {
             fps: c.fps,
             seed: c.seed as u32,
             linear: u32::from(ctx.linear_blending),
-            _pad: [0; 3],
+            _pad: [0; 1],
         };
         let mut audio = a.data.clone();
         audio.resize(AUDIO_LEN, 0.0);
@@ -469,6 +471,7 @@ mod tests {
         let rust = [
             ("size", offset_of!(GlobalsUniform, size)),
             ("center", offset_of!(GlobalsUniform, center)),
+            ("canvas", offset_of!(GlobalsUniform, canvas)),
             ("px_per_unit", offset_of!(GlobalsUniform, px_per_unit)),
             ("t", offset_of!(GlobalsUniform, t)),
             ("dt", offset_of!(GlobalsUniform, dt)),

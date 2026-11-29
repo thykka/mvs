@@ -808,3 +808,25 @@ fn the_example_shaders_draw() {
     );
     assert!(px.iter().any(|c| *c != px[0]), "{px:?}");
 }
+
+/// `uv_to_canvas` measures from the canvas center with the canvas 1 wide,
+/// also when a shader layer's input is larger than the canvas (clip off),
+/// and `canvas_to_uv` is its inverse.
+#[test]
+fn uv_to_canvas_has_the_canvas_one_wide() {
+    const PROBE: &str = "/* mvs-filter */\nfn pixel(uv: vec2f) -> vec4f {\n    let p = uv_to_canvas(uv);\n    let back = length(canvas_to_uv(p) - uv) * 1000.0;\n    return vec4f(p + 0.5, back, 1.0);\n}\n";
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[]).with_shader("probe.wgsl", PROBE);
+    let mut p = project(false, vec![shader_layer("probe.wgsl", json!({}))]);
+    // Pixel (48, 9)'s center, from the canvas center (32, 18), over 64.
+    let want = |v: f64| ((v / 64.0 + 0.5) * 255.0).round() as u8;
+    let want = [want(48.5 - 32.0), want(9.5 - 18.0), 0];
+    for clip in [true, false] {
+        p.layers[0].compositing.clip = clip;
+        let got = rgb(&draw(&gpu, &p, &media), 48, 9);
+        assert!(
+            near(got, want, 1),
+            "clip {clip}: got {got:?}, want {want:?}"
+        );
+    }
+}

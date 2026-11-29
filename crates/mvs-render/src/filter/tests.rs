@@ -153,7 +153,15 @@ fn manifest_errors() {
             "outside",
         ),
         (
-            "[[params]]\nname = \"a\"\ntype = \"number\"\nstep = 1\ndefault = 0\n",
+            "[[params]]\nname = \"a\"\ntype = \"number\"\nstep = 0\ndefault = 0\n",
+            "step must be above 0",
+        ),
+        (
+            "[[params]]\nname = \"a\"\ntype = \"integer\"\nstep = 0.5\ndefault = 0\n",
+            "step is a whole number",
+        ),
+        (
+            "[[params]]\nname = \"a\"\ntype = \"bool\"\nstep = 1\ndefault = true\n",
             "unknown key \"step\"",
         ),
         (
@@ -385,4 +393,25 @@ fn native_filters_read_their_packed_params() {
     assert_eq!(unpack(&def.params, &bytes, "radius"), Some(12.5));
     assert_eq!(unpack(&def.params, &bytes, "edge"), Some(2.0));
     assert_eq!(unpack(&def.params, &bytes, "nope"), None);
+}
+
+/// A number's or an integer's `step` is kept; an integer's defaults to 1.
+#[test]
+fn steps() {
+    let def = with_params(
+        "[[params]]\nname = \"a\"\ntype = \"number\"\nstep = 0.05\ndefault = 0\n\
+         [[params]]\nname = \"b\"\ntype = \"integer\"\nstep = 4\ndefault = 0\n\
+         [[params]]\nname = \"c\"\ntype = \"integer\"\ndefault = 0\n\
+         [[params]]\nname = \"d\"\ntype = \"number\"\ndefault = 0\n",
+    )
+    .unwrap();
+    let steps: Vec<_> = def
+        .params
+        .iter()
+        .map(|d| match d.kind {
+            ParamKind::Number { step, .. } => step,
+            _ => unreachable!(),
+        })
+        .collect();
+    assert_eq!(steps, [Some(0.05), Some(4.0), Some(1.0), None]);
 }
