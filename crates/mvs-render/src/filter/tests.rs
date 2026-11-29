@@ -275,15 +275,58 @@ fn no_params_is_still_a_struct() {
 #[test]
 fn builtin_shaders_compile() {
     use wgpu::naga;
-    for def in builtins() {
-        let source = gpu::shader_source(def);
+    let mut sources: Vec<(String, String)> = builtins()
+        .iter()
+        .filter(|def| def.kind == Kind::Shader)
+        .map(|def| (def.id.clone(), gpu::shader_source(def)))
+        .collect();
+    for entry in ["down", "blur", "up"] {
+        sources.push((format!("blur {entry}"), blur::shader_source(entry)));
+    }
+    for (name, source) in sources {
         let module = naga::front::wgsl::parse_str(&source)
-            .unwrap_or_else(|e| panic!("{}: {}", def.id, e.emit_to_string(&source)));
+            .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&source)));
         naga::valid::Validator::new(
             naga::valid::ValidationFlags::all(),
             naga::valid::Capabilities::all(),
         )
         .validate(&module)
-        .unwrap_or_else(|e| panic!("{}: {}", def.id, e.emit_to_string(&source)));
+        .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&source)));
     }
+}
+
+/// `FilterEffect::native` has a branch for each of these.
+#[test]
+fn native_builtins_are_drawn() {
+    let native: Vec<_> = builtins()
+        .iter()
+        .filter(|def| def.kind == Kind::Native)
+        .map(|def| def.id.as_str())
+        .collect();
+    assert_eq!(native, ["blur"]);
+    assert!(find("blur").unwrap().shader.is_empty());
+}
+
+#[test]
+fn blur_declares_the_spec_params() {
+    let def = find("blur").unwrap();
+    let names: Vec<_> = def.params.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["radius", "edge"]);
+    assert_eq!(def.units, [Unit::Units, Unit::None]);
+    assert_eq!(
+        def.params[1].default_value(),
+        ParamValue::Text("clamp".into())
+    );
+}
+
+#[test]
+fn native_filters_read_their_packed_params() {
+    let def = find("blur").unwrap();
+    let mut values = BTreeMap::new();
+    values.insert("radius".to_owned(), ParamValue::Number(12.5));
+    values.insert("edge".to_owned(), ParamValue::Text("mirror".into()));
+    let bytes = pack(&def.params, &values, false);
+    assert_eq!(unpack(&def.params, &bytes, "radius"), Some(12.5));
+    assert_eq!(unpack(&def.params, &bytes, "edge"), Some(2.0));
+    assert_eq!(unpack(&def.params, &bytes, "nope"), None);
 }

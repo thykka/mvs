@@ -1,0 +1,19 @@
+# The blur filter's manifest (`features/filter-layers.md` → Built-in filters).
+# A native filter: the drawing is `blur.rs` and `blur.wgsl`.
+id = "blur"
+name = "Blur"
+
+# The Gaussian's standard deviation, as `content.blur` on images.
+[[params]]
+name = "radius"
+type = "number"
+unit = "units"
+min = 0.0
+max = 500.0
+default = 20.0
+
+[[params]]
+name = "edge"
+type = "choice"
+choices = ["transparent", "clamp", "mirror", "repeat"]
+default = "clamp"

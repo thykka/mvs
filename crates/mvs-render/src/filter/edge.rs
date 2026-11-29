@@ -32,6 +32,28 @@ impl Edge {
             Edge::Repeat => Some(u - u.floor()),
         }
     }
+
+    /// The mode with this index (the `edge` choice's), if any.
+    pub fn from_index(i: f64) -> Option<Edge> {
+        [Edge::Transparent, Edge::Clamp, Edge::Mirror, Edge::Repeat]
+            .get(i as usize)
+            .copied()
+    }
+
+    /// One texel index of a row of `n` → the texel read, or `None` for
+    /// transparent: the same modes on whole texels, so mirror repeats the
+    /// edge texel (−1 reads 0). As `blur_edge_texel` in `blur.wgsl`.
+    pub fn texel(self, i: i64, n: i64) -> Option<i64> {
+        match self {
+            Edge::Transparent => (0..n).contains(&i).then_some(i),
+            Edge::Clamp => Some(i.clamp(0, n - 1)),
+            Edge::Mirror => {
+                let m = i.rem_euclid(2 * n);
+                Some(if m >= n { 2 * n - 1 - m } else { m })
+            }
+            Edge::Repeat => Some(i.rem_euclid(n)),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -67,6 +89,29 @@ mod tests {
             map(Edge::Repeat, us),
             [Some(0.75), Some(0.25), Some(0.75), Some(0.5)]
         );
+    }
+
+    #[test]
+    fn texels() {
+        let row = |edge: Edge| [-5, -1, 0, 3, 4, 7, 8].map(|i| edge.texel(i, 4));
+        assert_eq!(
+            row(Edge::Transparent),
+            [None, None, Some(0), Some(3), None, None, None]
+        );
+        assert_eq!(row(Edge::Clamp).map(Option::unwrap), [0, 0, 0, 3, 3, 3, 3]);
+        assert_eq!(row(Edge::Mirror).map(Option::unwrap), [3, 0, 0, 3, 3, 0, 0]);
+        assert_eq!(row(Edge::Repeat).map(Option::unwrap), [3, 3, 0, 3, 0, 3, 0]);
+        // Texel centers agree with the coordinate mapping.
+        for edge in [Edge::Clamp, Edge::Mirror, Edge::Repeat] {
+            for i in -9..9 {
+                let u = edge.map((i as f64 + 0.5) / 4.0).unwrap();
+                // The sampler clamps to the edge texels.
+                let from_uv = (u * 4.0 - 0.5).clamp(0.0, 3.0).round() as i64;
+                assert_eq!(edge.texel(i, 4), Some(from_uv), "{edge:?} {i}");
+            }
+        }
+        assert_eq!(Edge::from_index(2.0), Some(Edge::Mirror));
+        assert_eq!(Edge::from_index(4.0), None);
     }
 
     #[test]

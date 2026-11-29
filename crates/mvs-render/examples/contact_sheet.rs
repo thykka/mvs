@@ -29,6 +29,12 @@
 //!      moved right, as `"layer"` on the image scaled to 60% and rotated;
 //!      then zoom 0.4 with each edge mode: transparent, clamp, mirror and
 //!      repeat.
+//! 13.  Blurs on the cover-fitted image: 40 units, `"below"`, clamp edges;
+//!      the same with transparent edges (a dark rim); a `"layer"` chain
+//!      (blur 30, then a warm tint) on the image scaled to 60%, rotated, with
+//!      clipping off; a 60-unit blur with blend add on the same (a glow);
+//!      and the first at ½ preview scale (shown 2× enlarged), which should
+//!      match it.
 
 // Guardrail #18: a tool that owns its process opens its own device.
 #![allow(clippy::disallowed_methods)]
@@ -39,7 +45,7 @@ use std::sync::Arc;
 
 use mvs_core::project::{BlendMode, Compositing, Fit, Outline, Shadow, TextAnchor, TextContent};
 use mvs_render::content::{Effect, Fill, FillRect, LayerContent};
-use mvs_render::filter::{self, gpu::FilterClock, gpu::ShaderFilter};
+use mvs_render::filter::{self, gpu::FilterClock, gpu::FilterEffect};
 use mvs_render::gpu::Gpu;
 use mvs_render::image::ImageData;
 use mvs_render::image_layer::{Image, ImageTexture};
@@ -98,7 +104,7 @@ fn shader_filter(
         .iter()
         .map(|(k, v)| ((*k).to_owned(), v.clone()))
         .collect();
-    Box::new(ShaderFilter {
+    Box::new(FilterEffect {
         def,
         params: filter::pack(&def.params, &values, true),
         clock: FilterClock::default(),
@@ -241,6 +247,87 @@ fn kaleidoscope_row(
             FrameItem::Filter(k.as_mut()),
         ]));
     }
+    frames
+}
+
+/// Row 13: see the module docs.
+fn blur_row(
+    gpu: &Gpu,
+    compositor: &mut Compositor,
+    texture: &Arc<ImageTexture>,
+    [w, h]: [u32; 2],
+) -> Vec<Frame> {
+    let image = || Image {
+        texture: texture.clone(),
+        fit: Fit::Cover,
+        blur: 40.0,
+        dim: 0.6,
+    };
+    let num = ParamValue::Number;
+    let text = |v: &str| ParamValue::Text(v.into());
+    let blur = |params: &[(&str, ParamValue)], blend| shader_filter("blur", params, 1.0, blend);
+    let plain = Compositing::default();
+    let mut small = Compositing::default();
+    small.transform.set_scale(0.6);
+    small.transform.rotation = 15.0;
+    small.clip = false;
+    let mut draw = |s: &FrameSettings, items: &mut [FrameItem]| {
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        compositor.render(&gpu.device, &gpu.queue, &mut encoder, s, items);
+        gpu.queue.submit([encoder.finish()]);
+        let output = compositor.output().expect("rendered");
+        readback::read_texture(&gpu.device, &gpu.queue, output).expect("readback")
+    };
+    let full = settings(w, h, PreviewScale::Full, true);
+    let half = settings(w, h, PreviewScale::Half, true);
+    let mut below = |s: &FrameSettings, params: &[(&str, ParamValue)]| {
+        let mut a = image();
+        let mut f = blur(params, BlendMode::Normal);
+        draw(
+            s,
+            &mut [
+                FrameItem::Layer(LayerInput {
+                    compositing: &plain,
+                    fade: 1.0,
+                    content: &mut a,
+                    effects: &mut [],
+                }),
+                FrameItem::Filter(f.as_mut()),
+            ],
+        )
+    };
+    let mut frames = vec![
+        below(&full, &[("radius", num(40.0))]),
+        below(
+            &full,
+            &[("radius", num(40.0)), ("edge", text("transparent"))],
+        ),
+    ];
+    let half_frame = below(&half, &[("radius", num(40.0))]);
+    let chains = [
+        vec![
+            blur(&[("radius", num(30.0))], BlendMode::Normal),
+            color_adjust(
+                &[("tint", text("#ffb060")), ("tint_amount", num(1.0))],
+                1.0,
+                BlendMode::Normal,
+            ),
+        ],
+        vec![blur(&[("radius", num(60.0))], BlendMode::Add)],
+    ];
+    for mut chain in chains {
+        let mut b = image();
+        frames.push(draw(
+            &full,
+            &mut [FrameItem::Layer(LayerInput {
+                compositing: &small,
+                fade: 1.0,
+                content: &mut b,
+                effects: &mut chain,
+            })],
+        ));
+    }
+    frames.push(enlarge(&half_frame, 2));
     frames
 }
 
@@ -584,6 +671,7 @@ fn main() {
         &texture,
         settings(w * 3 / 5, h * 3 / 5, full, true),
     ));
+    rows.push(blur_row(&gpu, &mut c, &texture, [w * 3 / 5, h * 3 / 5]));
 
     let sheet_w = rows
         .iter()

@@ -6,7 +6,10 @@
 //! A shader filter starts with a TOML manifest in a block comment
 //! (`/* mvs-filter … */`). Its params use the script param types
 //! ([`ParamDecl`]), so values resolve, key and modulate as script params do.
+//! A native filter (Rust code, such as [`blur`]) has the same manifest in a
+//! `.toml` file of its own.
 
+pub mod blur;
 pub mod color_adjust;
 pub mod edge;
 pub mod gpu;
@@ -29,8 +32,20 @@ pub struct FilterDef {
     pub params: Vec<ParamDecl>,
     /// Each param's unit, by index into `params`.
     pub units: Vec<Unit>,
-    /// The WGSL after the manifest: at least `fn filter_pixel(uv: vec2f) -> vec4f`.
+    /// A shader filter's WGSL after the manifest: at least
+    /// `fn filter_pixel(uv: vec2f) -> vec4f`. Empty for a native filter.
     pub shader: String,
+    pub kind: Kind,
+}
+
+/// How a filter is drawn.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    /// One pass of its own WGSL, after the prelude.
+    #[default]
+    Shader,
+    /// Rust code in this crate, found by the filter's id.
+    Native,
 }
 
 /// What a number param measures, for the inspector.
@@ -43,9 +58,12 @@ pub enum Unit {
     Degrees,
 }
 
-const BUILTIN_SOURCES: &[&str] = &[
-    include_str!("color_adjust.wgsl"),
-    include_str!("kaleidoscope.wgsl"),
+/// The built-ins, in the order the UI lists them: a shader filter's
+/// `.wgsl`, or a native filter's manifest.
+const BUILTIN_SOURCES: &[(Kind, &str)] = &[
+    (Kind::Shader, include_str!("color_adjust.wgsl")),
+    (Kind::Shader, include_str!("kaleidoscope.wgsl")),
+    (Kind::Native, include_str!("blur.toml")),
 ];
 
 /// The filters built into mvs, parsed once. A built-in that doesn't parse
@@ -55,7 +73,13 @@ pub fn builtins() -> &'static [FilterDef] {
     DEFS.get_or_init(|| {
         BUILTIN_SOURCES
             .iter()
-            .map(|src| parse(src).unwrap_or_else(|e| panic!("a built-in filter: {e}")))
+            .map(|&(kind, src)| {
+                match kind {
+                    Kind::Shader => parse(src),
+                    Kind::Native => parse_manifest(src, Kind::Native, String::new()),
+                }
+                .unwrap_or_else(|e| panic!("a built-in filter: {e}"))
+            })
             .collect()
     })
 }
@@ -76,6 +100,18 @@ pub fn parse(source: &str) -> Result<FilterDef, String> {
     let (manifest, shader) = rest
         .split_once("*/")
         .ok_or("the manifest's block comment isn't closed")?;
+    let def = parse_manifest(manifest, Kind::Shader, shader.to_owned())?;
+    if !def.shader.contains("fn filter_pixel(") {
+        return Err(format!(
+            "filter {}: the shader has no fn filter_pixel(uv)",
+            def.id
+        ));
+    }
+    Ok(def)
+}
+
+/// Parses a manifest's TOML.
+fn parse_manifest(manifest: &str, kind: Kind, shader: String) -> Result<FilterDef, String> {
     let table: Table = manifest
         .parse()
         .map_err(|e: toml::de::Error| format!("manifest: {}", e.message()))?;
@@ -84,7 +120,8 @@ pub fn parse(source: &str) -> Result<FilterDef, String> {
         name: String::new(),
         params: Vec::new(),
         units: Vec::new(),
-        shader: shader.to_owned(),
+        shader,
+        kind,
     };
     for (key, value) in &table {
         match key.as_str() {
@@ -114,12 +151,6 @@ pub fn parse(source: &str) -> Result<FilterDef, String> {
     }
     if def.name.is_empty() {
         return Err(format!("filter {}: needs a name", def.id));
-    }
-    if !def.shader.contains("fn filter_pixel(") {
-        return Err(format!(
-            "filter {}: the shader has no fn filter_pixel(uv)",
-            def.id
-        ));
     }
     Ok(def)
 }
@@ -291,6 +322,22 @@ pub fn params_struct(params: &[ParamDecl]) -> String {
     }
     s.push_str("}\n");
     s
+}
+
+/// A number param's value in packed `Params` bytes ([`pack`]), for native
+/// filters: a float or an integer as f64, a bool or a choice's index as
+/// 0, 1, 2… `None` for a name the params don't have, or a color.
+pub fn unpack(params: &[ParamDecl], bytes: &[u8], name: &str) -> Option<f64> {
+    let (fields, _) = layout(params);
+    let i = params.iter().position(|d| d.name == name)?;
+    let f = fields[i];
+    let word = <[u8; 4]>::try_from(bytes.get(f.offset..f.offset + 4)?).ok()?;
+    match f.wgsl {
+        "f32" => Some(f64::from(f32::from_le_bytes(word))),
+        "i32" => Some(f64::from(i32::from_le_bytes(word))),
+        "u32" => Some(f64::from(u32::from_le_bytes(word))),
+        _ => None,
+    }
 }
 
 /// The `Params` uniform's bytes for resolved values. Colors are converted

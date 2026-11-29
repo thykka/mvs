@@ -1,7 +1,7 @@
 //! Filter layers through the frame pipeline (`features/filter-layers.md`):
 //! chains, `"below"` scope, pass-through, the mix, keyed params, unknown
 //! filters, the color adjust shader against its CPU reference, the
-//! kaleidoscope and its edge modes, and render determinism (#5). Pixel checks, not reference images (guardrail #10).
+//! kaleidoscope and its edge modes, blur, and render determinism (#5). Pixel checks, not reference images (guardrail #10).
 
 mod common;
 
@@ -384,6 +384,122 @@ fn kaleidoscope_edge_modes() {
     assert_eq!(corner("repeat"), RED);
 }
 
+const WHITE: [u8; 3] = [255, 255, 255];
+
+/// A white image at a quarter of the canvas (16×9 pixels, centered), with
+/// a `"layer"` blur of `radius` units. The blur works in the image's own
+/// space, before its scale, where the image fills the canvas: clipping is
+/// off, so it's surrounded by a transparent margin to blur into. A radius
+/// is therefore a quarter as wide on screen.
+fn blurred_square(radius: f64) -> Project {
+    let mut p = project(
+        false,
+        vec![
+            image(WHITE),
+            filter_of("blur", FilterScope::Layer, json!({ "radius": radius })),
+        ],
+    );
+    p.layers[0].compositing.transform.set_scale(0.25);
+    p.layers[0].compositing.clip = false;
+    p
+}
+
+#[test]
+fn blur_spreads_a_layer_in_its_own_space() {
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[WHITE]);
+    // 600 units is 20 pixels at 36 pixels high, 5 on screen.
+    let f = draw(&gpu, &blurred_square(600.0), &media);
+    let [r, ..] = rgb(&f, W / 2, H / 2);
+    assert!((100..250).contains(&r), "the center dims: {r}");
+    let [r, ..] = rgb(&f, W / 2 + 11, H / 2);
+    assert!(r > 20, "light spreads 3 pixels past the edge: {r}");
+    assert_eq!(rgb(&f, 2, 2), [0, 0, 0]);
+    // Without the blur, the square's edge is sharp.
+    let f = draw(&gpu, &blurred_square(0.0), &media);
+    assert_eq!(rgb(&f, W / 2, H / 2), WHITE);
+    assert_eq!(rgb(&f, W / 2 + 11, H / 2), [0, 0, 0]);
+}
+
+#[test]
+fn blur_with_blend_add_glows() {
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[WHITE]);
+    let mut p = blurred_square(600.0);
+    p.layers[1].compositing.blend = BlendMode::Add;
+    let f = draw(&gpu, &p, &media);
+    assert_eq!(rgb(&f, W / 2, H / 2), WHITE, "the square stays whole");
+    let [r, ..] = rgb(&f, W / 2 + 11, H / 2);
+    assert!(r > 20, "with a glow around it: {r}");
+}
+
+/// A blur in units looks the same at any size, through the downscaled
+/// path too (sigmas of 5 and 40 pixels in the layer here, twice that at
+/// twice the size).
+#[test]
+fn blur_is_the_same_at_every_size() {
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[WHITE]);
+    for radius in [150.0, 1200.0] {
+        let small = draw(&gpu, &blurred_square(radius), &media);
+        let mut p = blurred_square(radius);
+        p.output.width = W * 2;
+        p.output.height = H * 2;
+        let large = draw(&gpu, &p, &media);
+        for (x, y) in [(W / 2, H / 2), (W / 2 + 9, H / 2), (W / 2 + 4, H / 2 + 6)] {
+            // Sample the large frame at the same place: the corner shared
+            // by its four pixels there, averaged.
+            let mut sum = 0u32;
+            for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
+                sum += u32::from(rgb(&large, 2 * x + dx, 2 * y + dy)[0]);
+            }
+            let big = (sum / 4) as u8;
+            // The small frame's pixel center is that corner.
+            let small = rgb(&small, x, y)[0];
+            assert!(
+                small.abs_diff(big) <= 3,
+                "radius {radius} at ({x}, {y}): {small} vs {big}"
+            );
+        }
+    }
+}
+
+#[test]
+fn blur_edge_modes() {
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[]).with_split(&gpu);
+    // A wide blur of the whole frame: 6 pixels. At the left edge, red is
+    // all there is, unless the edge mode brings in something else.
+    let left = |edge: &str| {
+        let p = project(
+            false,
+            vec![
+                image_at(SPLIT),
+                filter_of(
+                    "blur",
+                    FilterScope::Below,
+                    json!({ "radius": 180.0, "edge": edge }),
+                ),
+            ],
+        );
+        rgb(&draw(&gpu, &p, &media), 0, H / 2)
+    };
+    let [r, _, b] = left("clamp");
+    assert!(r > 250 && b < 5, "clamp: {r} {b}");
+    let [r, _, b] = left("mirror");
+    assert!(r > 250 && b < 5, "mirror: {r} {b}");
+    let [r, _, b] = left("transparent");
+    assert!(
+        (80..200).contains(&r) && b < 5,
+        "transparent fades: {r} {b}"
+    );
+    let [r, _, b] = left("repeat");
+    assert!(
+        b > 40 && r > 40,
+        "repeat brings in the right edge's blue: {r} {b}"
+    );
+}
+
 /// #5 at render level: a scene with filters of both scopes renders the
 /// same twice.
 #[test]
@@ -405,6 +521,7 @@ fn filtered_frames_are_deterministic() {
                 FilterScope::Below,
                 json!({ "segments": 5, "angle": 12.5, "center_x": 30.0, "zoom": 1.3 }),
             ),
+            filter_of("blur", FilterScope::Below, json!({ "radius": 200.0 })),
         ],
     );
     p.layers[1].compositing.transform.set_scale(0.6);

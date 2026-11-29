@@ -26,7 +26,7 @@ use mvs_script::draw::DrawList;
 use crate::compositor::{Compositor, FrameItem, FrameSettings, LayerInput};
 use crate::content::{Effect, LayerContent};
 use crate::filter;
-use crate::filter::gpu::{FilterClock, ShaderFilter};
+use crate::filter::gpu::{FilterClock, FilterEffect};
 use crate::frame::{FrameLayer, Step, frame_layers, steps};
 use crate::image_layer::{Image, ImageTexture};
 use crate::scripts::{ScriptLayers, ScriptView};
@@ -361,7 +361,7 @@ fn filter_effect(
     shown: &FrameLayer,
     n: u64,
     t: f64,
-) -> Option<ShaderFilter> {
+) -> Option<FilterEffect> {
     let layer = &project.layers[shown.index];
     let Content::Filter(content) = &layer.content else {
         return None;
@@ -377,7 +377,7 @@ fn filter_effect(
         n,
     );
     let audio_t = project.audio_time(t);
-    Some(ShaderFilter {
+    Some(FilterEffect {
         def,
         params: filter::pack(&def.params, &values, project.output.linear_blending),
         clock: FilterClock {

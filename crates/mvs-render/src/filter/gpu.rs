@@ -1,5 +1,6 @@
-//! Drawing shader filters: compiling a definition into a pipeline, and the
-//! [`Effect`] that runs one with its params and mix.
+//! Drawing filters: compiling a shader filter's definition into a
+//! pipeline, and [`FilterEffect`], the [`Effect`] that runs any filter
+//! (shader or native) with its params and mix.
 //!
 //! A filter's shader is its generated `Params` struct, the prelude
 //! (`prelude.wgsl`), the filter's own code and [`MAIN`]. The fragment
@@ -11,7 +12,9 @@ use std::collections::BTreeMap;
 use mvs_core::project::BlendMode;
 use wgpu::util::DeviceExt;
 
-use super::{FilterDef, builtins, params_struct};
+use super::blur::{Blur, BlurPipelines};
+use super::edge::Edge;
+use super::{FilterDef, Kind, builtins, params_struct, unpack};
 use crate::compositor::{
     blend_index, fullscreen_pass, fullscreen_pipeline, texture_entry, uniform_entry,
 };
@@ -28,7 +31,19 @@ fn vs_main(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
     return vec4f(uv * 2.0 - 1.0, 0.0, 1.0);
 }
 
-// The compositor's blend formulas, except that normal replaces the input.
+@fragment
+fn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+    let d = textureLoad(mvs_input, vec2i(pos.xy), 0);
+    let f = filter_pixel(pos.xy / frame.size);
+    let s = vec4f(f.rgb * f.a, f.a);
+    return mix(d, mvs_blend(s, d, mvs_mix.blend), mvs_mix.amount);
+}
+"#;
+
+/// How every filter mixes its result `s` with its input `d`, both
+/// premultiplied: the compositor's blend formulas, except that normal
+/// replaces the input.
+pub(crate) const BLEND: &str = r#"
 fn mvs_blend(s: vec4f, d: vec4f, mode: u32) -> vec4f {
     let a = s.a + d.a * (1.0 - s.a);
     switch mode {
@@ -39,20 +54,12 @@ fn mvs_blend(s: vec4f, d: vec4f, mode: u32) -> vec4f {
         default: { return s; }
     }
 }
-
-@fragment
-fn fs_main(@builtin(position) pos: vec4f) -> @location(0) vec4f {
-    let d = textureLoad(mvs_input, vec2i(pos.xy), 0);
-    let f = filter_pixel(pos.xy / frame.size);
-    let s = vec4f(f.rgb * f.a, f.a);
-    return mix(d, mvs_blend(s, d, mvs_mix.blend), mvs_mix.amount);
-}
 "#;
 
 /// The whole WGSL module for a shader filter.
 pub fn shader_source(def: &FilterDef) -> String {
     format!(
-        "{}\n{PRELUDE}\n// ---- {} ----\n{}\n{MAIN}",
+        "{}\n{PRELUDE}\n// ---- {} ----\n{}\n{BLEND}\n{MAIN}",
         params_struct(&def.params),
         def.id,
         def.shader
@@ -84,11 +91,13 @@ struct MixUniform {
     _pad: [u32; 2],
 }
 
-/// Every built-in filter's pipeline, compiled when the compositor is made.
+/// Every built-in filter's pipelines, compiled when the compositor is made.
 pub struct FilterPipelines {
     layout: wgpu::BindGroupLayout,
+    /// Shader filters', by id.
     pipelines: BTreeMap<String, wgpu::RenderPipeline>,
     sampler: wgpu::Sampler,
+    pub(crate) blur: BlurPipelines,
 }
 
 impl FilterPipelines {
@@ -110,6 +119,7 @@ impl FilterPipelines {
         });
         let pipelines = builtins()
             .iter()
+            .filter(|def| def.kind == Kind::Shader)
             .map(|def| {
                 let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                     label: Some(&def.id),
@@ -131,6 +141,7 @@ impl FilterPipelines {
             layout,
             pipelines,
             sampler,
+            blur: BlurPipelines::new(device),
         }
     }
 }
@@ -147,9 +158,9 @@ pub struct FilterClock {
     pub seed: u64,
 }
 
-/// One shader filter at one frame: a filter layer in a chain, or a
-/// `"below"` filter on the accumulator.
-pub struct ShaderFilter {
+/// One filter at one frame: a filter layer in a chain, or a `"below"`
+/// filter on the accumulator.
+pub struct FilterEffect {
     pub def: &'static FilterDef,
     /// The `Params` uniform ([`super::pack`]).
     pub params: Vec<u8>,
@@ -159,9 +170,46 @@ pub struct ShaderFilter {
     pub blend: BlendMode,
 }
 
-impl Effect for ShaderFilter {
+impl Effect for FilterEffect {
     fn apply(
         &mut self,
+        ctx: &DrawContext,
+        encoder: &mut wgpu::CommandEncoder,
+        src: &wgpu::TextureView,
+        dst: &LayerTarget,
+    ) {
+        match self.def.kind {
+            Kind::Shader => self.shader(ctx, encoder, src, dst),
+            Kind::Native => self.native(ctx, encoder, src, dst),
+        }
+    }
+}
+
+impl FilterEffect {
+    fn native(
+        &self,
+        ctx: &DrawContext,
+        encoder: &mut wgpu::CommandEncoder,
+        src: &wgpu::TextureView,
+        dst: &LayerTarget,
+    ) {
+        let number = |name| unpack(&self.def.params, &self.params, name);
+        match self.def.id.as_str() {
+            "blur" => Blur {
+                radius: number("radius").unwrap_or(0.0),
+                edge: number("edge")
+                    .and_then(Edge::from_index)
+                    .unwrap_or(Edge::Clamp),
+            }
+            .apply(ctx, encoder, src, dst, self.mix, self.blend),
+            // Every native built-in has a branch (the unit test
+            // `native_builtins_are_drawn` keeps the list in step).
+            other => unreachable!("no native filter {other}"),
+        }
+    }
+
+    fn shader(
+        &self,
         ctx: &DrawContext,
         encoder: &mut wgpu::CommandEncoder,
         src: &wgpu::TextureView,
