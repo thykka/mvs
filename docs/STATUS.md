@@ -8,7 +8,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
-- Nothing.
+- Filter layers core, on Windows: the app has no UI to add a filter yet, so a filter layer has to be added to a project file by hand (as in `crates/mvs-core/tests/fixtures/project_v3.mvs.json`). It should show in the preview and the export, and an unknown `filter` id should show `error` in the layer list. Contact sheet row 11 was checked by eye in the cloud (lavapipe).
 
 ## In progress
 
@@ -16,7 +16,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-- Filter layers, from the spec agreed with the user (2026-11-29, `docs/features/filter-layers.md`): the four Phase 2 items in `ROADMAP.md`, in order, starting with the core and color adjust.
+- Filter layers (`docs/features/filter-layers.md`): the next Phase 2 items in `ROADMAP.md`, in order: kaleidoscope and the edge modes, blur, then the UI.
 
 ## Known issues
 

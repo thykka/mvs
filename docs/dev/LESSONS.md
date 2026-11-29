@@ -257,3 +257,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-28 (`ui/app-settings`)
 - What happened: the user chose "a settings window" for the ffmpeg path, and the agent started implementing the window right away (its contents, layout and behavior chosen by the agent) without writing them into `project-model.md` first. Partway through, the user asked whether it had been specced, since they had an idea to take into account. Before building a new window or panel, write its spec and get the user's go-ahead.
 - Status: open
+
+### workflow: a spec named an identifier the target language reserves
+- Count: 1
+- Seen: 2026-11-29 (`filters/core`)
+- What happened: the filter layers spec (written in the design session the same day) named the shader filter's entry point `fn filter(uv)`. WGSL reserves `filter` as a keyword, so the first GPU test failed with naga's "name `filter` is a reserved keyword" when the built-in shader compiled. Nobody had checked the name against WGSL's reserved-word list while designing. Fix: the entry point is `fn filter_pixel(uv)`, the spec is updated, and a unit test parses every built-in filter's shader with naga, so a reserved name fails without a GPU. Lesson: a name in a spec that becomes code in another language (WGSL, Lua) gets checked against that language's keywords before the spec is settled.
+- Status: open
