@@ -6,7 +6,7 @@ _Roadmap: Phase 2 / `filters` (core and color adjust, kaleidoscope, blur), `ui` 
 
 Shader filters that change the colors of a picture (color correction) or move its pixels (kaleidoscope, blur, lens effects), with params that keyframes and modulation drive like any other. A filter is a layer, so it has timing, fades, enable and a place in the stack like everything else.
 
-Designed with the user on 2026-11-29. The built-ins are written in the definition format that user-authored filters will use later ("User authorable shader filters" in `ROADMAP.md`), so they are its first clients. Until that item, the format is internal and may change.
+Designed with the user on 2026-11-29. The built-ins are written in the definition format that user-authored filters will use later ("User authorable shader filters" in `ROADMAP.md`), so they are its first clients. That item's design is in User shaders below.
 
 ## Behavior
 
@@ -87,11 +87,30 @@ fn filter_pixel(uv: vec2f) -> vec4f { ... }
 
 - **Param types:** `number` (with `min`, `max`, `default` and a `unit` of `"units"`, `"degrees"` or none), `integer`, `bool`, `color` (`#rrggbb[aa]`), `choice`. There's no vector type: a point is an `_x`/`_y` pair, as in the transform. Numbers and integers are modulatable. Numbers, integers, bools and colors are keyable, as for script params (`keyframes.md`); colors are keyed in OKLab. Choices aren't keyable, like script choice params (keyframes' Future work).
 - **The manifest is checked when the definition loads.** An unknown key, a wrong type or a default outside its range is an error. For the built-ins that makes a test fail.
-- **One pass:** the shader writes `fn filter_pixel(uv: vec2f) -> vec4f`, called once per output pixel, with `uv` in the input's texture coordinates. (Not `filter`: WGSL reserves it.) Multi-pass shader filters are designed in the user-authorable item.
-- **The host prepends** a generated `Params` struct (one field per param in manifest order; a choice is its index, a color is a `vec4f` prepared like other colors) and a prelude with:
-  - the frame uniforms: the input size in pixels, pixels per unit, the canvas center's position in the input (it differs for a `"layer"` input with clip off), and `time`, `beat`, `bar`, `beat_phase`, `bar_phase`, `frame` and the layer `seed`, with the same meanings as the script globals (`API.md`). The phases are computed in f64 on the CPU before they're uploaded.
-  - `sample_edge(uv, mode)`, sampling the input with one of the edge modes `transparent`, `clamp`, `mirror` or `repeat`, in shader math, since hardware clamp-to-border isn't on every device.
-  - helpers converting between `uv`, pixels and units from the canvas center.
+- **One pass:** the shader writes `fn pixel(uv: vec2f) -> vec4f`, called once per output pixel, with `uv` in the input's texture coordinates. Multi-pass shaders are left for later (User shaders → Scope).
+- **The host prepends** a generated `Params` struct (one field per param in manifest order; a choice is its index, a color is a `vec4f` prepared like other colors) and the prelude (next section).
+
+### The prelude
+
+Format v1. Its names match the Lua API (`API.md`), with the same meanings. Every name below is reserved: a shader that declares one again gets naga's redefinition error.
+
+| Name | Meaning |
+|---|---|
+| `t` | Layer time in seconds: project time minus the layer's in point |
+| `frame` (`u32`) | Frame number, counted from the layer's first frame |
+| `fps` (`u32`), `dt` | The project's fps, and `1/fps` |
+| `seed` (`u32`) | The layer's seed (its low 32 bits) |
+| `tempo.bpm`, `tempo.beat`, `tempo.bar`, `tempo.beat_phase`, `tempo.bar_phase` | As in Lua. The phases are computed in f64 on the CPU before they're uploaded. |
+| `audio.rms`, `audio.bass`, `audio.mid`, `audio.treble` | As in Lua |
+| `spectrum(x)`, `spectrum_raw(x)`, `waveform(x)` | Lua's `audio.spectrum`, `audio.spectrum_raw` and `audio.waveform`, with `x` from 0 (the first entry) to 1 (the last), interpolated linearly. WGSL has no methods, so they're plain functions. |
+| `band(lo_hz, hi_hz)` | Lua's `audio.band` |
+| `input.size`, `input.center`, `input.px_per_unit` | The input's size in pixels, the canvas center's position in it (it differs for a `"layer"` input with clip off), and pixels per unit |
+| `sample_input(uv)`, `sample_edge(uv, mode)`, `EDGE_TRANSPARENT` … `EDGE_REPEAT` | The input as straight color: clamped, or with one of the edge modes `transparent`, `clamp`, `mirror` or `repeat`, in shader math, since hardware clamp-to-border isn't on every device |
+| `uv_to_units(uv)`, `units_to_uv(p)` | Between `uv` and units from the canvas center, y down |
+| `to_linear(rgb)`, `from_linear(rgb)`, `linear_to_oklab(c)`, `oklab_to_linear(lab)`, `unpremultiply(c)`, `PI`, `TAU` | Color helpers and constants |
+| `Params`, `params` | The generated struct and its uniform |
+
+The host's own names start with `mvs_`, and are reserved too. The values are copied from the uniforms into private globals before `pixel` is called, so they cost nothing to read. The audio comes from the same analysis as the scripts'; `spectrum_raw`, `band` and `waveform` are computed on the CPU only for a shader whose code names them.
 
 ### Color and units
 
@@ -121,6 +140,49 @@ fn filter_pixel(uv: vec2f) -> vec4f { ... }
   - **Filter** in place of Content: the **Scope** dropdown (Everything below / Layer below), then the params from the definition, using the script param widgets (drag fields with mod buttons, checkboxes, color swatches, a dropdown for choice).
   - An unknown filter id shows `error` with the id, and the stored params read-only.
 - **Timeline strip:** filter layers show like other layers, with in/out, fades and key rows.
+
+## User shaders
+
+Designed with the user on 2026-11-29 ("User authorable shader filters" in `ROADMAP.md`).
+
+### Scope
+
+- One `.wgsl` format (the one above), used two ways. **Where you add the file decides its role**; the file has no `kind`:
+  - **as a filter**: `content.type = "filter"`, its input from the scope, replace + mix, as for the built-ins;
+  - **as a shader layer**: `content.type = "shader"`, a generator, composited like a script layer (transform, opacity, blend, fades, clip). Its input reads transparent, and `input.size` is the canvas's. It draws at the output size × the preview scale; there's no low resolution option (that waits for nearest-neighbour filtering, in Future ideas).
+- Not in this item: multi-pass shaders, feedback (Future ideas), image inputs and inputs from other layers.
+
+### Files and the model
+
+- **A user shader is a project-relative path** in `source`, like a script's: `"source": "shaders/warp.wgsl"`. A filter has `filter` (a built-in's id) or `source`, never both. A `"shader"` layer has `source` and `params`. Both need a schema bump.
+- **The manifest in a user file:** `id` is an error ("only built-ins have ids"), and `name` is optional, defaulting to the file name without its extension. Params as for built-ins.
+- **Versioning:** there's no `api` key yet. A file without one is format version 1, so the first breaking change adds `api = 2` and older files stay valid.
+
+### Loading, errors and hot reload
+
+- **Checked when loaded:** the manifest is parsed, and the whole module (params, prelude, the file, the host's code) is validated with naga before wgpu sees it. Errors give the line in the user's file, mapped back past the prepended code.
+- **Hot reload** as for scripts: the file's folder is watched, and a save reloads it. A version with an error leaves the last good one running, and the error shows in the layer list (`error`) and the inspector, with its line.
+- **A file that has never compiled** passes its input through (a filter), or draws nothing (a shader layer). **A missing file** follows the missing-media rule: a warning, the same no-op, and the layer saved back unchanged.
+- **Params that change** in a reload: values and keys of a param that's gone are orphaned, as for scripts, not deleted.
+- **Export fails up front**, before ffmpeg starts, when a shader it uses is missing or doesn't compile, listing them all with their errors.
+
+### GPU hangs
+
+A shader can't be stopped once it's running. A loop that never ends, or a shader too slow for the output size, runs until Windows' TDR resets the GPU (about 2 s), and the wgpu device is lost. eframe can't recreate its device (egui-wgpu 0.37 recovers a lost surface, not a lost device), and the preview and export share it. So:
+- **Documented** in `SHADERS.md`: what TDR is, and keeping loop bounds sane at export size.
+- **Device loss:** a device-lost callback writes the document to `<project>.mvs.json.recovery`, with the ids of the user-shader layers that were drawing, shows a message and exits. On the next launch, mvs offers to open the recovery file with those layers disabled.
+- Left for later (Future ideas): an iteration budget injected into loops, autosave, tiled drawing, and in-process device recovery.
+
+### UI
+
+- **Add…** → **Filter ▸** gains **From file…**, and **Shader…** adds a shader layer, both through a file dialog.
+- **Inspector:** the path with **Replace…**, as for scripts, then the errors, then the params.
+- **Layer list:** the type label is the shader's name in lower case, or `error` for a missing file or one that has never compiled.
+
+### Docs and examples
+
+- `docs/scripting/SHADERS.md`: the manifest, `pixel`, the prelude, the audio functions, the two roles, errors, and GPU hangs. It links the built-ins' sources in the repository as starting points.
+- Two examples, a spectrum warp (filter) and a plasma (shader layer), which double as test fixtures: parsed, validated with naga and rendered in the GPU tests.
 
 ## Implementation notes
 

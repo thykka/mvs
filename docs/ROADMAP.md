@@ -59,7 +59,11 @@ Each phase begins with a short design interview, and its results are written int
 - [x] `filters`: **kaleidoscope** and the `edge` modes of `sample_edge` ([spec](features/filter-layers.md#built-in-filters))
 - [x] `filters`: **blur**, a native filter reusing `blur_plan` ([spec](features/filter-layers.md#built-in-filters))
 - [x] `ui`: filter layers in the app: Add… → Filter, the Mix and Filter inspector sections, the ↳ marker, and Shift chain moves ([spec](features/filter-layers.md#ui))
-- [ ] User authorable shader filters
+- User authorable shaders, designed with the user on 2026-11-29 ([spec](features/filter-layers.md#user-shaders)):
+  - [ ] `filters`: format v1: the `pixel` entry point, the prelude named as the Lua API (`t`, `frame`, `fps`, `dt`, `seed`, `tempo`, `audio`, `input`), the audio buffer with `spectrum`, `spectrum_raw`, `waveform` and `band`, no `id` in user files, and "no `api` key is version 1". The built-ins move to it ([spec](features/filter-layers.md#the-prelude))
+  - [ ] `filters`: user shader files in the app: `source` on filters and the `"shader"` content type (schema bump), naga validation with mapped error lines, hot reload, missing and never-compiled files, export failing up front; Add… → Filter ▸ From file… and Add… → Shader…, the inspector's path row and errors, the type label
+  - [ ] `render`: device-loss recovery: the recovery file, exit, and reopening with the drawing user-shader layers disabled
+  - [ ] `docs`: `docs/scripting/SHADERS.md` and the two examples (written alongside the items above, which use the examples as fixtures)
 
 ## Phase 3: Video enhancements
 
@@ -94,6 +98,8 @@ Each phase begins with a short design interview, and its results are written int
 - A tile fit mode for image and script layers, like a repeating CSS background: copies fill the visible area, with their scale set separately from the layer transform (which today would shrink the whole tiled field). Open: whether the tiled area can be limited instead of always covering the canvas
 - A sprite model for image and script layers: today a sprite is `contain`-fitted into a canvas-sized layer texture and scaled back down to its own size, so a small sprite costs a full layer texture, and `blur_extend` and `mirror_extend` fill out to the canvas's aspect ratio, which means nothing for a sprite. Decide too whether fill-the-frame modes should fill the visible frame after the layer transform rather than the layer texture
 - Feedback filters: mix in the previous frame (zoom, rotate, fade). Open: the use cases beyond what scripts can already do, and seek behavior, since the state needs warm-up like the script runtime's (left out of the first filters, 2026-11-29, `filter-layers.md`)
+- User shaders and GPU hangs (`filter-layers.md` → User shaders → GPU hangs): an iteration budget injected into every loop through naga's IR (a per-pixel counter that breaks out past a budget, tunable per shader, with a warning), if hangs from half-typed loops turn out to be common; drawing heavy shaders in tiles submitted one by one, so no single submission nears the TDR limit, if 4K exports hit it; in-process device recovery, which needs eframe to recreate its device
+- Autosave to `<project>.mvs.json.recovery` every few seconds while there are unsaved changes, covering panics and power loss as well as a lost GPU device
 - Animated text (typewriter, per-letter motion)
 - A built-in code editor
 - Video clips: slip editing (Alt-drag shifts `source_in` and keeps the range), the clip's own audio mixed in, alpha video (ProRes 4444, WebM with alpha), and a per-layer override for a clip's color tags, for captures that are mistagged ([spec](features/video-layer.md))

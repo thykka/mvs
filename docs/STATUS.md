@@ -12,11 +12,11 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## In progress
 
-- Nothing.
+- `filters/format-v1`: user shader format v1 (the prelude named as the Lua API, `pixel`, the audio functions), the first of the user shader items.
 
 ## Next up
 
-- The rest of `ROADMAP.md`: user-authorable shader filters (needs design), or Phase 3.
+- The rest of the user shader items in `ROADMAP.md` (designed 2026-11-29, `filter-layers.md` → User shaders), then Phase 3.
 
 ## Known issues
 
