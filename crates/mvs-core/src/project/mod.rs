@@ -165,10 +165,6 @@ pub struct Layer {
     pub timing: Timing,
     #[serde(default)]
     pub compositing: Compositing,
-    /// The effect stack. Its filters arrive in Phase 2.
-    // TODO(render): typed effects when the first filter lands.
-    #[serde(default)]
-    pub effects: Vec<Value>,
     /// Parameter path (`compositing.opacity`, `content.params.count`) → modulator.
     #[serde(default)]
     pub modulation: BTreeMap<String, Modulator>,
@@ -193,7 +189,6 @@ impl Layer {
             seed,
             timing: Timing::default(),
             compositing: Compositing::default(),
-            effects: Vec::new(),
             modulation: BTreeMap::new(),
             keyframes: BTreeMap::new(),
             content,
@@ -282,6 +277,7 @@ impl Layer {
             },
             Content::Script(s) => vec![s.path.as_str()],
             Content::Video(v) => vec![v.path.as_str()],
+            Content::Filter(_) => Vec::new(),
         }
     }
 
@@ -294,6 +290,7 @@ impl Layer {
             },
             Content::Script(s) => vec![&mut s.path],
             Content::Video(v) => vec![&mut v.path],
+            Content::Filter(_) => Vec::new(),
         }
     }
 }
@@ -390,6 +387,8 @@ pub enum Content {
     Text(TextContent),
     Script(ScriptContent),
     Video(VideoContent),
+    /// A filter layer (`features/filter-layers.md`).
+    Filter(FilterContent),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -474,6 +473,32 @@ pub enum SeekChoice {
     Script,
     Reset,
     Resimulate,
+}
+
+/// A filter layer's content: which filter, what it takes as input, and the
+/// values set for the filter's declared params (`features/filter-layers.md`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FilterContent {
+    /// The filter definition's id, such as `color_adjust`. An id the build
+    /// doesn't know passes its input through.
+    pub filter: String,
+    pub scope: FilterScope,
+    /// As [`ScriptContent::params`]: a missing entry uses the filter's
+    /// default.
+    pub params: BTreeMap<String, Value>,
+}
+
+/// What a filter layer takes as its input.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterScope {
+    /// Everything composited below it so far. Its output replaces that.
+    #[default]
+    Below,
+    /// The output of the layer directly below, which isn't composited on
+    /// its own: the filter's output takes its place.
+    Layer,
 }
 
 impl Project {

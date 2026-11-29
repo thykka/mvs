@@ -19,6 +19,11 @@
 //! 10.  Text over the cover-fitted image: centered, two lines, with outline
 //!      and shadow; a bold italic caption anchored bottom left with a margin;
 //!      the same at ½ preview scale (shown 2× enlarged); and at 9:16.
+//! 11.  Color adjust filters on the cover-fitted image: unfiltered; a
+//!      `"layer"` chain (saturation 0, then a warm tint) on the image scaled
+//!      to 60% and rotated; a `"below"` filter (hue +120°) with an
+//!      unfiltered copy at 40% above it; exposure −1 and contrast 1.5 at a
+//!      50% mix; and an unchanged copy with blend add, which brightens.
 
 // Guardrail #18: a tool that owns its process opens its own device.
 #![allow(clippy::disallowed_methods)]
@@ -28,13 +33,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use mvs_core::project::{BlendMode, Compositing, Fit, Outline, Shadow, TextAnchor, TextContent};
-use mvs_render::content::{Fill, FillRect, LayerContent};
+use mvs_render::content::{Effect, Fill, FillRect, LayerContent};
+use mvs_render::filter::{self, gpu::FilterClock, gpu::ShaderFilter};
 use mvs_render::gpu::Gpu;
 use mvs_render::image::ImageData;
 use mvs_render::image_layer::{Image, ImageTexture};
 use mvs_render::readback::{self, Frame};
 use mvs_render::text_layer::{Text, TextRenderer};
-use mvs_render::{Compositor, FrameSettings, LayerInput, PreviewScale, RenderSize};
+use mvs_render::{Compositor, FrameItem, FrameSettings, LayerInput, PreviewScale, RenderSize};
+use mvs_script::decl::ParamValue;
 
 const GAP: u32 = 10;
 
@@ -57,7 +64,7 @@ fn r(x: f64, y: f64, w: f64, h: f64, color: [f32; 4]) -> FillRect {
 }
 
 fn render(gpu: &Gpu, compositor: &mut Compositor, s: FrameSettings, layers: &mut [Layer]) -> Frame {
-    let mut inputs: Vec<LayerInput> = layers
+    let inputs: Vec<LayerInput> = layers
         .iter_mut()
         .map(|l| LayerInput {
             compositing: &l.compositing,
@@ -66,7 +73,91 @@ fn render(gpu: &Gpu, compositor: &mut Compositor, s: FrameSettings, layers: &mut
             effects: &mut [],
         })
         .collect();
-    render_inputs(gpu, compositor, s, &mut inputs)
+    render_inputs(gpu, compositor, s, inputs)
+}
+
+/// A color adjust filter with these params (the rest at their defaults).
+fn color_adjust(params: &[(&str, ParamValue)], mix: f64, blend: BlendMode) -> Box<dyn Effect> {
+    let def = filter::find("color_adjust").expect("a built-in");
+    let values = params
+        .iter()
+        .map(|(k, v)| ((*k).to_owned(), v.clone()))
+        .collect();
+    Box::new(ShaderFilter {
+        def,
+        params: filter::pack(&def.params, &values, true),
+        clock: FilterClock::default(),
+        mix,
+        blend,
+    })
+}
+
+/// Row 11: see the module docs.
+fn filter_row(
+    gpu: &Gpu,
+    compositor: &mut Compositor,
+    texture: &Arc<ImageTexture>,
+    s: FrameSettings,
+) -> Vec<Frame> {
+    let image = || Image {
+        texture: texture.clone(),
+        fit: Fit::Cover,
+        blur: 40.0,
+        dim: 0.6,
+    };
+    let num = ParamValue::Number;
+    let plain = Compositing::default();
+    let mut small = Compositing::default();
+    small.transform.set_scale(0.6);
+    small.transform.rotation = 15.0;
+    let mut tiny = Compositing::default();
+    tiny.transform.set_scale(0.4);
+    let mut draw = |items: &mut [FrameItem]| {
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        compositor.render(&gpu.device, &gpu.queue, &mut encoder, &s, items);
+        gpu.queue.submit([encoder.finish()]);
+        let output = compositor.output().expect("rendered");
+        readback::read_texture(&gpu.device, &gpu.queue, output).expect("readback")
+    };
+    let layer = |compositing, content, effects| {
+        FrameItem::Layer(LayerInput {
+            compositing,
+            fade: 1.0,
+            content,
+            effects,
+        })
+    };
+    let (mut a, mut b, mut b2, mut d, mut e, mut f) =
+        (image(), image(), image(), image(), image(), image());
+    let mut chain = vec![
+        color_adjust(&[("saturation", num(0.0))], 1.0, BlendMode::Normal),
+        color_adjust(
+            &[
+                ("tint", ParamValue::Text("#ffb060".into())),
+                ("tint_amount", num(1.0)),
+            ],
+            1.0,
+            BlendMode::Normal,
+        ),
+    ];
+    let mut hue = color_adjust(&[("hue", num(120.0))], 1.0, BlendMode::Normal);
+    let mut grade = vec![color_adjust(
+        &[("exposure", num(-1.0)), ("contrast", num(1.5))],
+        0.5,
+        BlendMode::Normal,
+    )];
+    let mut add = vec![color_adjust(&[], 1.0, BlendMode::Add)];
+    vec![
+        draw(&mut [layer(&plain, &mut a, &mut [])]),
+        draw(&mut [layer(&small, &mut b, &mut chain)]),
+        draw(&mut [
+            layer(&plain, &mut b2, &mut []),
+            FrameItem::Filter(hue.as_mut()),
+            layer(&tiny, &mut d, &mut []),
+        ]),
+        draw(&mut [layer(&plain, &mut e, &mut grade)]),
+        draw(&mut [layer(&plain, &mut f, &mut add)]),
+    ]
 }
 
 fn render_content(
@@ -76,23 +167,24 @@ fn render_content(
     content: &mut dyn LayerContent,
 ) -> Frame {
     let compositing = Compositing::default();
-    let mut inputs = [LayerInput {
+    let inputs = [LayerInput {
         compositing: &compositing,
         fade: 1.0,
         content,
         effects: &mut [],
     }];
-    render_inputs(gpu, compositor, s, &mut inputs)
+    render_inputs(gpu, compositor, s, inputs)
 }
 
-fn render_inputs(
+fn render_inputs<'a>(
     gpu: &Gpu,
     compositor: &mut Compositor,
     s: FrameSettings,
-    inputs: &mut [LayerInput],
+    inputs: impl IntoIterator<Item = LayerInput<'a>>,
 ) -> Frame {
+    let mut items: Vec<FrameItem> = inputs.into_iter().map(FrameItem::from).collect();
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    compositor.render(&gpu.device, &gpu.queue, &mut encoder, &s, inputs);
+    compositor.render(&gpu.device, &gpu.queue, &mut encoder, &s, &mut items);
     gpu.queue.submit([encoder.finish()]);
     readback::read_texture(
         &gpu.device,
@@ -372,7 +464,7 @@ fn main() {
             .expect("text draws");
         let mut front = Text::new(tex, content);
         let compositing = Compositing::default();
-        let mut inputs = [
+        let inputs = [
             LayerInput {
                 compositing: &compositing,
                 fade: 1.0,
@@ -386,7 +478,7 @@ fn main() {
                 effects: &mut [],
             },
         ];
-        render_inputs(&gpu, &mut c, s, &mut inputs)
+        render_inputs(&gpu, &mut c, s, inputs)
     };
     let half_caption = text_frame(settings(w, h, PreviewScale::Half, true), &caption);
     rows.push(vec![
@@ -395,6 +487,13 @@ fn main() {
         enlarge(&half_caption, 2),
         text_frame(settings(h, w, full, true), &title),
     ]);
+
+    rows.push(filter_row(
+        &gpu,
+        &mut c,
+        &texture,
+        settings(w * 3 / 5, h * 3 / 5, full, true),
+    ));
 
     let sheet_w = rows
         .iter()

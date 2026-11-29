@@ -14,12 +14,12 @@ pub const FORMAT: &str = "mvs-project";
 
 /// The schema version this build writes. Bumping it means adding a migration
 /// to [`MIGRATIONS`] and a fixture (guardrail #15).
-pub const CURRENT_VERSION: u32 = 2;
+pub const CURRENT_VERSION: u32 = 3;
 
 type Migration = fn(&mut Map<String, Value>) -> Result<(), String>;
 
 /// `MIGRATIONS[i]` turns version `i + 1` into version `i + 2`.
-const MIGRATIONS: [Migration; CURRENT_VERSION as usize - 1] = [v1_to_v2];
+const MIGRATIONS: [Migration; CURRENT_VERSION as usize - 1] = [v1_to_v2, v2_to_v3];
 
 /// v2 splits the transform's uniform `scale` into `scale_x` and `scale_y`,
 /// linked, and a modulator on `scale` moves to `scale_x`, which Y follows.
@@ -46,6 +46,18 @@ fn v1_to_v2(map: &mut Map<String, Value>) -> Result<(), String> {
         {
             m.insert(format!("{OLD}_x"), modulator);
         }
+    }
+    Ok(())
+}
+
+/// v3 drops each layer's `effects`, a placeholder that was always empty:
+/// filters are layers instead (`features/filter-layers.md`).
+fn v2_to_v3(map: &mut Map<String, Value>) -> Result<(), String> {
+    let Some(Value::Array(layers)) = map.get_mut("layers") else {
+        return Ok(());
+    };
+    for layer in layers.iter_mut().filter_map(Value::as_object_mut) {
+        layer.remove("effects");
     }
     Ok(())
 }
@@ -289,7 +301,9 @@ mod tests {
     fn format_and_version_come_first() {
         let text = to_json(&sample());
         assert!(
-            text.starts_with("{\n  \"format\": \"mvs-project\",\n  \"version\": 2,\n"),
+            text.starts_with(&format!(
+                "{{\n  \"format\": \"mvs-project\",\n  \"version\": {CURRENT_VERSION},\n"
+            )),
             "{text}"
         );
         assert!(text.contains("\"out\": null"), "{text}");
@@ -306,10 +320,26 @@ mod tests {
 
     #[test]
     fn newer_version_is_refused() {
-        let text = to_json(&sample()).replace("\"version\": 2", "\"version\": 3");
+        let current = format!("\"version\": {CURRENT_VERSION}");
+        let newer = format!("\"version\": {}", CURRENT_VERSION + 1);
+        let text = to_json(&sample()).replace(&current, &newer);
         let err = from_json(&text).unwrap_err();
-        assert!(matches!(err, LoadError::TooNew { version: 3 }));
+        assert!(matches!(err, LoadError::TooNew { version } if version == CURRENT_VERSION + 1));
         assert!(err.to_string().contains("newer version"));
+    }
+
+    #[test]
+    fn v3_drops_effects() {
+        let mut text = to_json(&sample())
+            .replace(&format!("\"version\": {CURRENT_VERSION}"), "\"version\": 2");
+        text = text.replace(
+            "\"modulation\": {}",
+            "\"effects\": [],\n      \"modulation\": {}",
+        );
+        assert!(text.contains("\"effects\""), "{text}");
+        let loaded = from_json(&text).unwrap();
+        assert_eq!(loaded.project, sample());
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
     }
 
     #[test]

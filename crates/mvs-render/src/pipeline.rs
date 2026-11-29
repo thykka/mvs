@@ -23,12 +23,14 @@ use mvs_script::Options;
 use mvs_script::decl::{Filter, Fit as ScriptFit, Mode};
 use mvs_script::draw::DrawList;
 
-use crate::compositor::{Compositor, FrameSettings, LayerInput};
-use crate::content::LayerContent;
-use crate::frame::frame_layers;
+use crate::compositor::{Compositor, FrameItem, FrameSettings, LayerInput};
+use crate::content::{Effect, LayerContent};
+use crate::filter;
+use crate::filter::gpu::{FilterClock, ShaderFilter};
+use crate::frame::{FrameLayer, Step, frame_layers, steps};
 use crate::image_layer::{Image, ImageTexture};
-use crate::scripts::buffer_size;
 use crate::scripts::{ScriptLayers, ScriptView};
+use crate::scripts::{buffer_size, declared_values};
 use crate::text_layer::{Text, TextRenderer};
 use crate::units::PreviewScale;
 use crate::vector::{Vector, VectorCanvas};
@@ -231,11 +233,33 @@ impl FramePipeline {
         let settings = FrameSettings::for_project(project, scale);
         let t = frame_time(frame, project.output.fps.max(1));
         let shown = frame_layers(project, t, scene.end);
+        let steps = steps(project, &shown);
+        let by_index: BTreeMap<usize, &FrameLayer> = shown.iter().map(|f| (f.index, f)).collect();
         let unit = settings.size.unit();
         self.text.begin_frame();
-        let mut contents: Vec<_> = shown
+        // Per step: its filters, and its layer's content (`None` for a
+        // `"below"` filter, or content that doesn't draw). An unknown filter
+        // passes its input through, so it has no effect.
+        let modulation = &self.modulation;
+        let filter = |i: usize| {
+            filter_effect(project, scene, modulation, by_index[&i], frame, t)
+                .map(|e| Box::new(e) as Box<dyn Effect>)
+        };
+        let mut effects: Vec<Vec<Box<dyn Effect>>> = steps
             .iter()
-            .map(|f| self.content_for(project, &project.layers[f.index], t, unit, scene.media))
+            .map(|step| match step {
+                Step::Layer { chain, .. } => chain.iter().filter_map(|&i| filter(i)).collect(),
+                Step::Below { index } => filter(*index).into_iter().collect(),
+            })
+            .collect();
+        let mut contents: Vec<Option<Box<dyn LayerContent>>> = steps
+            .iter()
+            .map(|step| match step {
+                Step::Layer { index, .. } => {
+                    self.content_for(project, &project.layers[*index], t, unit, scene.media)
+                }
+                Step::Below { .. } => None,
+            })
             .collect();
         self.text.end_frame(project);
         self.persisted.retain(|id, _| {
@@ -243,20 +267,21 @@ impl FramePipeline {
                 .layer(*id)
                 .is_some_and(|l| matches!(l.content, Content::Script(_)))
         });
-        let mut layers: Vec<LayerInput> = shown
+        let mut items: Vec<FrameItem> = steps
             .iter()
-            .zip(contents.iter_mut())
-            .filter_map(|(f, content)| {
-                Some(LayerInput {
-                    compositing: &f.compositing,
-                    fade: f.fade,
+            .zip(contents.iter_mut().zip(effects.iter_mut()))
+            .filter_map(|(step, (content, effects))| match step {
+                Step::Layer { index, .. } => Some(FrameItem::Layer(LayerInput {
+                    compositing: &by_index[index].compositing,
+                    fade: by_index[index].fade,
                     content: content.as_deref_mut()?,
-                    effects: &mut [],
-                })
+                    effects,
+                })),
+                Step::Below { .. } => Some(FrameItem::Filter(effects.first_mut()?.as_mut())),
             })
             .collect();
         self.compositor
-            .render(&self.device, &self.queue, encoder, &settings, &mut layers);
+            .render(&self.device, &self.queue, encoder, &settings, &mut items);
         self.compositor
             .output()
             .expect("the compositor has an output after rendering")
@@ -295,6 +320,8 @@ impl FramePipeline {
             }
             // Both modes draw through the vector buffer: pixel mode's draw
             // list carries its whole buffer (`Vector` uploads it).
+            // A filter draws nothing itself: it's an effect (`draw`).
+            Content::Filter(_) => None,
             Content::Script(_) => {
                 let drawn = self.scripts.drawn(layer.id)?;
                 let info = self.scripts.view(layer.id).and_then(|v| v.info.as_ref());
@@ -322,4 +349,47 @@ impl FramePipeline {
             }
         }
     }
+}
+
+/// A shown filter layer's effect at frame `n`: its params resolved (keys,
+/// modulation) and packed, and its mix. `None` for a filter this build
+/// doesn't know.
+fn filter_effect(
+    project: &Project,
+    scene: &Scene,
+    modulation: &ModulationState,
+    shown: &FrameLayer,
+    n: u64,
+    t: f64,
+) -> Option<ShaderFilter> {
+    let layer = &project.layers[shown.index];
+    let Content::Filter(content) = &layer.content else {
+        return None;
+    };
+    let def = filter::find(&content.filter)?;
+    let values = declared_values(
+        project,
+        scene.audio,
+        layer,
+        &def.params,
+        &content.params,
+        modulation,
+        n,
+    );
+    let audio_t = project.audio_time(t);
+    Some(ShaderFilter {
+        def,
+        params: filter::pack(&def.params, &values, project.output.linear_blending),
+        clock: FilterClock {
+            time: t,
+            beat: project.beat_at(t),
+            bar: project.bar_at(t),
+            beat_phase: project.tempo.beat_phase(audio_t),
+            bar_phase: project.tempo.bar_phase(audio_t),
+            frame: n,
+            seed: layer.seed,
+        },
+        mix: shown.alpha(),
+        blend: shown.compositing.blend,
+    })
 }

@@ -1,0 +1,322 @@
+//! Filter layers through the frame pipeline (`features/filter-layers.md`):
+//! chains, `"below"` scope, pass-through, the mix, keyed params, unknown
+//! filters, the color adjust shader against its CPU reference, and render
+//! determinism (#5). Pixel checks, not reference images (guardrail #10).
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use common::{gpu, pixel};
+use mvs_audio::data::AudioData;
+use mvs_core::color::{linear_to_srgb, srgb_to_linear};
+use mvs_core::determinism::hash_bytes;
+use mvs_core::modulation::{Ease, Key, KeyValue};
+use mvs_core::project::{
+    BlendMode, Content, FilterContent, FilterScope, Fit, ImageContent, Layer, Project,
+};
+use mvs_core::time::Timing;
+use mvs_render::filter::color_adjust::ColorAdjust;
+use mvs_render::gpu::Gpu;
+use mvs_render::image::ImageData;
+use mvs_render::image_layer::ImageTexture;
+use mvs_render::readback::{self, Frame};
+use mvs_render::{FramePipeline, MediaSource, PreviewScale, Scene};
+use serde_json::{Value, json};
+
+static SILENT: AudioData = AudioData {
+    track: None,
+    decoded: None,
+};
+
+const W: u32 = 64;
+const H: u32 = 36;
+
+/// Images named by their color: `"#rrggbb"` is a solid 4×4 image of it.
+struct Solids {
+    textures: BTreeMap<String, Arc<ImageTexture>>,
+}
+
+impl Solids {
+    fn new(gpu: &Gpu, colors: &[[u8; 3]]) -> Self {
+        let textures = colors
+            .iter()
+            .map(|&[r, g, b]| {
+                let px = [r, g, b, 255].repeat(16);
+                let data = ImageData::new([4, 4], px).unwrap();
+                let texture = ImageTexture::new(&gpu.device, &gpu.queue, &data);
+                (hex([r, g, b]), Arc::new(texture))
+            })
+            .collect();
+        Self { textures }
+    }
+}
+
+impl MediaSource for Solids {
+    fn image(&self, path: &str) -> Option<Arc<ImageTexture>> {
+        self.textures.get(path).cloned()
+    }
+    fn font(&self, _: &str) -> Option<Arc<Vec<u8>>> {
+        None
+    }
+}
+
+fn hex([r, g, b]: [u8; 3]) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
+}
+
+/// A project of `layers`, with linear blending off unless `linear`, so
+/// output bytes are the layer values × 255.
+fn project(linear: bool, layers: Vec<Content>) -> Project {
+    let mut p = Project::default();
+    p.output.width = W;
+    p.output.height = H;
+    p.output.linear_blending = linear;
+    for content in layers {
+        let id = p.alloc_layer_id();
+        p.layers.push(Layer::new(id, "l", 7, content));
+    }
+    p
+}
+
+fn image(rgb: [u8; 3]) -> Content {
+    Content::Image(ImageContent {
+        path: hex(rgb),
+        fit: Fit::Stretch,
+        ..ImageContent::default()
+    })
+}
+
+fn filter(scope: FilterScope, params: Value) -> Content {
+    let Value::Object(params) = params else {
+        panic!("params are an object");
+    };
+    Content::Filter(FilterContent {
+        filter: "color_adjust".into(),
+        scope,
+        params: params.into_iter().collect(),
+    })
+}
+
+fn draw(gpu: &Gpu, p: &Project, media: &Solids) -> Frame {
+    let scene = Scene {
+        project: p,
+        end: 10.0,
+        media,
+        audio: &SILENT,
+    };
+    let mut pipeline = FramePipeline::new(gpu.device.clone(), gpu.queue.clone());
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    let output = pipeline.draw(&mut encoder, &scene, 0, PreviewScale::Full);
+    gpu.queue.submit([encoder.finish()]);
+    readback::read_texture(&gpu.device, &gpu.queue, output).expect("readback")
+}
+
+/// The center pixel's red, green and blue.
+fn center(f: &Frame) -> [u8; 3] {
+    let [r, g, b, _] = pixel(f, W / 2, H / 2);
+    [r, g, b]
+}
+
+fn near(got: [u8; 3], want: [u8; 3], tolerance: u8) -> bool {
+    got.iter()
+        .zip(want)
+        .all(|(g, w)| g.abs_diff(w) <= tolerance)
+}
+
+const GREY: [u8; 3] = [128, 128, 128];
+
+#[test]
+fn layer_filters_chain_in_order_and_take_the_layers_transform() {
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[GREY]);
+    let mut p = project(
+        false,
+        vec![
+            image(GREY),
+            filter(FilterScope::Layer, json!({ "exposure": 1.0 })),
+            filter(FilterScope::Layer, json!({ "contrast": 0.5 })),
+        ],
+    );
+    p.layers[0].compositing.transform.set_scale(0.5);
+    let f = draw(&gpu, &p, &media);
+    // Exposure first (0.502 → 1.004), then contrast around 0.5: 0.752.
+    // The other order would give 1.0.
+    assert!(near(center(&f), [192; 3], 1), "{:?}", center(&f));
+    // The chain is composited once, with the image's scale: the corner
+    // stays black, so neither the image nor a filter covers the canvas.
+    assert_eq!(pixel(&f, 2, 2), [0, 0, 0, 255]);
+}
+
+#[test]
+fn below_filters_leave_layers_above_them_alone() {
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[GREY]);
+    let mut p = project(
+        false,
+        vec![
+            image(GREY),
+            filter(FilterScope::Below, json!({ "exposure": 1.0 })),
+            image(GREY),
+        ],
+    );
+    p.layers[2].compositing.transform.set_scale(0.5);
+    let f = draw(&gpu, &p, &media);
+    assert!(near(center(&f), GREY, 1), "{:?}", center(&f));
+    let [r, g, b, _] = pixel(&f, 2, 2);
+    assert_eq!([r, g, b], [255; 3]);
+}
+
+#[test]
+fn filters_outside_their_time_pass_through() {
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[GREY]);
+    let mut p = project(
+        false,
+        vec![
+            image(GREY),
+            filter(FilterScope::Layer, json!({ "exposure": 1.0 })),
+        ],
+    );
+    p.layers[1].timing = Timing {
+        in_: 5.0,
+        ..Timing::default()
+    };
+    assert!(near(center(&draw(&gpu, &p, &media)), GREY, 1));
+    p.layers[1].timing = Timing::default();
+    p.layers[1].enabled = false;
+    assert!(near(center(&draw(&gpu, &p, &media)), GREY, 1));
+}
+
+#[test]
+fn opacity_mixes_filtered_and_unfiltered() {
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[GREY]);
+    let mut p = project(
+        false,
+        vec![
+            image(GREY),
+            filter(FilterScope::Below, json!({ "exposure": 1.0 })),
+        ],
+    );
+    p.layers[1].compositing.opacity = 0.5;
+    // Halfway from 0.502 to 1.004.
+    assert!(near(center(&draw(&gpu, &p, &media)), [192; 3], 1));
+}
+
+#[test]
+fn blend_combines_the_result_with_the_input() {
+    let gpu = gpu();
+    let dark = [64, 64, 64];
+    let media = Solids::new(&gpu, &[dark]);
+    let mut p = project(
+        false,
+        vec![image(dark), filter(FilterScope::Layer, json!({}))],
+    );
+    p.layers[1].compositing.blend = BlendMode::Add;
+    // An unchanged copy added to the input doubles it.
+    assert!(near(center(&draw(&gpu, &p, &media)), [128; 3], 1));
+}
+
+#[test]
+fn keyed_params_animate() {
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[GREY]);
+    let mut p = project(
+        false,
+        vec![image(GREY), filter(FilterScope::Below, json!({}))],
+    );
+    p.layers[1].keyframes.insert(
+        "content.params.exposure".into(),
+        vec![Key {
+            beat: 0.0,
+            value: KeyValue::Number(1.0),
+            ease: Ease::Hold,
+        }],
+    );
+    p.validate().unwrap();
+    assert!(near(center(&draw(&gpu, &p, &media)), [255; 3], 1));
+}
+
+#[test]
+fn unknown_filters_change_nothing() {
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[GREY]);
+    let plain = project(false, vec![image(GREY)]);
+    let mut p = project(
+        false,
+        vec![
+            image(GREY),
+            filter(FilterScope::Layer, json!({ "exposure": 1.0 })),
+            filter(FilterScope::Below, json!({ "exposure": 1.0 })),
+        ],
+    );
+    for l in &mut p.layers[1..] {
+        if let Content::Filter(f) = &mut l.content {
+            f.filter = "from_the_future".into();
+        }
+    }
+    let hash = |p: &Project| hash_bytes(&draw(&gpu, p, &media).pixels);
+    assert_eq!(hash(&p), hash(&plain));
+}
+
+#[test]
+fn color_adjust_matches_its_cpu_reference() {
+    let gpu = gpu();
+    let color = [200, 100, 50];
+    let media = Solids::new(&gpu, &[color]);
+    let tint = [0xff, 0xe0, 0xc0];
+    let p = project(
+        true,
+        vec![
+            image(color),
+            filter(
+                FilterScope::Below,
+                json!({
+                    "exposure": 0.3, "contrast": 1.2, "saturation": 0.6, "hue": 30.0,
+                    "gamma": 1.1, "tint": hex(tint), "tint_amount": 0.3,
+                }),
+            ),
+        ],
+    );
+    let lin = |c: u8| f64::from(srgb_to_linear(f32::from(c) / 255.0));
+    let reference = ColorAdjust {
+        exposure: 0.3,
+        contrast: 1.2,
+        saturation: 0.6,
+        hue: 30.0,
+        gamma: 1.1,
+        tint: tint.map(lin),
+        tint_amount: 0.3,
+    };
+    let want = reference
+        .apply(color.map(lin), true)
+        .map(|v| (linear_to_srgb(v as f32).clamp(0.0, 1.0) * 255.0).round() as u8);
+    let got = center(&draw(&gpu, &p, &media));
+    assert!(near(got, want, 2), "got {got:?}, want {want:?}");
+}
+
+/// #5 at render level: a scene with filters of both scopes renders the
+/// same twice.
+#[test]
+fn filtered_frames_are_deterministic() {
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[GREY, [200, 100, 50]]);
+    let mut p = project(
+        true,
+        vec![
+            image(GREY),
+            image([200, 100, 50]),
+            filter(
+                FilterScope::Layer,
+                json!({ "hue": 90.0, "saturation": 1.5 }),
+            ),
+            filter(FilterScope::Below, json!({ "contrast": 1.4, "gamma": 0.8 })),
+        ],
+    );
+    p.layers[1].compositing.transform.set_scale(0.6);
+    p.layers[1].compositing.transform.rotation = 20.0;
+    let hash = || hash_bytes(&draw(&gpu, &p, &media).pixels);
+    assert_eq!(hash(), hash());
+}

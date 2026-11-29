@@ -14,6 +14,7 @@ use mvs_core::project::{BlendMode, Compositing, Project};
 use wgpu::util::DeviceExt;
 
 use crate::content::{DrawContext, Effect, FillPipeline, LAYER_FORMAT, LayerContent, LayerTarget};
+use crate::filter::gpu::FilterPipelines;
 use crate::geometry::{self, LayerSpace};
 use crate::image_layer::ImagePipeline;
 use crate::text_layer::TextPipeline;
@@ -52,8 +53,23 @@ pub struct LayerInput<'a> {
     /// The fade factor at this frame's time.
     pub fade: f64,
     pub content: &'a mut dyn LayerContent,
-    /// The effect stack, applied in order. Empty in the MVP.
+    /// The effect stack, applied in order: the `"layer"` filters above the
+    /// layer (`features/filter-layers.md` → Scope and chains).
     pub effects: &'a mut [Box<dyn Effect>],
+}
+
+/// One step of a frame, bottom to top.
+pub enum FrameItem<'a> {
+    /// A layer, with its effect stack, composited onto the accumulator.
+    Layer(LayerInput<'a>),
+    /// A `"below"` filter: filters the accumulator in place.
+    Filter(&'a mut dyn Effect),
+}
+
+impl<'a> From<LayerInput<'a>> for FrameItem<'a> {
+    fn from(layer: LayerInput<'a>) -> Self {
+        FrameItem::Layer(layer)
+    }
 }
 
 #[repr(C)]
@@ -75,7 +91,7 @@ struct OutputParams {
     _pad: [u32; 3],
 }
 
-fn blend_index(mode: BlendMode) -> u32 {
+pub(crate) fn blend_index(mode: BlendMode) -> u32 {
     match mode {
         BlendMode::Normal => 0,
         BlendMode::Add => 1,
@@ -274,6 +290,7 @@ pub struct Compositor {
     image: ImagePipeline,
     text: TextPipeline,
     vector: VectorPipeline,
+    filters: FilterPipelines,
     pool: TexturePool,
     canvas: Option<CanvasTargets>,
 }
@@ -330,6 +347,7 @@ impl Compositor {
             image: ImagePipeline::new(device),
             text: TextPipeline::new(device),
             vector: VectorPipeline::new(device),
+            filters: FilterPipelines::new(device),
             pool: TexturePool::default(),
             canvas: None,
         }
@@ -348,7 +366,7 @@ impl Compositor {
         queue: &wgpu::Queue,
         encoder: &mut wgpu::CommandEncoder,
         settings: &FrameSettings,
-        layers: &mut [LayerInput],
+        items: &mut [FrameItem],
     ) {
         let size = settings.size;
         let canvas_px = size.as_array();
@@ -375,11 +393,26 @@ impl Compositor {
             image: &self.image,
             text: &self.text,
             vector: &self.vector,
+            filters: &self.filters,
         };
 
         let mut current = 0;
         clear(encoder, &canvas.accumulators[current]);
-        for layer in layers.iter_mut() {
+        for item in items.iter_mut() {
+            let layer = match item {
+                FrameItem::Layer(layer) => layer,
+                FrameItem::Filter(effect) => {
+                    let target = LayerTarget {
+                        view: &canvas.accumulators[1 - current],
+                        space: LayerSpace::new(canvas_px, true),
+                        canvas: canvas_px,
+                        unit,
+                    };
+                    effect.apply(&ctx, encoder, &canvas.accumulators[current], &target);
+                    current = 1 - current;
+                    continue;
+                }
+            };
             let c = layer.compositing;
             let alpha = c.opacity * layer.fade;
             let space = LayerSpace::new(canvas_px, c.clip);

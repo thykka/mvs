@@ -88,19 +88,23 @@ const TEXT: &[Param] = &[
 ];
 
 /// The modulatable parameters of a layer with this content.
+/// A filter layer has no transform (`features/filter-layers.md` → Data
+/// model), so only its opacity, the mix, is modulatable besides its params.
 pub fn all(content: &Content) -> impl Iterator<Item = &'static Param> {
-    let own: &[Param] = match content {
-        Content::Image(_) | Content::Video(_) => IMAGE,
-        Content::Text(_) => TEXT,
-        Content::Script(_) => &[],
+    let (common, own): (&[Param], &[Param]) = match content {
+        Content::Image(_) | Content::Video(_) => (COMMON, IMAGE),
+        Content::Text(_) => (COMMON, TEXT),
+        Content::Script(_) => (COMMON, &[]),
+        Content::Filter(_) => (&COMMON[..1], &[]),
     };
-    COMMON.iter().chain(own)
+    common.iter().chain(own)
 }
 
-/// The name of the script parameter at `path` (`content.params.<name>`).
-/// Scripts declare their parameters, so every such path of a script layer
-/// can be modulated: the runtime applies the declared range and ignores a
-/// modulator on a name the script doesn't declare as a number.
+/// The name of the script or filter parameter at `path`
+/// (`content.params.<name>`). Scripts and filters declare their parameters,
+/// so every such path of a script or filter layer can be modulated: the
+/// renderer applies the declared range and ignores a modulator on a name
+/// that isn't declared as a number.
 pub fn script_param<'p>(content: &Content, path: &'p str) -> Option<&'p str> {
     let name = path.strip_prefix("content.params.")?;
     let mut chars = name.chars();
@@ -108,7 +112,7 @@ pub fn script_param<'p>(content: &Content, path: &'p str) -> Option<&'p str> {
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
-    (matches!(content, Content::Script(_)) && ident).then_some(name)
+    (matches!(content, Content::Script(_) | Content::Filter(_)) && ident).then_some(name)
 }
 
 /// The parameter at `path`, if a layer with this content can modulate it.
@@ -157,7 +161,7 @@ pub fn slot<'a>(layer: &'a mut Layer, path: &str) -> Option<&'a mut f64> {
             "content.dim" => Some(&mut v.dim),
             _ => None,
         },
-        Content::Script(_) => None,
+        Content::Script(_) | Content::Filter(_) => None,
     }
 }
 

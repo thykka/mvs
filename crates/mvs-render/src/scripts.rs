@@ -694,8 +694,31 @@ pub fn param_values(
     let Content::Script(content) = &layer.content else {
         return BTreeMap::new();
     };
-    let mut values = resolve(&info.params, &content.params);
-    for decl in &info.params {
+    declared_values(
+        project,
+        audio,
+        layer,
+        &info.params,
+        &content.params,
+        modulation,
+        n,
+    )
+}
+
+/// Declared params' values at frame `n`, for a script or a filter layer:
+/// the stored values or the defaults, or keyed values, plus modulation
+/// within the declared range.
+pub fn declared_values(
+    project: &Project,
+    audio: &AudioData,
+    layer: &Layer,
+    decls: &[ParamDecl],
+    stored: &BTreeMap<String, serde_json::Value>,
+    modulation: &ModulationState,
+    n: u64,
+) -> BTreeMap<String, ParamValue> {
+    let mut values = resolve(decls, stored);
+    for decl in decls {
         let path = format!("content.params.{}", decl.name);
         if let Some(v) = keyed_param(project, layer, decl, &path, n) {
             values.insert(decl.name.clone(), v);

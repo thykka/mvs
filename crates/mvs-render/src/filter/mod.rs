@@ -1,0 +1,341 @@
+//! Filter definitions (`features/filter-layers.md` → Filter definitions):
+//! the manifest at the top of a filter's `.wgsl` file, the built-in
+//! filters, and the layout of a filter's `Params` uniform. No GPU types:
+//! drawing is in [`gpu`].
+//!
+//! A shader filter starts with a TOML manifest in a block comment
+//! (`/* mvs-filter … */`). Its params use the script param types
+//! ([`ParamDecl`]), so values resolve, key and modulate as script params do.
+
+pub mod color_adjust;
+pub mod gpu;
+
+use std::collections::BTreeMap;
+use std::sync::OnceLock;
+
+use mvs_script::decl::{OnChange, ParamDecl, ParamKind, ParamValue, is_color};
+use toml::{Table, Value};
+
+/// A filter's id, name, params and shader.
+#[derive(Clone, Debug, PartialEq)]
+pub struct FilterDef {
+    /// What a layer stores in `content.filter`.
+    pub id: String,
+    /// Shown in the UI.
+    pub name: String,
+    /// In manifest order, which is the inspector's and the `Params` struct's.
+    pub params: Vec<ParamDecl>,
+    /// Each param's unit, by index into `params`.
+    pub units: Vec<Unit>,
+    /// The WGSL after the manifest: at least `fn filter_pixel(uv: vec2f) -> vec4f`.
+    pub shader: String,
+}
+
+/// What a number param measures, for the inspector.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Unit {
+    #[default]
+    None,
+    /// Spatial units (`compositor.md` → Spatial units).
+    Units,
+    Degrees,
+}
+
+const BUILTIN_SOURCES: &[&str] = &[include_str!("color_adjust.wgsl")];
+
+/// The filters built into mvs, parsed once. A built-in that doesn't parse
+/// is a bug, which the unit tests catch.
+pub fn builtins() -> &'static [FilterDef] {
+    static DEFS: OnceLock<Vec<FilterDef>> = OnceLock::new();
+    DEFS.get_or_init(|| {
+        BUILTIN_SOURCES
+            .iter()
+            .map(|src| parse(src).unwrap_or_else(|e| panic!("a built-in filter: {e}")))
+            .collect()
+    })
+}
+
+/// The definition with this id, if the build has one.
+pub fn find(id: &str) -> Option<&'static FilterDef> {
+    builtins().iter().find(|d| d.id == id)
+}
+
+const MANIFEST_START: &str = "/* mvs-filter";
+
+/// Parses a filter file: the manifest, then the shader.
+pub fn parse(source: &str) -> Result<FilterDef, String> {
+    let rest = source
+        .trim_start()
+        .strip_prefix(MANIFEST_START)
+        .ok_or("a filter file starts with a /* mvs-filter … */ manifest")?;
+    let (manifest, shader) = rest
+        .split_once("*/")
+        .ok_or("the manifest's block comment isn't closed")?;
+    let table: Table = manifest
+        .parse()
+        .map_err(|e: toml::de::Error| format!("manifest: {}", e.message()))?;
+    let mut def = FilterDef {
+        id: String::new(),
+        name: String::new(),
+        params: Vec::new(),
+        units: Vec::new(),
+        shader: shader.to_owned(),
+    };
+    for (key, value) in &table {
+        match key.as_str() {
+            "id" => def.id = string(value, "id")?,
+            "name" => def.name = string(value, "name")?,
+            "params" => {
+                let Value::Array(params) = value else {
+                    return Err("params must be a list of [[params]] tables".into());
+                };
+                for p in params {
+                    let Value::Table(p) = p else {
+                        return Err("params must be a list of [[params]] tables".into());
+                    };
+                    let (decl, unit) = param(p)?;
+                    if def.params.iter().any(|d| d.name == decl.name) {
+                        return Err(format!("param {} is declared twice", decl.name));
+                    }
+                    def.params.push(decl);
+                    def.units.push(unit);
+                }
+            }
+            other => return Err(format!("unknown manifest key {other:?}")),
+        }
+    }
+    if !is_identifier(&def.id) {
+        return Err(format!("id {:?} must be an identifier", def.id));
+    }
+    if def.name.is_empty() {
+        return Err(format!("filter {}: needs a name", def.id));
+    }
+    if !def.shader.contains("fn filter_pixel(") {
+        return Err(format!(
+            "filter {}: the shader has no fn filter_pixel(uv)",
+            def.id
+        ));
+    }
+    Ok(def)
+}
+
+fn string(v: &Value, what: &str) -> Result<String, String> {
+    v.as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| format!("{what} must be a string"))
+}
+
+fn number(v: &Value, what: &str) -> Result<f64, String> {
+    match v {
+        Value::Float(f) => Ok(*f),
+        Value::Integer(i) => Ok(*i as f64),
+        _ => Err(format!("{what} must be a number")),
+    }
+}
+
+/// One `[[params]]` table.
+fn param(p: &Table) -> Result<(ParamDecl, Unit), String> {
+    let name = p
+        .get("name")
+        .ok_or("a param needs a name")
+        .and_then(|v| v.as_str().ok_or("a param's name must be a string"))?
+        .to_owned();
+    if !is_identifier(&name) {
+        return Err(format!("param name {name:?} must be an identifier"));
+    }
+    let what = |field: &str| format!("param {name}: {field}");
+    let ty = p
+        .get("type")
+        .and_then(Value::as_str)
+        .ok_or_else(|| what("needs a type (number, integer, bool, color or choice)"))?;
+    let allowed: &[&str] = match ty {
+        "number" => &["min", "max", "default", "unit"],
+        "integer" => &["min", "max", "default"],
+        "bool" | "color" => &["default"],
+        "choice" => &["choices", "default"],
+        other => return Err(what(&format!("unknown type {other:?}"))),
+    };
+    for key in p.keys() {
+        if !matches!(key.as_str(), "name" | "type") && !allowed.contains(&key.as_str()) {
+            return Err(what(&format!("unknown key {key:?} for a {ty} param")));
+        }
+    }
+    let default = p.get("default").ok_or_else(|| what("needs a default"))?;
+    let mut unit = Unit::None;
+    let kind = match ty {
+        "number" | "integer" => {
+            let integer = ty == "integer";
+            let bound =
+                |key: &str, none: f64| p.get(key).map_or(Ok(none), |v| number(v, &what(key)));
+            let min = bound("min", f64::NEG_INFINITY)?;
+            let max = bound("max", f64::INFINITY)?;
+            let default = number(default, &what("default"))?;
+            if integer
+                && [min, max, default]
+                    .iter()
+                    .any(|v| v.is_finite() && v.fract() != 0.0)
+            {
+                return Err(what(
+                    "an integer param's min, max and default are whole numbers",
+                ));
+            }
+            if !(min <= default && default <= max) {
+                return Err(what(&format!("default {default} is outside {min}…{max}")));
+            }
+            if let Some(u) = p.get("unit") {
+                unit = match u.as_str() {
+                    Some("units") => Unit::Units,
+                    Some("degrees") => Unit::Degrees,
+                    _ => return Err(what("unit must be \"units\" or \"degrees\"")),
+                };
+            }
+            ParamKind::Number {
+                default,
+                min,
+                max,
+                step: integer.then_some(1.0),
+                integer,
+            }
+        }
+        "bool" => ParamKind::Bool {
+            default: default
+                .as_bool()
+                .ok_or_else(|| what("default must be true or false"))?,
+        },
+        "color" => {
+            let default = string(default, &what("default"))?;
+            if !is_color(&default) {
+                return Err(what("default must be #rrggbb or #rrggbbaa"));
+            }
+            ParamKind::Color { default }
+        }
+        _ => {
+            let choices = p
+                .get("choices")
+                .and_then(Value::as_array)
+                .ok_or_else(|| what("needs a list of choices"))?
+                .iter()
+                .map(|c| string(c, &what("choices")))
+                .collect::<Result<Vec<_>, _>>()?;
+            let default = string(default, &what("default"))?;
+            if !choices.contains(&default) {
+                return Err(what(&format!(
+                    "default {default:?} isn't one of the choices"
+                )));
+            }
+            ParamKind::Choice { default, choices }
+        }
+    };
+    let decl = ParamDecl {
+        name,
+        kind,
+        on_change: OnChange::Draw,
+    };
+    Ok((decl, unit))
+}
+
+fn is_identifier(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// Where a param sits in the `Params` uniform, and its WGSL type.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Field {
+    pub offset: usize,
+    pub wgsl: &'static str,
+}
+
+/// The `Params` struct's fields, by index into `params`, and its size in
+/// bytes: WGSL's uniform layout, with 4-byte scalars, 16-byte-aligned
+/// colors and the struct rounded up to 16 bytes.
+pub fn layout(params: &[ParamDecl]) -> (Vec<Field>, usize) {
+    let mut offset: usize = 0;
+    let fields = params
+        .iter()
+        .map(|d| {
+            let (wgsl, align, size) = match &d.kind {
+                ParamKind::Number { integer: false, .. } => ("f32", 4, 4),
+                ParamKind::Number { integer: true, .. } => ("i32", 4, 4),
+                ParamKind::Color { .. } => ("vec4f", 16, 16),
+                // Bool, choice (its index) and text, which filters don't use.
+                _ => ("u32", 4, 4),
+            };
+            offset = offset.next_multiple_of(align);
+            let field = Field { offset, wgsl };
+            offset += size;
+            field
+        })
+        .collect();
+    (fields, offset.next_multiple_of(16).max(16))
+}
+
+/// The WGSL declaration of the `Params` struct.
+pub fn params_struct(params: &[ParamDecl]) -> String {
+    let (fields, _) = layout(params);
+    let mut s = String::from("struct Params {\n");
+    for (d, f) in params.iter().zip(&fields) {
+        s.push_str(&format!("    {}: {},\n", d.name, f.wgsl));
+    }
+    if params.is_empty() {
+        // WGSL has no empty structs.
+        s.push_str("    _none: u32,\n");
+    }
+    s.push_str("}\n");
+    s
+}
+
+/// The `Params` uniform's bytes for resolved values. Colors are converted
+/// as other colors are (linear when linear blending is on), with straight
+/// alpha, as the shader sees its input.
+pub fn pack(
+    params: &[ParamDecl],
+    values: &BTreeMap<String, ParamValue>,
+    linear_blending: bool,
+) -> Vec<u8> {
+    let (fields, size) = layout(params);
+    let mut bytes = vec![0u8; size];
+    for (d, f) in params.iter().zip(&fields) {
+        let value = values
+            .get(&d.name)
+            .cloned()
+            .unwrap_or_else(|| d.default_value());
+        let at = &mut bytes[f.offset..];
+        match (&d.kind, value) {
+            (ParamKind::Number { integer: false, .. }, ParamValue::Number(v)) => {
+                at[..4].copy_from_slice(&(v as f32).to_le_bytes());
+            }
+            (ParamKind::Number { integer: true, .. }, ParamValue::Number(v)) => {
+                at[..4].copy_from_slice(&(v as i32).to_le_bytes());
+            }
+            (ParamKind::Color { .. }, ParamValue::Text(hex)) => {
+                let [r, g, b, a] = mvs_core::color::parse_hex(&hex).unwrap_or([0.0; 4]);
+                let conv = |c: f32| {
+                    if linear_blending {
+                        crate::color::srgb_to_linear(c)
+                    } else {
+                        c
+                    }
+                };
+                for (i, c) in [conv(r), conv(g), conv(b), a].iter().enumerate() {
+                    at[i * 4..i * 4 + 4].copy_from_slice(&c.to_le_bytes());
+                }
+            }
+            (ParamKind::Bool { .. }, ParamValue::Bool(b)) => {
+                at[..4].copy_from_slice(&u32::from(b).to_le_bytes());
+            }
+            (ParamKind::Choice { choices, .. }, ParamValue::Text(c)) => {
+                let index = choices.iter().position(|x| *x == c).unwrap_or(0) as u32;
+                at[..4].copy_from_slice(&index.to_le_bytes());
+            }
+            _ => {}
+        }
+    }
+    bytes
+}
+
+#[cfg(test)]
+mod tests;

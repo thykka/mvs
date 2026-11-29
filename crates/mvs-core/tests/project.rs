@@ -10,8 +10,8 @@ use mvs_core::modulation::{
 };
 use mvs_core::project::file::{self, CURRENT_VERSION, LoadError, Warning};
 use mvs_core::project::{
-    AudioRef, Command, Content, Document, ImageContent, Layer, LayerId, Project, ScriptContent,
-    TextContent, VideoContent,
+    AudioRef, Command, Content, Document, FilterContent, FilterScope, ImageContent, Layer, LayerId,
+    Project, ScriptContent, TextContent, VideoContent,
 };
 use mvs_core::rng::SeededRng;
 use mvs_core::testkit::{fixtures, roundtrip, undo};
@@ -38,7 +38,7 @@ fn load(text: &str) -> Result<Project, LoadError> {
 
 /// The current-version fixture, as a project with every kind of data in it.
 fn sample() -> Project {
-    load(&std::fs::read_to_string(fixtures_dir().join("project_v2.mvs.json")).unwrap()).unwrap()
+    load(&std::fs::read_to_string(fixtures_dir().join("project_v3.mvs.json")).unwrap()).unwrap()
 }
 
 /// [`sample`] with room for the generator to pick new layer IDs.
@@ -106,6 +106,11 @@ fn param(layer: &Layer, rng: &mut SeededRng) -> (String, Value) {
             };
             return (format!("content.params.{key}"), value);
         }
+        (_, Content::Filter(_)) => match pick(rng, 3) {
+            0 => ("content.scope", json!(["below", "layer"][pick(rng, 2)])),
+            1 => ("content.params.exposure", json!(unit(rng) * 2.0 - 1.0)),
+            _ => ("content.params.exposure", Value::Null),
+        },
     };
     (path.into(), value)
 }
@@ -118,7 +123,7 @@ fn new_layer(p: &Project, rng: &mut SeededRng) -> Layer {
             break id;
         }
     };
-    let content = match pick(rng, 4) {
+    let content = match pick(rng, 5) {
         0 => Content::Image(ImageContent {
             path: "img/new.png".into(),
             ..ImageContent::default()
@@ -128,9 +133,14 @@ fn new_layer(p: &Project, rng: &mut SeededRng) -> Layer {
             path: "vid/new.mp4".into(),
             ..VideoContent::default()
         }),
-        _ => Content::Script(ScriptContent {
+        3 => Content::Script(ScriptContent {
             path: "scripts/new.lua".into(),
             ..ScriptContent::default()
+        }),
+        _ => Content::Filter(FilterContent {
+            filter: "color_adjust".into(),
+            scope: FilterScope::Layer,
+            ..FilterContent::default()
         }),
     };
     let video = matches!(content, Content::Video(_));
@@ -241,7 +251,12 @@ fn generate(p: &Project, rng: &mut SeededRng) -> Command {
         }
         (5, Some(l)) => Command::SetModulation {
             layer: l.id,
-            path: ["compositing.opacity", "compositing.transform.x"][pick(rng, 2)].into(),
+            // A filter has no transform; its params are modulatable.
+            path: match &l.content {
+                Content::Filter(_) => ["compositing.opacity", "content.params.exposure"],
+                _ => ["compositing.opacity", "compositing.transform.x"],
+            }[pick(rng, 2)]
+            .into(),
             modulator: (!rng.next_u64().is_multiple_of(3)).then(|| modulator(rng)),
         },
         (6, _) => {

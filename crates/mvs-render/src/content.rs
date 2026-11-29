@@ -8,6 +8,7 @@
 use wgpu::util::DeviceExt;
 
 use crate::color;
+use crate::filter::gpu::FilterPipelines;
 use crate::geometry::LayerSpace;
 use crate::image_layer::ImagePipeline;
 use crate::text_layer::TextPipeline;
@@ -26,6 +27,7 @@ pub struct DrawContext<'a> {
     pub image: &'a ImagePipeline,
     pub text: &'a TextPipeline,
     pub vector: &'a VectorPipeline,
+    pub filters: &'a FilterPipelines,
 }
 
 /// A layer texture to draw into, already cleared to transparent.
@@ -57,9 +59,10 @@ pub trait LayerContent {
     fn draw(&mut self, ctx: &DrawContext, encoder: &mut wgpu::CommandEncoder, target: &LayerTarget);
 }
 
-/// One filter in a layer's effect stack (Phase 2). The compositor ping-pongs
-/// between two layer textures: each effect reads `src` and writes `dst`,
-/// which is cleared to transparent.
+/// One filter: in a layer's effect stack (the chain of `"layer"` filter
+/// layers above it), or on the accumulator (a `"below"` filter). Each
+/// effect reads `src` and writes every pixel of `dst`, which is the same
+/// size.
 pub trait Effect {
     fn apply(
         &mut self,

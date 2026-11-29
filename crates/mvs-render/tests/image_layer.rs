@@ -12,7 +12,7 @@ use mvs_render::gpu::Gpu;
 use mvs_render::image::ImageData;
 use mvs_render::image_layer::{Image, ImageTexture};
 use mvs_render::readback::{self, Frame};
-use mvs_render::{Compositor, LayerInput};
+use mvs_render::{Compositor, FrameItem, LayerInput};
 
 /// 16:9, so a 4:3 image gets bars at the sides.
 const CANVAS: [u32; 2] = [64, 36];
@@ -50,12 +50,12 @@ fn draw(gpu: &Gpu, data: &ImageData, fit: Fit, linear: bool) -> Frame {
         dim: 0.6,
     };
     let compositing = Compositing::default();
-    let mut layers = [LayerInput {
+    let mut layers = [FrameItem::from(LayerInput {
         compositing: &compositing,
         fade: 1.0,
         content: &mut image,
         effects: &mut [],
-    }];
+    })];
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     compositor.render(&gpu.device, &gpu.queue, &mut encoder, &s, &mut layers);
     gpu.queue.submit([encoder.finish()]);

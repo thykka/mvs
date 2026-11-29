@@ -1,0 +1,251 @@
+use super::*;
+
+const HEAD: &str = "/* mvs-filter\nid = \"t\"\nname = \"T\"\n";
+const BODY: &str = "*/\nfn filter_pixel(uv: vec2f) -> vec4f { return sample_input(uv); }\n";
+
+fn with_params(params: &str) -> Result<FilterDef, String> {
+    parse(&format!("{HEAD}{params}{BODY}"))
+}
+
+#[test]
+fn builtins_parse_with_defaults_in_range() {
+    let defs = builtins();
+    assert!(!defs.is_empty());
+    for def in defs {
+        assert_eq!(def.params.len(), def.units.len());
+        for p in &def.params {
+            if let ParamKind::Number {
+                default, min, max, ..
+            } = p.kind
+            {
+                assert!((min..=max).contains(&default), "{} {}", def.id, p.name);
+            }
+        }
+        assert_eq!(find(&def.id), Some(def));
+    }
+    assert!(find("no_such_filter").is_none());
+}
+
+#[test]
+fn color_adjust_declares_the_spec_params() {
+    let def = find("color_adjust").unwrap();
+    let names: Vec<_> = def.params.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "exposure",
+            "contrast",
+            "saturation",
+            "hue",
+            "gamma",
+            "tint",
+            "tint_amount"
+        ]
+    );
+    assert_eq!(def.units[3], Unit::Degrees);
+}
+
+#[test]
+fn every_param_type_parses() {
+    let def = with_params(
+        r##"
+[[params]]
+name = "radius"
+type = "number"
+unit = "units"
+min = 0
+max = 500.0
+default = 20
+
+[[params]]
+name = "count"
+type = "integer"
+min = 1
+max = 32
+default = 6
+
+[[params]]
+name = "on"
+type = "bool"
+default = true
+
+[[params]]
+name = "tint"
+type = "color"
+default = "#ff8000"
+
+[[params]]
+name = "edge"
+type = "choice"
+choices = ["clamp", "mirror"]
+default = "mirror"
+"##,
+    )
+    .unwrap();
+    assert_eq!(def.id, "t");
+    assert_eq!(
+        def.units,
+        [Unit::Units, Unit::None, Unit::None, Unit::None, Unit::None]
+    );
+    assert!(matches!(
+        def.params[1].kind,
+        ParamKind::Number {
+            integer: true,
+            default: 6.0,
+            ..
+        }
+    ));
+    assert!(def.shader.contains("fn filter_pixel("));
+}
+
+#[test]
+fn manifest_errors() {
+    let cases = [
+        ("bogus = 1\n", "unknown manifest key"),
+        (
+            "[[params]]\nname = \"a\"\ntype = \"number\"\n",
+            "needs a default",
+        ),
+        (
+            "[[params]]\nname = \"a\"\ntype = \"number\"\ndefault = \"x\"\n",
+            "must be a number",
+        ),
+        (
+            "[[params]]\nname = \"a\"\ntype = \"number\"\nmax = 1\ndefault = 2\n",
+            "outside",
+        ),
+        (
+            "[[params]]\nname = \"a\"\ntype = \"number\"\nstep = 1\ndefault = 0\n",
+            "unknown key \"step\"",
+        ),
+        (
+            "[[params]]\nname = \"a\"\ntype = \"vec2\"\ndefault = 0\n",
+            "unknown type",
+        ),
+        (
+            "[[params]]\nname = \"a\"\ntype = \"integer\"\ndefault = 0.5\n",
+            "whole numbers",
+        ),
+        (
+            "[[params]]\nname = \"a\"\ntype = \"choice\"\nchoices = [\"x\"]\ndefault = \"y\"\n",
+            "isn't one of the choices",
+        ),
+        (
+            "[[params]]\nname = \"a\"\ntype = \"color\"\ndefault = \"red\"\n",
+            "#rrggbb",
+        ),
+        (
+            "[[params]]\nname = \"a b\"\ntype = \"bool\"\ndefault = true\n",
+            "identifier",
+        ),
+        (
+            "[[params]]\nname = \"a\"\ntype = \"bool\"\ndefault = true\n[[params]]\nname = \"a\"\ntype = \"bool\"\ndefault = true\n",
+            "declared twice",
+        ),
+    ];
+    for (params, why) in cases {
+        let err = with_params(params).unwrap_err();
+        assert!(err.contains(why), "{params:?}: {err}");
+    }
+    assert!(
+        parse("fn filter_pixel() {}")
+            .unwrap_err()
+            .contains("manifest")
+    );
+    assert!(
+        parse("/* mvs-filter\nid = \"t\"\nname = \"T\"\n")
+            .unwrap_err()
+            .contains("closed")
+    );
+    assert!(
+        parse(&format!("{HEAD}*/\n"))
+            .unwrap_err()
+            .contains("fn filter")
+    );
+    assert!(
+        parse("/* mvs-filter\nid = \"9\"\nname = \"T\"\n*/ fn filter_pixel(")
+            .unwrap_err()
+            .contains("identifier")
+    );
+}
+
+#[test]
+fn params_layout_follows_wgsl_uniform_rules() {
+    let def = with_params(
+        r##"
+[[params]]
+name = "a"
+type = "number"
+default = 1.5
+
+[[params]]
+name = "tint"
+type = "color"
+default = "#ffffff80"
+
+[[params]]
+name = "n"
+type = "integer"
+default = -3
+
+[[params]]
+name = "edge"
+type = "choice"
+choices = ["x", "y", "z"]
+default = "z"
+"##,
+    )
+    .unwrap();
+    let (fields, size) = layout(&def.params);
+    let offsets: Vec<_> = fields.iter().map(|f| f.offset).collect();
+    // The color is 16-byte aligned; the struct is rounded up to 16.
+    assert_eq!(offsets, [0, 16, 32, 36]);
+    assert_eq!(size, 48);
+    assert_eq!(
+        params_struct(&def.params),
+        "struct Params {\n    a: f32,\n    tint: vec4f,\n    n: i32,\n    edge: u32,\n}\n"
+    );
+    let bytes = pack(&def.params, &BTreeMap::new(), false);
+    let word = |at: usize| <[u8; 4]>::try_from(&bytes[at..at + 4]).unwrap();
+    assert_eq!(f32::from_le_bytes(word(0)), 1.5);
+    assert_eq!(
+        f32::from_le_bytes(word(28)),
+        128.0 / 255.0,
+        "alpha stays straight"
+    );
+    assert_eq!(i32::from_le_bytes(word(32)), -3);
+    assert_eq!(u32::from_le_bytes(word(36)), 2, "a choice is its index");
+    let mut values = BTreeMap::new();
+    values.insert("tint".to_owned(), ParamValue::Text("#bcbcbc".into()));
+    let linear = pack(&def.params, &values, true);
+    let r = f32::from_le_bytes(<[u8; 4]>::try_from(&linear[16..20]).unwrap());
+    assert!(
+        (r - 0.5).abs() < 0.01,
+        "linear with linear blending on: {r}"
+    );
+}
+
+#[test]
+fn no_params_is_still_a_struct() {
+    let def = with_params("").unwrap();
+    assert_eq!(layout(&def.params).1, 16);
+    assert!(params_struct(&def.params).contains("_none: u32"));
+}
+
+/// Every built-in's whole shader parses and validates, so a reserved word
+/// or a type error fails here, without a GPU.
+#[test]
+fn builtin_shaders_compile() {
+    use wgpu::naga;
+    for def in builtins() {
+        let source = gpu::shader_source(def);
+        let module = naga::front::wgsl::parse_str(&source)
+            .unwrap_or_else(|e| panic!("{}: {}", def.id, e.emit_to_string(&source)));
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::all(),
+        )
+        .validate(&module)
+        .unwrap_or_else(|e| panic!("{}: {}", def.id, e.emit_to_string(&source)));
+    }
+}

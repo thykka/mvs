@@ -1,7 +1,8 @@
 //! Which layers a frame draws, and with what fade (`features/compositor.md` →
-//! Frame pipeline, step 2).
+//! Frame pipeline, step 2), and how filter layers chain
+//! (`features/filter-layers.md` → Scope and chains).
 
-use mvs_core::project::{Compositing, Project};
+use mvs_core::project::{Compositing, Content, FilterScope, Project};
 
 /// A layer the frame draws, bottom to top.
 #[derive(Clone, Debug, PartialEq)]
@@ -40,10 +41,71 @@ pub fn frame_layers(project: &Project, t: f64, project_end: f64) -> Vec<FrameLay
         .collect()
 }
 
+/// One step of a frame, bottom to top. Indices are into `project.layers`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Step {
+    /// A layer composited onto the accumulator, after the filters in
+    /// `chain` (bottom to top) have filtered it.
+    Layer { index: usize, chain: Vec<usize> },
+    /// A filter on everything composited so far.
+    Below { index: usize },
+}
+
+/// What a filter layer filters: whether it acts on everything below, and
+/// otherwise the layer at the bottom of its chain. `None` for a `"layer"`
+/// filter with nothing below it.
+fn filter_target(project: &Project, index: usize) -> Option<Option<usize>> {
+    let below = |i: usize| match &project.layers[i].content {
+        Content::Filter(f) => Some(f.scope),
+        _ => None,
+    };
+    if below(index)? == FilterScope::Below {
+        return Some(None);
+    }
+    // The nearest layer below that isn't a `"layer"` filter. A `"below"`
+    // filter there makes the chain filter the whole frame so far.
+    let base = (0..index)
+        .rev()
+        .find(|&i| below(i) != Some(FilterScope::Layer))?;
+    Some(match below(base) {
+        Some(FilterScope::Below) => None,
+        _ => Some(base),
+    })
+}
+
+/// The frame's steps, from the layers it shows ([`frame_layers`]). A
+/// filter that isn't shown passes its input through, so it's left out. A
+/// chain whose bottom layer isn't shown has nothing to filter, and a
+/// `"layer"` filter with no layer below it filters nothing.
+pub fn steps(project: &Project, shown: &[FrameLayer]) -> Vec<Step> {
+    let mut steps: Vec<Step> = Vec::new();
+    for f in shown {
+        let index = f.index;
+        match filter_target(project, index) {
+            None if matches!(project.layers[index].content, Content::Filter(_)) => {}
+            None => steps.push(Step::Layer {
+                index,
+                chain: Vec::new(),
+            }),
+            Some(None) => steps.push(Step::Below { index }),
+            Some(Some(base)) => {
+                // Only `"layer"` filters lie between the base and this
+                // filter, and they join the base's step, so it's the last.
+                if let Some(Step::Layer { index: i, chain }) = steps.last_mut()
+                    && *i == base
+                {
+                    chain.push(index);
+                }
+            }
+        }
+    }
+    steps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mvs_core::project::{Content, ImageContent, Layer, LayerId};
+    use mvs_core::project::{FilterContent, ImageContent, Layer, LayerId};
     use mvs_core::time::Timing;
 
     fn project() -> Project {
@@ -107,5 +169,94 @@ mod tests {
         assert_eq!(at(2.0)[0].alpha(), 0.25);
         assert_eq!(at(5.0)[0].alpha(), 0.5);
         assert_eq!(at(9.5)[0].fade, 0.5);
+    }
+
+    /// Layers from a pattern: `i` image, `L` a `"layer"` filter, `B` a
+    /// `"below"` filter, bottom to top.
+    fn stack(pattern: &str) -> Project {
+        let mut p = Project::default();
+        for c in pattern.chars() {
+            let id = p.alloc_layer_id();
+            let content = match c {
+                'i' => Content::Image(ImageContent::default()),
+                _ => Content::Filter(FilterContent {
+                    filter: "color_adjust".into(),
+                    scope: if c == 'B' {
+                        FilterScope::Below
+                    } else {
+                        FilterScope::Layer
+                    },
+                    ..FilterContent::default()
+                }),
+            };
+            p.layers.push(Layer::new(id, c.to_string(), 0, content));
+        }
+        p
+    }
+
+    fn plan(p: &Project) -> Vec<Step> {
+        steps(p, &frame_layers(p, 1.0, 10.0))
+    }
+
+    fn layer(index: usize, chain: &[usize]) -> Step {
+        Step::Layer {
+            index,
+            chain: chain.to_vec(),
+        }
+    }
+
+    #[test]
+    fn layer_filters_chain_onto_the_layer_below() {
+        assert_eq!(plan(&stack("iLLi")), [layer(0, &[1, 2]), layer(3, &[])]);
+        assert_eq!(plan(&stack("iiL")), [layer(0, &[]), layer(1, &[2])]);
+    }
+
+    #[test]
+    fn below_filters_act_on_the_accumulator() {
+        assert_eq!(
+            plan(&stack("iiBi")),
+            [
+                layer(0, &[]),
+                layer(1, &[]),
+                Step::Below { index: 2 },
+                layer(3, &[])
+            ]
+        );
+    }
+
+    #[test]
+    fn a_layer_filter_over_a_below_filter_filters_the_frame() {
+        assert_eq!(
+            plan(&stack("iBL")),
+            [
+                layer(0, &[]),
+                Step::Below { index: 1 },
+                Step::Below { index: 2 }
+            ]
+        );
+        // Also when the below filter itself passes through.
+        let mut p = stack("iBL");
+        p.layers[1].enabled = false;
+        assert_eq!(plan(&p), [layer(0, &[]), Step::Below { index: 2 }]);
+    }
+
+    #[test]
+    fn filters_that_arent_shown_pass_through() {
+        let mut p = stack("iLLL");
+        p.layers[2].timing = Timing {
+            in_: 5.0,
+            ..Timing::default()
+        };
+        p.layers[3].compositing.opacity = 0.0;
+        assert_eq!(plan(&p), [layer(0, &[1])]);
+    }
+
+    #[test]
+    fn a_chain_without_its_layer_filters_nothing() {
+        let mut p = stack("iiL");
+        p.layers[1].enabled = false;
+        assert_eq!(plan(&p), [layer(0, &[])]);
+        assert_eq!(plan(&stack("Li")), [layer(1, &[])]);
+        assert_eq!(plan(&stack("LLB")), [Step::Below { index: 2 }]);
     }
 }

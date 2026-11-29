@@ -19,7 +19,8 @@ use mvs_core::modulation::keyframes::{self, Key};
 use mvs_core::modulation::params::Param;
 use mvs_core::modulation::{Modulator, Reading, params};
 use mvs_core::project::{
-    Content, FontRef, ImageContent, Layer, Project, ScriptContent, TextContent, VideoContent,
+    Content, FilterContent, FontRef, ImageContent, Layer, Project, ScriptContent, TextContent,
+    VideoContent,
 };
 use mvs_core::rng::SeededRng;
 use mvs_core::time::{Timing, frame_count};
@@ -123,6 +124,11 @@ pub fn defaults_for(layer: &Layer) -> Layer {
         Content::Text(_) => Content::Text(TextContent::default()),
         Content::Script(_) => Content::Script(ScriptContent::default()),
         Content::Video(_) => Content::Video(VideoContent::default()),
+        // Reset keeps the filter: the type can't change.
+        Content::Filter(f) => Content::Filter(FilterContent {
+            filter: f.filter.clone(),
+            ..FilterContent::default()
+        }),
     };
     Layer::new(layer.id, "", 1, content)
 }
@@ -455,6 +461,10 @@ impl Fields<'_> {
             }
             Content::Script(content) => f.script_content(ui, content, media_error),
             Content::Text(text) => f.text_content(ui, text),
+            // TODO(ui): the Mix and Filter sections (`filter-layers.md` → UI).
+            Content::Filter(_) => {
+                ui.label("Filter settings aren't editable here yet.");
+            }
         });
     }
 

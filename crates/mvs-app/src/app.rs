@@ -1288,7 +1288,7 @@ impl App {
             Content::Video(_) => self
                 .dialog("Replace the video")
                 .add_filter("Video", &VIDEO_TYPES),
-            Content::Text(_) => return,
+            Content::Text(_) | Content::Filter(_) => return,
         };
         self.dialogs
             .request(Pick::Replace(layer.id), dialog, Mode::Open);

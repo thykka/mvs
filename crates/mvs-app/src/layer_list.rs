@@ -140,6 +140,12 @@ pub fn layer_error(layer: &Layer, media: MediaState) -> Option<String> {
             _ => None,
         },
         Content::Script(_) => scripts.get(&layer.id).cloned(),
+        Content::Filter(f) => mvs_render::filter::find(&f.filter).is_none().then(|| {
+            format!(
+                "this version of mvs has no filter {:?}; the layer passes its input through",
+                f.filter
+            )
+        }),
     }
 }
 
@@ -149,6 +155,7 @@ fn type_label(content: &Content) -> &'static str {
         Content::Text(_) => "text",
         Content::Script(_) => "script",
         Content::Video(_) => "video",
+        Content::Filter(_) => "filter",
     }
 }
 

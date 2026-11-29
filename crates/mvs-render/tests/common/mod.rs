@@ -9,7 +9,7 @@ use mvs_core::project::Compositing;
 use mvs_render::content::{Fill, FillRect};
 use mvs_render::gpu::Gpu;
 use mvs_render::readback::{self, Frame};
-use mvs_render::{Compositor, FrameSettings, LayerInput, PreviewScale, RenderSize};
+use mvs_render::{Compositor, FrameItem, FrameSettings, LayerInput, PreviewScale, RenderSize};
 
 /// The test process's one device ([`Gpu::shared_for_tests`]).
 pub fn gpu() -> MutexGuard<'static, Gpu> {
@@ -64,13 +64,15 @@ pub fn record(
     s: &FrameSettings,
     layers: &mut [TestLayer],
 ) {
-    let mut inputs: Vec<LayerInput> = layers
+    let mut inputs: Vec<FrameItem> = layers
         .iter_mut()
-        .map(|l| LayerInput {
-            compositing: &l.compositing,
-            fade: l.fade,
-            content: &mut l.fill,
-            effects: &mut [],
+        .map(|l| {
+            FrameItem::from(LayerInput {
+                compositing: &l.compositing,
+                fade: l.fade,
+                content: &mut l.fill,
+                effects: &mut [],
+            })
         })
         .collect();
     compositor.render(&gpu.device, &gpu.queue, encoder, s, &mut inputs);
