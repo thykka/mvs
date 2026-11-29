@@ -151,6 +151,7 @@ Filter layers in the app (`ui/filter-layers`, 2026-11-29):
 - **Inspector:** a filter shows **Mix** (opacity, blend) and **Filter** in place of Compositing and Content, both open. Params come from the definition through the script param plumbing (`fill_declared_params`, `declared_param`); number params use the manifest's unit (`units` → the `u` drag field with Ctrl steps of 10, `degrees` → `°`). Reset removes the stored value, as for scripts. An unknown filter shows an error row and the stored params as plain text.
 - **Timeline strip:** filter layers needed nothing new; their keyed params' rows follow the manifest's order (`key_rows::order`).
 - Checked under Xvfb in the cloud: adding filters with and without a selection, the inspector, Ctrl+Shift+↓, Shift-drag with its outline, undo of both in one step, and an unknown id.
+- The acceptance criteria, for all three filters and the UI, were checked on Windows by the user (2026-11-29).
 
 ## Acceptance criteria
 

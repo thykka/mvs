@@ -8,7 +8,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
-- Filter layers on Windows (`docs/features/filter-layers.md` → Acceptance criteria): Add… → Filter with and without a selection, the three filters in preview and export alike, an LFO on the kaleidoscope's `angle`, a blur with blend add on text as a glow, a 40-unit blur at 1080p, 4K and ½ preview scale, Shift-drag and Ctrl+Shift+arrows on a chain with one undo, and an unknown `filter` id (edit a project file) showing `error`. Contact sheet rows 11–13 and the UI were checked in the cloud (lavapipe, Xvfb).
+- Nothing.
 
 ## In progress
 
