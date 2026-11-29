@@ -9,6 +9,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 ## Not yet checked
 
 - Filter layers core, on Windows: the app has no UI to add a filter yet, so a filter layer has to be added to a project file by hand (as in `crates/mvs-core/tests/fixtures/project_v3.mvs.json`). It should show in the preview and the export, and an unknown `filter` id should show `error` in the layer list. Contact sheet row 11 was checked by eye in the cloud (lavapipe).
+- Kaleidoscope, on Windows: likewise added by hand (`"filter": "kaleidoscope"`), it should mirror in preview and export alike, and an LFO on `content.params.angle` should animate it. Contact sheet row 12 was checked by eye in the cloud (lavapipe).
 
 ## In progress
 
@@ -16,7 +17,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-- Filter layers (`docs/features/filter-layers.md`): the next Phase 2 items in `ROADMAP.md`, in order: kaleidoscope and the edge modes, blur, then the UI.
+- Filter layers (`docs/features/filter-layers.md`): the next Phase 2 items in `ROADMAP.md`, in order: blur, then the UI.
 
 ## Known issues
 
