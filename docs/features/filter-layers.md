@@ -183,7 +183,7 @@ A shader can't be stopped once it's running. A loop that never ends, or a shader
 
 ### Docs and examples
 
-- `docs/scripting/SHADERS.md`: the manifest, `pixel`, the prelude, the audio functions, the two roles, errors, and GPU hangs. It links the built-ins' sources in the repository as starting points.
+- `docs/scripting/SHADERS.md`: the manifest, `pixel`, the prelude, the audio functions, the two roles, errors, and GPU hangs. It links the built-ins' sources in the repository as starting points. It gathers this spec for shader authors, as `API.md` does for scripts; a change to the format here updates it too.
 - Two examples, a spectrum warp (filter) and a plasma (shader layer), which double as test fixtures: parsed, validated with naga and rendered in the GPU tests.
 
 ## Implementation notes

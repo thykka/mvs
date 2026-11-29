@@ -17,7 +17,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-- The rest of the user shader items in `ROADMAP.md` (designed 2026-11-29, `filter-layers.md` → User shaders): device-loss recovery, then `SHADERS.md` (the two examples exist already, in `docs/scripting/examples/`). Then Phase 3.
+- The rest of the user shader items in `ROADMAP.md` (designed 2026-11-29, `filter-layers.md` → User shaders): device-loss recovery, which also updates `SHADERS.md` → GPU hangs (it says a lost device needs a restart today). Then Phase 3.
 
 ## Known issues
 

@@ -7,6 +7,7 @@ Make music videos that move with the song. Stack images, text, video clips and L
 - **Audio-reactive:** any number can follow the bass, mids, treble, loudness or a frequency range, or move in time with the beat.
 - **Keyframes** on a beat-and-bar grid, with easing.
 - **Script layers:** write your own visuals in Lua, with the audio analysis as input. See the [scripting API](docs/scripting/API.md).
+- **Shaders:** write your own filters and generated layers in WGSL, with the same inputs. See the [shader API](docs/scripting/SHADERS.md).
 - **What you preview is what you export:** every frame renders the same way in both.
 
 ## Screenshots

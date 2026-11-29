@@ -19,6 +19,7 @@ This document holds the agreed product and architecture decisions. Changes made 
 | `docs/dev/LESSONS.md` | Mistake log feeding the CLAUDE.md and guardrail loop |
 | `docs/user/*.md` | User docs (the guide, shortcuts and gestures), until the repository is public and they move to its wiki |
 | `docs/scripting/API.md` | Lua scripting reference, gathered from `script-runtime.md` and `script-drawing.md`; the specs win where they differ |
+| `docs/scripting/SHADERS.md` | WGSL shader reference, gathered from `filter-layers.md`; the spec wins where they differ |
 
 ## Stack
 

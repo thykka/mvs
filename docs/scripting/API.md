@@ -1,5 +1,7 @@
 # mvs Lua API
 
+For WGSL shaders (filters and shader layers), see [SHADERS.md](SHADERS.md).
+
 ## Example script file
 
 A script is one `.lua` file. Everything at its top level is optional:
