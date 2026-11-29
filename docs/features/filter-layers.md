@@ -139,6 +139,11 @@ Kaleidoscope and edge modes (`filters/kaleidoscope`, 2026-11-29):
 - **Tests:** the edge and kaleidoscope CPU references; GPU tests for one segment mirroring a red/blue split image, a half turn, and each edge mode at zoom 0.1; the kaleidoscope joins the determinism scene. Contact sheet row 12 shows the defaults, a `"layer"` kaleidoscope on a rotated image, and the four edge modes at zoom 0.4.
 
 
+Blur (`filters/blur`, 2026-11-29):
+- **Native filters:** `FilterDef::kind` is `Shader` or `Native`. A native built-in's manifest is a `.toml` file of its own (`blur.toml`), with the same keys; there's no way for a filter file to declare itself native. `FilterEffect` (formerly `ShaderFilter`) runs either: a native filter reads its resolved params back from the packed `Params` bytes (`filter::unpack`) and dispatches on its id. A unit test keeps the list of native ids in step with the dispatch.
+- **Passes** (`filter/blur.rs`, `blur.wgsl`): `blur_plan(radius × unit)` as for the `blur_extend` backdrop; the input is halved (2×2 averages) until the plan's downscale, so large blurs don't alias; then the separable Gaussian, with the edge mode applied to whole texels (`Edge::texel`, mirror repeating the edge texel; transparent taps count with their weight, so the picture fades toward its edge); then an up pass samples the work texture bilinearly and mixes with the input exactly as a shader filter does (the `BLEND` WGSL is shared). A radius under the plan's ¼ pixel skips straight to the mix.
+- **Tests:** the texel edge mapping (agreeing with the coordinate mapping at texel centers), the halvings reaching the plan's work size, the blur manifest and packed params; GPU tests: a `"layer"` blur spreading a scaled, unclipped image in its own space, blend add as a glow, the same blur at two output sizes through both the direct and the downscaled path, and the four edge modes at the frame's edge; the blur joins the determinism scene. Contact sheet row 13 shows clamp and transparent edges, a blur → tint chain on a rotated layer, a glow, and ½ preview scale.
+
 ## Acceptance criteria
 
 - A blur and then a color adjust, both `"layer"`, on a rotated text layer give blurred, recolored text that rotates as one; the text isn't also drawn unfiltered.
