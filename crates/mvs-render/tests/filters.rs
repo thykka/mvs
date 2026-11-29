@@ -529,3 +529,137 @@ fn filtered_frames_are_deterministic() {
     let hash = || hash_bytes(&draw(&gpu, &p, &media).pixels);
     assert_eq!(hash(), hash());
 }
+
+/// A 1 kHz sine at half scale, analyzed as a project of `p`'s fps.
+fn sine_audio(p: &Project) -> AudioData {
+    use mvs_audio::DecodedAudio;
+    use mvs_audio::analysis::{AnalysisParams, AnalysisTrack};
+    use std::sync::atomic::{AtomicBool, AtomicU64};
+    let rate = 48_000;
+    let samples: Vec<f32> = (0..rate)
+        .map(|i| {
+            0.5 * (std::f64::consts::TAU * 1000.0 * f64::from(i) / f64::from(rate)).sin() as f32
+        })
+        .collect();
+    let decoded = DecodedAudio::new(rate, samples.clone(), samples);
+    let params = AnalysisParams::for_project(p, decoded.duration());
+    let track = AnalysisTrack::compute(
+        &decoded,
+        &params,
+        1,
+        &AtomicBool::new(false),
+        &AtomicU64::new(0),
+    )
+    .expect("analysis");
+    AudioData {
+        track: Some(Arc::new(track)),
+        decoded: Some(Arc::new(decoded)),
+    }
+}
+
+/// The prelude's globals and audio reach a user shader with the values the
+/// host computed (`filter-layers.md` → The prelude): each quarter of the
+/// frame shows a few of them as colors.
+#[test]
+fn the_prelude_sees_the_frame_and_the_audio() {
+    use mvs_render::filter::gpu::{FilterAudio, FilterClock, FilterEffect};
+    use mvs_render::{Compositor, FrameItem, FrameSettings, RenderSize};
+    let def = mvs_render::filter::parse_user(
+        r#"/* mvs-filter */
+fn pixel(uv: vec2f) -> vec4f {
+    if uv.x < 0.25 {
+        return vec4f(fract(t), f32(frame) / 255.0, tempo.beat_phase, 1.0);
+    }
+    if uv.x < 0.5 {
+        return vec4f(audio.rms, audio.bass, spectrum(0.5), 1.0);
+    }
+    if uv.x < 0.75 {
+        return vec4f(band(900.0, 1100.0), f32(fps) / 255.0, dt * 10.0, 1.0);
+    }
+    return vec4f(waveform(0.25) * 0.5 + 0.5, spectrum_raw(0.0417), f32(seed) / 255.0, 1.0);
+}
+"#,
+        "probe",
+    )
+    .unwrap();
+    assert!(def.audio.raw && def.audio.waveform);
+    let def = Box::leak(Box::new(def));
+    let p = project(false, vec![]);
+    let audio = sine_audio(&p);
+    let n = 15;
+    let filter_audio = FilterAudio::at(&audio, n, def.audio);
+    let clock = FilterClock {
+        t: 2.25,
+        frame: 42,
+        fps: 30,
+        bpm: 120.0,
+        beat: 4.5,
+        bar: 1.125,
+        beat_phase: 0.5,
+        bar_phase: 0.125,
+        seed: 200,
+    };
+    let mut effect = FilterEffect {
+        def,
+        params: mvs_render::filter::pack(&def.params, &BTreeMap::new(), false),
+        clock,
+        audio: filter_audio.clone(),
+        mix: 1.0,
+        blend: BlendMode::Normal,
+    };
+    let gpu = gpu();
+    let settings = FrameSettings {
+        size: RenderSize::scaled(W, H, PreviewScale::Full),
+        linear_blending: false,
+    };
+    let mut compositor = Compositor::new(&gpu.device);
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    compositor.render(
+        &gpu.device,
+        &gpu.queue,
+        &mut encoder,
+        &settings,
+        &mut [FrameItem::Filter(&mut effect)],
+    );
+    gpu.queue.submit([encoder.finish()]);
+    let f = readback::read_texture(&gpu.device, &gpu.queue, compositor.output().unwrap()).unwrap();
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let levels = audio.levels(n);
+    let raw = audio.spectrum_raw(&mut None, n);
+    let wave = audio.waveform(n);
+    // The entry at x on a table of `len`, interpolated as the prelude does.
+    let at = |table: &[f32], x: f32| {
+        let p = x * (table.len() - 1) as f32;
+        let i = p.floor() as usize;
+        table[i] + (table[i + 1] - table[i]) * (p - i as f32)
+    };
+    let band = audio.band(&raw, 900.0, 1100.0);
+    assert!(band > 0.8, "the sine shows in its band: {band}");
+    let cases = [
+        (8, [byte(0.25), 42, byte(0.5)]),
+        (
+            24,
+            [
+                byte(levels.rms),
+                byte(levels.bass),
+                byte(at(&levels.spectrum, 0.5)),
+            ],
+        ),
+        (40, [byte(band), 30, byte(10.0 / 30.0)]),
+        (
+            56,
+            [
+                byte(at(&wave, 0.25) * 0.5 + 0.5),
+                byte(at(&raw, 0.0417)),
+                200,
+            ],
+        ),
+    ];
+    // Near the sine's bin (1 kHz at 48 kHz / 2048 per bin), and off zero.
+    assert!(cases[3].1[1] > 25, "{:?}", cases[3].1);
+    assert!(cases[3].1[0].abs_diff(128) > 25, "{:?}", cases[3].1);
+    for (x, want) in cases {
+        let got = rgb(&f, x, H / 2);
+        assert!(near(got, want, 2), "x {x}: got {got:?}, want {want:?}");
+    }
+}

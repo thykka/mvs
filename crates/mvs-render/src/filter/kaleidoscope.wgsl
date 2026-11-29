@@ -43,7 +43,7 @@ default = "mirror"
 
 // Wedges around the center, each mirrored about its middle. The CPU
 // reference in `kaleidoscope.rs` follows the same steps; keep them in step.
-fn filter_pixel(uv: vec2f) -> vec4f {
+fn pixel(uv: vec2f) -> vec4f {
     let center = vec2f(params.center_x, params.center_y);
     let q = uv_to_units(uv) - center;
     let w = TAU / f32(max(params.segments, 1));

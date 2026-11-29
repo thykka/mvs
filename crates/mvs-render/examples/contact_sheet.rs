@@ -45,7 +45,7 @@ use std::sync::Arc;
 
 use mvs_core::project::{BlendMode, Compositing, Fit, Outline, Shadow, TextAnchor, TextContent};
 use mvs_render::content::{Effect, Fill, FillRect, LayerContent};
-use mvs_render::filter::{self, gpu::FilterClock, gpu::FilterEffect};
+use mvs_render::filter::{self, gpu::FilterAudio, gpu::FilterClock, gpu::FilterEffect};
 use mvs_render::gpu::Gpu;
 use mvs_render::image::ImageData;
 use mvs_render::image_layer::{Image, ImageTexture};
@@ -108,6 +108,7 @@ fn shader_filter(
         def,
         params: filter::pack(&def.params, &values, true),
         clock: FilterClock::default(),
+        audio: FilterAudio::default(),
         mix,
         blend,
     })

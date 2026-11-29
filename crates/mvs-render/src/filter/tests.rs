@@ -1,7 +1,7 @@
 use super::*;
 
 const HEAD: &str = "/* mvs-filter\nid = \"t\"\nname = \"T\"\n";
-const BODY: &str = "*/\nfn filter_pixel(uv: vec2f) -> vec4f { return sample_input(uv); }\n";
+const BODY: &str = "*/\nfn pixel(uv: vec2f) -> vec4f { return sample_input(uv); }\n";
 
 fn with_params(params: &str) -> Result<FilterDef, String> {
     parse(&format!("{HEAD}{params}{BODY}"))
@@ -133,7 +133,7 @@ default = "mirror"
             ..
         }
     ));
-    assert!(def.shader.contains("fn filter_pixel("));
+    assert!(def.shader.contains("fn pixel("));
 }
 
 #[test]
@@ -185,11 +185,7 @@ fn manifest_errors() {
         let err = with_params(params).unwrap_err();
         assert!(err.contains(why), "{params:?}: {err}");
     }
-    assert!(
-        parse("fn filter_pixel() {}")
-            .unwrap_err()
-            .contains("manifest")
-    );
+    assert!(parse("fn pixel() {}").unwrap_err().contains("manifest"));
     assert!(
         parse("/* mvs-filter\nid = \"t\"\nname = \"T\"\n")
             .unwrap_err()
@@ -198,10 +194,10 @@ fn manifest_errors() {
     assert!(
         parse(&format!("{HEAD}*/\n"))
             .unwrap_err()
-            .contains("fn filter")
+            .contains("fn pixel")
     );
     assert!(
-        parse("/* mvs-filter\nid = \"9\"\nname = \"T\"\n*/ fn filter_pixel(")
+        parse("/* mvs-filter\nid = \"9\"\nname = \"T\"\n*/ fn pixel(")
             .unwrap_err()
             .contains("identifier")
     );
@@ -274,7 +270,6 @@ fn no_params_is_still_a_struct() {
 /// or a type error fails here, without a GPU.
 #[test]
 fn builtin_shaders_compile() {
-    use wgpu::naga;
     let mut sources: Vec<(String, String)> = builtins()
         .iter()
         .filter(|def| def.kind == Kind::Shader)
@@ -284,14 +279,75 @@ fn builtin_shaders_compile() {
         sources.push((format!("blur {entry}"), blur::shader_source(entry)));
     }
     for (name, source) in sources {
-        let module = naga::front::wgsl::parse_str(&source)
-            .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&source)));
-        naga::valid::Validator::new(
-            naga::valid::ValidationFlags::all(),
-            naga::valid::Capabilities::all(),
-        )
-        .validate(&module)
-        .unwrap_or_else(|e| panic!("{name}: {}", e.emit_to_string(&source)));
+        validate(&source).unwrap_or_else(|e| panic!("{name}: {e}"));
+    }
+}
+
+/// Parses and validates a whole WGSL module with naga.
+fn validate(source: &str) -> Result<wgpu::naga::Module, String> {
+    use wgpu::naga;
+    let module = naga::front::wgsl::parse_str(source).map_err(|e| e.emit_to_string(source))?;
+    naga::valid::Validator::new(
+        naga::valid::ValidationFlags::all(),
+        naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .map_err(|e| e.emit_to_string(source))?;
+    Ok(module)
+}
+
+/// A user shader that reads every prelude name of format v1
+/// (`filter-layers.md` → The prelude) compiles.
+#[test]
+fn the_prelude_has_every_v1_name() {
+    let def = parse_user(
+        r#"/* mvs-filter */
+fn pixel(uv: vec2f) -> vec4f {
+    let a = t + dt + f32(frame + fps + seed);
+    let b = tempo.bpm + tempo.beat + tempo.bar + tempo.beat_phase + tempo.bar_phase;
+    let c = audio.rms + audio.bass + audio.mid + audio.treble;
+    let d = spectrum(uv.x) + spectrum_raw(uv.x) + waveform(uv.y) + band(20.0, 200.0);
+    let e = input.size.x + input.center.y + input.px_per_unit;
+    let f = select(0.0, 1.0, linear_blending) + PI + TAU;
+    let p = units_to_uv(uv_to_units(uv));
+    let g = sample_edge(p, EDGE_MIRROR) + sample_input(p) + unpremultiply(vec4f(1.0));
+    let lab = linear_to_oklab(to_linear(g.rgb));
+    let rgb = from_linear(oklab_to_linear(lab));
+    return vec4f(rgb * (a + b + c + d + e + f), 1.0);
+}
+"#,
+        "everything",
+    )
+    .unwrap();
+    validate(&gpu::shader_source(&def)).unwrap();
+}
+
+#[test]
+fn user_files_have_no_id_and_default_their_name() {
+    let body = "*/\nfn pixel(uv: vec2f) -> vec4f { return vec4f(1.0); }\n";
+    let def = parse_user(&format!("/* mvs-filter\n{body}"), "warp").unwrap();
+    assert_eq!((def.id.as_str(), def.name.as_str()), ("", "warp"));
+    let def = parse_user(&format!("/* mvs-filter\nname = \"Warp!\"\n{body}"), "warp").unwrap();
+    assert_eq!(def.name, "Warp!");
+    let err = parse_user(&format!("/* mvs-filter\nid = \"warp\"\n{body}"), "warp").unwrap_err();
+    assert!(err.contains("only built-in"), "{err}");
+    let err = parse_user(&format!("/* mvs-filter\napi = 1\n{body}"), "warp").unwrap_err();
+    assert!(err.contains("unknown manifest key"), "{err}");
+    let err = parse_user("/* mvs-filter */ fn pixels(uv: vec2f) {}", "warp").unwrap_err();
+    assert!(err.contains("no fn pixel"), "{err}");
+}
+
+#[test]
+fn audio_use_follows_the_names_in_the_code() {
+    let uses = |code: &str| AudioUse::of(code);
+    assert_eq!(uses("spectrum(uv.x) + audio.rms"), AudioUse::default());
+    assert!(uses("band(20.0, 90.0)").raw);
+    assert!(uses("spectrum_raw(0.5)").raw);
+    assert!(!uses("my_band(1.0)").raw);
+    assert!(uses("waveform(0.5)").waveform);
+    assert!(!uses("waveforms").waveform);
+    for def in builtins() {
+        assert_eq!(def.audio, AudioUse::default(), "{}", def.id);
     }
 }
 

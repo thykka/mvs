@@ -53,11 +53,11 @@ default = 0.0
 
 // Exposure, contrast, saturation and hue, tint, then gamma. The CPU
 // reference in `color_adjust.rs` follows the same steps; keep them in step.
-fn filter_pixel(uv: vec2f) -> vec4f {
-    let input = sample_input(uv);
-    var c = input.rgb * exp2(params.exposure);
+fn pixel(uv: vec2f) -> vec4f {
+    let src = sample_input(uv);
+    var c = src.rgb * exp2(params.exposure);
     // Contrast around mid-grey: 0.18 in linear light, 0.5 in sRGB numbers.
-    let pivot = select(0.5, 0.18, frame.linear == 1u);
+    let pivot = select(0.5, 0.18, linear_blending);
     c = max((c - pivot) * params.contrast + pivot, vec3f(0.0));
     if params.saturation != 1.0 || params.hue != 0.0 {
         let lab = linear_to_oklab(to_linear(c));
@@ -70,5 +70,5 @@ fn filter_pixel(uv: vec2f) -> vec4f {
     }
     c = mix(c, c * params.tint.rgb, params.tint_amount);
     c = pow(c, vec3f(1.0 / params.gamma));
-    return vec4f(c, input.a);
+    return vec4f(c, src.a);
 }

@@ -17,7 +17,7 @@ use std::time::Duration;
 use mvs_audio::data::AudioData;
 use mvs_core::modulation::ModulationState;
 use mvs_core::project::{Content, Fit, Layer, LayerId, Project};
-use mvs_core::time::frame_time;
+use mvs_core::time::{frame_count, frame_time};
 use mvs_core::video::source_time;
 use mvs_script::Options;
 use mvs_script::decl::{Filter, Fit as ScriptFit, Mode};
@@ -26,7 +26,7 @@ use mvs_script::draw::DrawList;
 use crate::compositor::{Compositor, FrameItem, FrameSettings, LayerInput};
 use crate::content::{Effect, LayerContent};
 use crate::filter;
-use crate::filter::gpu::{FilterClock, FilterEffect};
+use crate::filter::gpu::{FilterAudio, FilterClock, FilterEffect};
 use crate::frame::{FrameLayer, Step, frame_layers, steps};
 use crate::image_layer::{Image, ImageTexture};
 use crate::scripts::{ScriptLayers, ScriptView};
@@ -351,6 +351,24 @@ impl FramePipeline {
     }
 }
 
+/// The time and tempo a filter layer sees at frame `n` (project time `t`),
+/// as a script would: `t` and `frame` count from the layer's in point.
+fn filter_clock(project: &Project, layer: &Layer, n: u64, t: f64) -> FilterClock {
+    let fps = project.output.fps.max(1);
+    let audio_t = project.audio_time(t);
+    FilterClock {
+        t: t - layer.timing.in_,
+        frame: n.saturating_sub(frame_count(layer.timing.in_, fps)),
+        fps,
+        bpm: project.tempo.bpm,
+        beat: project.beat_at(t),
+        bar: project.bar_at(t),
+        beat_phase: project.tempo.beat_phase(audio_t),
+        bar_phase: project.tempo.bar_phase(audio_t),
+        seed: layer.seed,
+    }
+}
+
 /// A shown filter layer's effect at frame `n`: its params resolved (keys,
 /// modulation) and packed, and its mix. `None` for a filter this build
 /// doesn't know.
@@ -376,20 +394,39 @@ fn filter_effect(
         modulation,
         n,
     );
-    let audio_t = project.audio_time(t);
     Some(FilterEffect {
         def,
         params: filter::pack(&def.params, &values, project.output.linear_blending),
-        clock: FilterClock {
-            time: t,
-            beat: project.beat_at(t),
-            bar: project.bar_at(t),
-            beat_phase: project.tempo.beat_phase(audio_t),
-            bar_phase: project.tempo.bar_phase(audio_t),
-            frame: n,
-            seed: layer.seed,
-        },
+        clock: filter_clock(project, layer, n, t),
+        audio: FilterAudio::at(scene.audio, n, def.audio),
         mix: shown.alpha(),
         blend: shown.compositing.blend,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mvs_core::project::{FilterContent, FilterScope};
+
+    /// A filter's `t` and `frame` count from its in point, as a script's do.
+    #[test]
+    fn filter_time_counts_from_the_in_point() {
+        let mut project = Project::default();
+        project.output.fps = 30;
+        project.tempo.bpm = 120.0;
+        let content = Content::Filter(FilterContent {
+            filter: "color_adjust".into(),
+            scope: FilterScope::Below,
+            params: BTreeMap::new(),
+        });
+        let mut layer = Layer::new(project.alloc_layer_id(), "f", 9, content);
+        layer.timing.in_ = 1.0;
+        let t = frame_time(45, 30);
+        let clock = filter_clock(&project, &layer, 45, t);
+        assert!((clock.t - 0.5).abs() < 1e-9, "{}", clock.t);
+        assert_eq!((clock.frame, clock.fps, clock.seed), (15, 30, 9));
+        assert_eq!(clock.bpm, 120.0);
+        assert_eq!(clock.beat, project.beat_at(t));
+    }
 }

@@ -24,7 +24,8 @@ use toml::{Table, Value};
 /// A filter's id, name, params and shader.
 #[derive(Clone, Debug, PartialEq)]
 pub struct FilterDef {
-    /// What a layer stores in `content.filter`.
+    /// What a layer stores in `content.filter`. Empty for a user file,
+    /// which its path identifies.
     pub id: String,
     /// Shown in the UI.
     pub name: String,
@@ -33,9 +34,38 @@ pub struct FilterDef {
     /// Each param's unit, by index into `params`.
     pub units: Vec<Unit>,
     /// A shader filter's WGSL after the manifest: at least
-    /// `fn filter_pixel(uv: vec2f) -> vec4f`. Empty for a native filter.
+    /// `fn pixel(uv: vec2f) -> vec4f`. Empty for a native filter.
     pub shader: String,
     pub kind: Kind,
+    /// Which of the on-demand audio the shader reads.
+    pub audio: AudioUse,
+}
+
+/// The audio a shader's code names, so the host computes only that.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AudioUse {
+    /// `spectrum_raw` or `band`.
+    pub raw: bool,
+    pub waveform: bool,
+}
+
+impl AudioUse {
+    /// From the shader's own code: a name counts wherever it stands as a
+    /// whole word, comments included, which at worst computes data that
+    /// isn't read.
+    fn of(shader: &str) -> Self {
+        let names = |name: &str| words(shader).any(|w| w == name);
+        Self {
+            raw: names("spectrum_raw") || names("band"),
+            waveform: names("waveform"),
+        }
+    }
+}
+
+/// The identifier-like words of `s`.
+fn words(s: &str) -> impl Iterator<Item = &str> {
+    s.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
 }
 
 /// How a filter is drawn.
@@ -76,7 +106,9 @@ pub fn builtins() -> &'static [FilterDef] {
             .map(|&(kind, src)| {
                 match kind {
                     Kind::Shader => parse(src),
-                    Kind::Native => parse_manifest(src, Kind::Native, String::new()),
+                    Kind::Native => {
+                        parse_manifest(src, Origin::Builtin, Kind::Native, String::new())
+                    }
                 }
                 .unwrap_or_else(|e| panic!("a built-in filter: {e}"))
             })
@@ -91,8 +123,27 @@ pub fn find(id: &str) -> Option<&'static FilterDef> {
 
 const MANIFEST_START: &str = "/* mvs-filter";
 
-/// Parses a filter file: the manifest, then the shader.
+/// Where a definition comes from, which decides its `id` and `name`.
+#[derive(Clone, Copy)]
+enum Origin<'a> {
+    /// Built into mvs: needs an `id` and a `name`.
+    Builtin,
+    /// A user's file, with this file name without its extension: no `id`,
+    /// and `name` defaults to the file name.
+    User(&'a str),
+}
+
+/// Parses a built-in filter's file: the manifest, then the shader.
 pub fn parse(source: &str) -> Result<FilterDef, String> {
+    parse_source(source, Origin::Builtin)
+}
+
+/// Parses a user's shader file, named `stem` without its extension.
+pub fn parse_user(source: &str, stem: &str) -> Result<FilterDef, String> {
+    parse_source(source, Origin::User(stem))
+}
+
+fn parse_source(source: &str, origin: Origin) -> Result<FilterDef, String> {
     let rest = source
         .trim_start()
         .strip_prefix(MANIFEST_START)
@@ -100,18 +151,24 @@ pub fn parse(source: &str) -> Result<FilterDef, String> {
     let (manifest, shader) = rest
         .split_once("*/")
         .ok_or("the manifest's block comment isn't closed")?;
-    let def = parse_manifest(manifest, Kind::Shader, shader.to_owned())?;
-    if !def.shader.contains("fn filter_pixel(") {
-        return Err(format!(
-            "filter {}: the shader has no fn filter_pixel(uv)",
-            def.id
-        ));
+    let def = parse_manifest(manifest, origin, Kind::Shader, shader.to_owned())?;
+    if !words(&def.shader)
+        .collect::<Vec<_>>()
+        .windows(2)
+        .any(|w| w == ["fn", "pixel"])
+    {
+        return Err(format!("{}: the shader has no fn pixel(uv)", def.name));
     }
     Ok(def)
 }
 
 /// Parses a manifest's TOML.
-fn parse_manifest(manifest: &str, kind: Kind, shader: String) -> Result<FilterDef, String> {
+fn parse_manifest(
+    manifest: &str,
+    origin: Origin,
+    kind: Kind,
+    shader: String,
+) -> Result<FilterDef, String> {
     let table: Table = manifest
         .parse()
         .map_err(|e: toml::de::Error| format!("manifest: {}", e.message()))?;
@@ -120,11 +177,15 @@ fn parse_manifest(manifest: &str, kind: Kind, shader: String) -> Result<FilterDe
         name: String::new(),
         params: Vec::new(),
         units: Vec::new(),
+        audio: AudioUse::of(&shader),
         shader,
         kind,
     };
     for (key, value) in &table {
         match key.as_str() {
+            "id" if matches!(origin, Origin::User(_)) => {
+                return Err("only built-in filters have an id; a file is known by its path".into());
+            }
             "id" => def.id = string(value, "id")?,
             "name" => def.name = string(value, "name")?,
             "params" => {
@@ -146,11 +207,20 @@ fn parse_manifest(manifest: &str, kind: Kind, shader: String) -> Result<FilterDe
             other => return Err(format!("unknown manifest key {other:?}")),
         }
     }
-    if !is_identifier(&def.id) {
-        return Err(format!("id {:?} must be an identifier", def.id));
-    }
-    if def.name.is_empty() {
-        return Err(format!("filter {}: needs a name", def.id));
+    match origin {
+        Origin::Builtin => {
+            if !is_identifier(&def.id) {
+                return Err(format!("id {:?} must be an identifier", def.id));
+            }
+            if def.name.is_empty() {
+                return Err(format!("filter {}: needs a name", def.id));
+            }
+        }
+        Origin::User(stem) => {
+            if def.name.is_empty() {
+                stem.clone_into(&mut def.name);
+            }
+        }
     }
     Ok(def)
 }
