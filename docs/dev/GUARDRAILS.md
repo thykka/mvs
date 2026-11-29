@@ -11,7 +11,7 @@ Planning a feature includes deciding which guardrails it needs, and those guardr
    - SessionStart installs the git hooks, so every agent session's commits and pushes are gated by them.
    - PreToolUse blocks git invocations that bypass the hooks (`--no-verify`, `commit -n`, setting `core.hooksPath`). It parses the command like a shell (`.claude/hooks/hook-bypass-guard.awk`) and checks only the arguments of commands that are git, so mentions in messages, heredoc bodies and patterns pass, and reading `core.hooksPath` is allowed. Its cases are in `hook-bypass-guard.test.sh`, which `cargo xtask check` runs (on Linux).
    - PostToolUse runs rustfmt after Rust files are edited: after Edit/Write on a `.rs` file, and after any Bash call while git sees a changed or new `.rs` file, since shell edits bypass the Edit/Write branch (`.claude/hooks/fmt-rust.sh`).
-3. **CI** runs Tier 0 and Tier 1 on every push.
+3. **CI** runs Tier 0 and Tier 1 on every push to `main` (decided by the user, 2026-11-29). Feature branches are gated by the hooks alone.
 4. **Merges don't wait for CI** (decided by the user, 2026-11-28): the hooks run the same tiers with the same pinned toolchain (#19), so a branch the hooks passed should pass CI. CI is the backstop. If it fails, fix it on a new branch.
 
 ## Guardrail list

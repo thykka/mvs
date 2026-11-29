@@ -85,18 +85,19 @@ Add a line here to introduce a new scope.
 
 ## CI (GitHub Actions)
 
-- **Every push to a feature branch:** `cargo xtask check` and `cargo xtask ci` on Linux, with caching. Pushes that change only `.md` files don't start a run (`paths-ignore`).
+- **Every push to `main`:** `cargo xtask check` and `cargo xtask ci` on Linux, with caching. Pushes that change only `.md` files don't start a run (`paths-ignore`).
+- **Not on feature branches** (decided by the user, 2026-11-29): the hooks already run both tiers there, so branch runs only repeated them. CI on `main` is the backstop: it checks exactly what was merged, on a clean machine, which also catches what the hooks can miss (unstaged edits in the working tree, a skipped hook, tests that skip on Windows). Each `main` run restores the previous one's cache; a branch can't share it while branches don't save their own. To check a branch anyway, use "Run workflow" in the Actions tab.
+- **Releases, later:** build them only from `main`, in a separate workflow triggered by a version tag, never automatically on feature branches.
 - **The Rust version is pinned** in `rust-toolchain.toml` (guardrail #19), and rustup installs it everywhere on first use. To move to a newer Rust, raise the pin and fix any new clippy lints in the same branch.
 - **Linux needs the ALSA headers** for cpal (`apt-get install libasound2-dev`). The workflow and the cloud environment's setup script install them.
 - **The render tests need a GPU adapter.** CI uses lavapipe, Mesa's software Vulkan driver (`apt-get install mesa-vulkan-drivers`).
 - **The video tests need ffmpeg** (with libx264) to generate their clip, and skip without it. CI installs it (`apt-get install ffmpeg`).
-- **Not on `main`:** `main` only receives fast-forwards of branches CI already checked, and pushing `main` runs Tier 1 through the pre-push hook. To check `main` anyway, use "Run workflow" in the Actions tab.
 - **No Windows build in CI.** Windows builds happen locally with `cargo xtask dist`. Windows-only compile errors surface there, because CI only compiles for Linux.
 
 ## Local Windows builds
 
 - **One-time setup:** install Rust (rustup), the Visual Studio Build Tools (C++ workload), and ffmpeg (`winget install ffmpeg`).
 - **Build:** `cargo xtask dist` produces a native MSVC build in `dist/`. It works on any branch.
-- **Dev builds** (`cargo run -p mvs-app`) compile dependencies optimized (`[profile.dev.package."*"]` in the workspace `Cargo.toml`) and mvs's own crates unoptimized. The first dev build after a dependency change is slower for it. Measure performance in a release build, or note which profile a number came from.
+- **Dev builds** (`cargo run -p mvs-app`) are fully unoptimized, dependencies included, so video plays slowly there (a proxy frame decodes in about 100 ms against 2 ms in release). Optimizing dependencies in dev builds was tried and removed: it doubled cold builds and CI. Test the app with `cargo xtask dist`, and measure performance only in a release build.
 - **Install the git hooks:** `cargo xtask install-hooks`. Agent sessions install them automatically through a SessionStart hook.
 - **Cross-build from Linux:** `cargo xtask dist x86_64-pc-windows-gnu`, which needs `mingw-w64` (installed by the cloud environment's setup script). Useful for checking that Windows-specific code compiles from a cloud session.

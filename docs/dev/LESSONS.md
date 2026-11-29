@@ -242,6 +242,7 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Count: 1
 - Seen: 2026-11-13 (`video/clip-layers`)
 - What happened: the user reported video playback at under 9 fps. The agent measured release builds only and shipped a proxy-priority change, which didn't help; then built a profiling window. The user had been running `cargo run` (the unoptimized dev profile), where a proxy frame took 102 ms to decode against 2 ms in release. Asking how the app was started, or timing the hot step in both profiles, would have found it at once. Fixed by optimizing dependencies in dev builds.
+- 2026-11-29: dependency optimization in dev builds was removed again (it doubled cold builds and CI; the user tests the app with `cargo xtask dist`), so `cargo run` plays video slowly once more. The lesson stands: ask which build the user ran.
 - Status: open
 
 ### environment: a WAV song didn't load
