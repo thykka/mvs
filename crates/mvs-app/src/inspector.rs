@@ -24,6 +24,7 @@ use mvs_core::project::{
 };
 use mvs_core::rng::SeededRng;
 use mvs_core::time::{Timing, frame_count};
+use mvs_render::filter;
 use mvs_render::scripts::{ScriptView, keyed_param};
 use mvs_script::decl::{OnChange, ParamDecl, ParamKind};
 use serde_json::Value;
@@ -133,14 +134,15 @@ pub fn defaults_for(layer: &Layer) -> Layer {
     Layer::new(layer.id, "", 1, content)
 }
 
-/// Puts every declared script param's value (keyed at frame `n`, stored, or
-/// the default) into the inspected layer's JSON, and its default into the
-/// defaults, so the generic fields read them like any other parameter.
-fn fill_script_params(
+/// Puts every declared script or filter param's value (keyed at frame `n`,
+/// stored in `stored`, or the default) into the inspected layer's JSON, and
+/// its default into the defaults, so the generic fields read them like any
+/// other parameter.
+fn fill_declared_params(
     json: &mut Value,
     defaults: &mut Value,
     (project, layer, n): (&Project, &Layer, u64),
-    content: &ScriptContent,
+    stored: &BTreeMap<String, Value>,
     decls: &[ParamDecl],
 ) {
     let values: serde_json::Map<String, Value> = decls
@@ -148,7 +150,7 @@ fn fill_script_params(
         .map(|d| {
             let path = format!("content.params.{}", d.name);
             let value = keyed_param(project, layer, d, &path, n)
-                .unwrap_or_else(|| d.value_for(content.params.get(&d.name)));
+                .unwrap_or_else(|| d.value_for(stored.get(&d.name)));
             (d.name.clone(), value.to_json())
         })
         .collect();
@@ -319,9 +321,17 @@ impl Inspector {
             let decls = script
                 .and_then(|s| s.info.as_ref())
                 .map(|i| i.params.as_slice());
-            if let (Content::Script(s), Some(decls)) = (&layer.content, decls) {
-                let at = (project, layer, time.frame);
-                fill_script_params(&mut json, &mut defaults, at, s, decls);
+            let at = (project, layer, time.frame);
+            match (&layer.content, decls) {
+                (Content::Script(s), Some(decls)) => {
+                    fill_declared_params(&mut json, &mut defaults, at, &s.params, decls);
+                }
+                (Content::Filter(f), _) => {
+                    if let Some(def) = filter::find(&f.filter) {
+                        fill_declared_params(&mut json, &mut defaults, at, &f.params, &def.params);
+                    }
+                }
+                _ => {}
             }
             let mut f = Fields {
                 state: self,
@@ -428,6 +438,18 @@ impl Fields<'_> {
                 f.split_row(ui, &layer.timing, v.source_in);
             }
         });
+        if let Content::Filter(content) = &layer.content {
+            // A filter has no transform or clip: its opacity and blend are
+            // its mix with its input (`features/filter-layers.md` → Mix).
+            self.section(ui, "Mix", true, |f, ui| {
+                f.label_hint = Some("1 is fully filtered, 0 the unfiltered input");
+                f.param(ui, "Opacity", "compositing.opacity", PERCENT);
+                f.label_hint = Some("How the filtered result combines with the input");
+                f.choice(ui, "Blend", "compositing.blend", BLEND_MODES);
+            });
+            self.section(ui, "Filter", true, |f, ui| f.filter_content(ui, content));
+            return;
+        }
         self.section(ui, "Compositing", false, |f, ui| {
             f.param(ui, "Opacity", "compositing.opacity", PERCENT);
             f.choice(ui, "Blend", "compositing.blend", BLEND_MODES);
@@ -459,23 +481,102 @@ impl Fields<'_> {
                 f.param(ui, "Blur", "content.blur", UNITS);
                 f.param(ui, "Dim", "content.dim", PERCENT);
             }
-            Content::Script(content) => f.script_content(ui, content, media_error),
+            Content::Script(_) => f.script_content(ui, media_error),
             Content::Text(text) => f.text_content(ui, text),
-            // TODO(ui): the Mix and Filter sections (`filter-layers.md` → UI).
-            Content::Filter(_) => {
-                ui.label("Filter settings aren't editable here yet.");
+            Content::Filter(_) => unreachable!("filters have sections of their own"),
+        });
+    }
+
+    /// The scope, then the params the filter declares. An unknown filter
+    /// shows its id and stored params, read-only.
+    fn filter_content(&mut self, ui: &mut egui::Ui, content: &FilterContent) {
+        self.row(ui, "Scope", Some("content.scope"), |f, ui| {
+            let current = f
+                .get("content.scope")
+                .as_str()
+                .unwrap_or("below")
+                .to_owned();
+            let label = |o: &str| match o {
+                "layer" => "Layer below",
+                _ => "Everything below",
+            };
+            let mut picked = None;
+            egui::ComboBox::from_id_salt(f.id("content.scope"))
+                .selected_text(label(&current))
+                .show_ui(ui, |ui| {
+                    for o in ["below", "layer"] {
+                        if ui.selectable_label(o == current, label(o)).clicked() {
+                            picked = Some(o);
+                        }
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "Everything below: filters the frame so far. Layer below: filters \
+                     the layer directly under it, which is then drawn filtered",
+                );
+            if let Some(o) = picked {
+                f.set("content.scope", o.into());
             }
         });
+        let Some(def) = filter::find(&content.filter) else {
+            self.error_row(
+                ui,
+                &format!(
+                    "This version of mvs has no filter {:?}. The layer passes its input \
+                     through, and its params are kept as they are.",
+                    content.filter
+                ),
+            );
+            for (name, value) in &content.params {
+                self.row(ui, &name.replace('_', " "), None, |_, ui| {
+                    ui.weak(show_default(value));
+                });
+            }
+            return;
+        };
+        for (decl, unit) in def.params.iter().zip(&def.units) {
+            self.filter_param(ui, decl, *unit);
+        }
+    }
+
+    /// One declared filter param, with the unit its manifest gives.
+    fn filter_param(&mut self, ui: &mut egui::Ui, decl: &ParamDecl, unit: filter::Unit) {
+        let ParamKind::Number {
+            min, max, integer, ..
+        } = &decl.kind
+        else {
+            return self.declared_param(ui, decl);
+        };
+        let path = format!("content.params.{}", decl.name);
+        let label = decl.name.replace('_', " ");
+        let shown = match unit {
+            filter::Unit::Units => UNITS,
+            filter::Unit::Degrees => DEGREES,
+            filter::Unit::None => {
+                let span = max - min;
+                Unit {
+                    factor: 1.0,
+                    suffix: "",
+                    decimals: if *integer { 0 } else { 3 },
+                    speed: if *integer {
+                        0.2
+                    } else if span.is_finite() {
+                        span / 200.0
+                    } else {
+                        0.05
+                    },
+                    coarse: None,
+                }
+            }
+        };
+        let param = Param::script(*min, *max, *integer);
+        self.param_with(ui, &label, &path, shown, &param);
     }
 
     /// The script file, its seek mode, Reset, its state, then the params it
     /// declares; its print log in a section of its own.
-    fn script_content(
-        &mut self,
-        ui: &mut egui::Ui,
-        content: &ScriptContent,
-        media_error: Option<String>,
-    ) {
+    fn script_content(&mut self, ui: &mut egui::Ui, media_error: Option<String>) {
         let script = self.script;
         // The problem row below shows a script's error in full; the media
         // row's text is only its first line.
@@ -566,7 +667,7 @@ impl Fields<'_> {
             .map(|i| i.params.clone())
             .unwrap_or_default();
         for decl in &decls {
-            self.script_param(ui, content, decl);
+            self.declared_param(ui, decl);
         }
         let log = script.map(|s| &s.log).filter(|l| !l.is_empty());
         if let Some(log) = log {
@@ -588,9 +689,9 @@ impl Fields<'_> {
         }
     }
 
-    /// One declared script parameter. Reset removes the stored value, so the
-    /// script's default (even a changed one) applies.
-    fn script_param(&mut self, ui: &mut egui::Ui, content: &ScriptContent, decl: &ParamDecl) {
+    /// One declared script or filter parameter. Reset removes the stored
+    /// value, so the declared default (even a changed one) applies.
+    fn declared_param(&mut self, ui: &mut egui::Ui, decl: &ParamDecl) {
         let path = format!("content.params.{}", decl.name);
         let mut label = decl.name.replace('_', " ");
         if decl.on_change == OnChange::Restart {
@@ -629,7 +730,6 @@ impl Fields<'_> {
             }
         }
         self.label_hint = None;
-        let _ = content;
     }
 
     fn text_content(&mut self, ui: &mut egui::Ui, text: &TextContent) {
@@ -743,14 +843,18 @@ impl Fields<'_> {
             .cloned()
             .unwrap_or(Value::Null);
         if let Some(name) = path.strip_prefix("content.params.") {
-            // A script param: reset removes the stored value.
+            // A script or filter param: reset removes the stored value.
+            let whose = match &self.layer.content {
+                Content::Script(_) => "the script's default",
+                _ => "the default",
+            };
             if self.keys(path).is_some() {
                 // Keyed: reset keys the default at the playhead.
                 let differs = *self.get(path) != default;
                 if ui
                     .add_enabled(differs, egui::Button::new("reset").small())
                     .on_hover_text(format!(
-                        "Key the script's default at the playhead, {}",
+                        "Key {whose} at the playhead, {}",
                         show_default(&default)
                     ))
                     .clicked()
@@ -761,14 +865,12 @@ impl Fields<'_> {
             }
             let stored = match &self.layer.content {
                 Content::Script(s) => s.params.contains_key(name),
+                Content::Filter(f) => f.params.contains_key(name),
                 _ => false,
             };
             if ui
                 .add_enabled(stored, egui::Button::new("reset").small())
-                .on_hover_text(format!(
-                    "Back to the script's default, {}",
-                    show_default(&default)
-                ))
+                .on_hover_text(format!("Back to {whose}, {}", show_default(&default)))
                 .clicked()
             {
                 self.edits.push(Edit::Set(path.into(), Value::Null));

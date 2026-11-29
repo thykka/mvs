@@ -17,8 +17,8 @@ use mvs_audio::output::{AudioOutput, Recovery, WATCHDOG_INTERVAL};
 use mvs_core::media_path;
 use mvs_core::modulation::{AudioFeatures, NoAudio, Reading};
 use mvs_core::project::{
-    AudioRef, Command, Content, Document, Fit, ImageContent, Layer, LayerId, Project,
-    ScriptContent, TextContent, VideoContent, file,
+    AudioRef, Command, Content, Document, FilterContent, FilterScope, Fit, ImageContent, Layer,
+    LayerId, Project, ScriptContent, TextContent, VideoContent, file,
 };
 use mvs_core::time::Timing;
 use mvs_core::time::{frame_at, frame_count, frame_time};
@@ -32,8 +32,9 @@ use crate::file_dialog::{FileDialogs, Mode};
 use crate::images::ImageCache;
 use crate::inspector::{Edit, Inspected, Inspector, TimeContext, new_seed};
 use crate::layer_list::{
-    LayerList, ListAction, MediaState, Move, duplicate_name, insert_index, layer_error,
-    media_layer_name, move_target, native_scale, selection_after,
+    LayerList, ListAction, MediaState, Move, chain_at, chain_move_target, chain_moves,
+    duplicate_name, insert_index, layer_error, media_layer_name, move_target, native_scale,
+    selection_after,
 };
 use crate::media::{FontFiles, Media, ScriptFiles};
 use crate::position::{bar_beat, beat_step, timecode};
@@ -841,6 +842,10 @@ impl App {
                 (Key::PageUp, Move::Top),
                 (Key::PageDown, Move::Bottom),
             ] {
+                // With Shift, the layer's chain moves along.
+                if pressed(cmd_shift, key) {
+                    self.move_selected_chain(step);
+                }
                 if pressed(Modifiers::COMMAND, key) {
                     self.move_selected(step);
                 }
@@ -906,6 +911,29 @@ impl App {
                     Content::Text(TextContent::default()),
                 ));
             }
+            ListAction::AddFilter(filter) => {
+                let Some(def) = mvs_render::filter::find(&filter) else {
+                    return;
+                };
+                // Over the selected layer, or over everything when nothing
+                // is selected (`features/filter-layers.md` → UI).
+                let scope = if self.selected.is_some() {
+                    FilterScope::Layer
+                } else {
+                    FilterScope::Below
+                };
+                let id = self.doc.alloc_layer_id();
+                self.add_layer(Layer::new(
+                    id,
+                    &def.name,
+                    1,
+                    Content::Filter(FilterContent {
+                        filter,
+                        scope,
+                        ..FilterContent::default()
+                    }),
+                ));
+            }
             ListAction::Select(id) => self.selected = Some(id),
             ListAction::SetEnabled(id, on) => self.apply_layers(set(id, "enabled", on.into())),
             ListAction::Rename(id, name) => {
@@ -934,6 +962,40 @@ impl App {
                 self.selected = Some(id);
                 self.apply_layers(Command::MoveLayer { id, to_index });
             }
+            ListAction::MoveChain(id, to) => {
+                self.selected = Some(id);
+                self.move_chain(id, |_, _| Some(to));
+            }
+        }
+    }
+
+    /// Moves layer `id` with its chain ([`chain_at`]) to the start index
+    /// `target` gives for the layer count and the chain, as one undo step.
+    fn move_chain(
+        &mut self,
+        id: LayerId,
+        target: impl FnOnce(usize, &std::ops::RangeInclusive<usize>) -> Option<usize>,
+    ) {
+        let project = self.doc.project();
+        let Some(from) = project.layer_index(id) else {
+            return;
+        };
+        let chain = chain_at(&project.layers, from);
+        let Some(to) = target(project.layers.len(), &chain) else {
+            return;
+        };
+        let moves = chain_moves(&self.layer_ids(), &chain, to)
+            .into_iter()
+            .map(|(id, to_index)| Command::MoveLayer { id, to_index })
+            .collect();
+        self.apply_layers(Command::Batch(moves));
+    }
+
+    /// Ctrl+Shift+↑/↓ and Ctrl+Shift+PgUp/PgDn: moves the selected layer
+    /// with its chain.
+    fn move_selected_chain(&mut self, step: Move) {
+        if let Some(id) = self.selected {
+            self.move_chain(id, |len, chain| chain_move_target(len, chain, step));
         }
     }
 

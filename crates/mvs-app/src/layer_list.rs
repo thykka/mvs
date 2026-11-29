@@ -1,15 +1,16 @@
 //! The layer list (`features/layer-list-inspector.md` → Layer list): rows,
 //! the Add… menu, and the pure helpers behind them (row order, insert and
-//! move targets, the selection after a change, duplicate names, the
-//! native-size scale).
+//! move targets, chain moves, the selection after a change, duplicate
+//! names, the native-size scale).
 //!
 //! The panel only reports what the user did as [`ListAction`]s; the app turns
 //! them into commands.
 
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 
 use eframe::egui;
-use mvs_core::project::{Content, FontRef, Layer, LayerId, Project};
+use mvs_core::project::{Content, FilterScope, FontRef, Layer, LayerId, Project};
 
 use crate::families::Families;
 use crate::images::ImageCache;
@@ -53,6 +54,68 @@ pub fn move_target(len: usize, from: usize, step: Move) -> Option<usize> {
         Move::Bottom => 0,
     };
     (to != from).then_some(to)
+}
+
+/// Whether a layer is a `"layer"` filter: it consumes the layer below it.
+pub fn is_layer_filter(layer: &Layer) -> bool {
+    matches!(&layer.content, Content::Filter(f) if f.scope == FilterScope::Layer)
+}
+
+/// The layers a chain move (Shift-drag, Ctrl+Shift+arrows) takes from the
+/// layer at array index `index`: it and the contiguous run of `"layer"`
+/// filters directly above it (`features/filter-layers.md` → UI). On a
+/// filter, that's it and the filters above it in its chain.
+pub fn chain_at(layers: &[Layer], index: usize) -> RangeInclusive<usize> {
+    let above = layers[index + 1..]
+        .iter()
+        .take_while(|l| is_layer_filter(l))
+        .count();
+    index..=index + above
+}
+
+/// The array index a chain of `len` layers starts at after a step, or
+/// `None` when it can't move that way. Up and down pass one layer.
+pub fn chain_move_target(len: usize, chain: &RangeInclusive<usize>, step: Move) -> Option<usize> {
+    let (start, end) = (*chain.start(), *chain.end());
+    let to = match step {
+        Move::Up => (end + 1 < len).then_some(start + 1)?,
+        Move::Down => start.checked_sub(1)?,
+        Move::Top => len - (end - start + 1),
+        Move::Bottom => 0,
+    };
+    (to != start).then_some(to)
+}
+
+/// Where a dragged chain starts when its bottom layer is dropped at array
+/// index `to` (where a single layer would land), or `None` for no move.
+/// Dropped upward, its top lands there; downward, its bottom.
+pub fn chain_drop_start(len: usize, chain: &RangeInclusive<usize>, to: usize) -> Option<usize> {
+    let (start, end) = (*chain.start(), *chain.end());
+    let count = end - start + 1;
+    let to = if to > start {
+        to.saturating_sub(count - 1).max(start)
+    } else {
+        to
+    };
+    let to = to.min(len - count);
+    (to != start).then_some(to)
+}
+
+/// The `MoveLayer`s (id, to index) that move the chain to start at array
+/// index `to`, keeping its order. Applied in order, as one `Batch`.
+pub fn chain_moves(
+    ids: &[LayerId],
+    chain: &RangeInclusive<usize>,
+    to: usize,
+) -> Vec<(LayerId, usize)> {
+    let start = *chain.start();
+    let moves = chain.clone().map(|i| (ids[i], to + i - start));
+    if to > start {
+        // Upward, top first, so each lands above the layers still to move.
+        moves.rev().collect()
+    } else {
+        moves.collect()
+    }
 }
 
 /// The selection after the layers change from `old` to `new` (bottom to
@@ -149,14 +212,34 @@ pub fn layer_error(layer: &Layer, media: MediaState) -> Option<String> {
     }
 }
 
-fn type_label(content: &Content) -> &'static str {
+/// The row's type label: the content type, or a filter's name in lower
+/// case, such as `blur`.
+fn type_label(content: &Content) -> String {
     match content {
-        Content::Image(_) => "image",
-        Content::Text(_) => "text",
-        Content::Script(_) => "script",
-        Content::Video(_) => "video",
-        Content::Filter(_) => "filter",
+        Content::Image(_) => "image".into(),
+        Content::Text(_) => "text".into(),
+        Content::Script(_) => "script".into(),
+        Content::Video(_) => "video".into(),
+        Content::Filter(f) => mvs_render::filter::find(&f.filter)
+            .map_or_else(|| "filter".into(), |d| d.name.to_lowercase()),
     }
+}
+
+/// A small ↳, painted: egui's built-in fonts lack the glyph.
+fn chain_marker(ui: &mut egui::Ui) -> egui::Response {
+    let size = egui::vec2(10.0, ui.spacing().interact_size.y);
+    let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let stroke = egui::Stroke::new(1.2, ui.visuals().weak_text_color());
+    let c = rect.center();
+    let (left, top) = (rect.left() + 1.5, c.y - 5.0);
+    let corner = egui::pos2(left, c.y + 2.0);
+    let tip = egui::pos2(rect.right() - 1.0, corner.y);
+    let painter = ui.painter();
+    painter.line_segment([egui::pos2(left, top), corner], stroke);
+    painter.line_segment([corner, tip], stroke);
+    painter.line_segment([tip, tip + egui::vec2(-3.0, -3.0)], stroke);
+    painter.line_segment([tip, tip + egui::vec2(-3.0, 3.0)], stroke);
+    resp
 }
 
 /// Something the user did in the list.
@@ -166,6 +249,8 @@ pub enum ListAction {
     AddVideo,
     AddText,
     AddScript,
+    /// A built-in filter, by id.
+    AddFilter(String),
     Select(LayerId),
     SetEnabled(LayerId, bool),
     Rename(LayerId, String),
@@ -173,6 +258,8 @@ pub enum ListAction {
     Duplicate(LayerId),
     /// To this array index.
     MoveTo(LayerId, usize),
+    /// Moves the layer's chain ([`chain_at`]) to start at this array index.
+    MoveChain(LayerId, usize),
 }
 
 /// The list's own UI state.
@@ -247,6 +334,21 @@ impl LayerList {
             {
                 actions.push(ListAction::AddScript);
             }
+            ui.menu_button("Filter", |ui| {
+                for def in mvs_render::filter::builtins() {
+                    if ui
+                        .button(&def.name)
+                        .on_hover_text(
+                            "Filter the selected layer, or everything below when \
+                             nothing is selected",
+                        )
+                        .clicked()
+                    {
+                        actions.push(ListAction::AddFilter(def.id.clone()));
+                        ui.close();
+                    }
+                }
+            });
         })
         .response
         .on_hover_text("Add a layer above the selected layer");
@@ -362,12 +464,19 @@ impl LayerList {
                     )
                     .on_hover_text("Making the proxy the preview scrubs with");
                 }
-                ui.label(
-                    egui::RichText::new(type_label(&layer.content))
-                        .small()
-                        .color(ui.visuals().weak_text_color()),
+                // Not selectable, so a drag that starts on it moves the row.
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(type_label(&layer.content))
+                            .small()
+                            .color(ui.visuals().weak_text_color()),
+                    )
+                    .selectable(false),
                 );
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    if is_layer_filter(layer) {
+                        chain_marker(ui).on_hover_text("Filters the layer below");
+                    }
                     self.name(ui, layer, actions);
                 });
             });
@@ -424,7 +533,16 @@ impl LayerList {
             .position(|r| pointer.y < r.bottom())
             .unwrap_or(len - 1);
         let to = row_to_index(len, row);
-        if to != from {
+        // Shift-drag moves the layer with its chain.
+        let chain = ui
+            .input(|i| i.modifiers.shift)
+            .then(|| chain_at(&project.layers, from))
+            .filter(|c| c.start() != c.end());
+        let moves = match &chain {
+            Some(c) => chain_drop_start(len, c, to).is_some(),
+            None => to != from,
+        };
+        if moves {
             let r = row_rects[row];
             // Moving up lands above the hovered row; moving down, below it.
             let y = if to > from { r.top() } else { r.bottom() };
@@ -433,10 +551,28 @@ impl LayerList {
                 y,
                 egui::Stroke::new(2.0, ui.visuals().selection.stroke.color),
             );
+            if let Some(c) = &chain {
+                // Mark the rows that move along.
+                for index in c.clone() {
+                    let r = row_rects[index_to_row(len, index)];
+                    ui.painter().rect_stroke(
+                        r.shrink(1.0),
+                        2.0,
+                        egui::Stroke::new(1.0, ui.visuals().selection.stroke.color),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+            }
         }
         if ui.input(|i| i.pointer.any_released()) {
-            if to != from {
-                actions.push(ListAction::MoveTo(id, to));
+            match &chain {
+                Some(c) => {
+                    if let Some(start) = chain_drop_start(len, c, to) {
+                        actions.push(ListAction::MoveChain(id, start));
+                    }
+                }
+                None if to != from => actions.push(ListAction::MoveTo(id, to)),
+                None => {}
             }
             self.dragging = None;
         }
@@ -495,6 +631,97 @@ mod tests {
         assert_eq!(move_target(4, 3, Move::Top), None);
         assert_eq!(move_target(4, 2, Move::Bottom), Some(0));
         assert_eq!(move_target(1, 0, Move::Top), None);
+    }
+
+    fn layer(content: Content) -> Layer {
+        Layer::new(LayerId(0), "x", 1, content)
+    }
+
+    fn filter(scope: FilterScope) -> Content {
+        Content::Filter(mvs_core::project::FilterContent {
+            filter: "blur".into(),
+            scope,
+            ..Default::default()
+        })
+    }
+
+    /// Bottom to top: image, two `"layer"` filters, a `"below"` filter, a
+    /// `"layer"` filter, an image.
+    fn stack() -> Vec<Layer> {
+        let image = || Content::Image(ImageContent::default());
+        [
+            image(),
+            filter(FilterScope::Layer),
+            filter(FilterScope::Layer),
+            filter(FilterScope::Below),
+            filter(FilterScope::Layer),
+            image(),
+        ]
+        .into_iter()
+        .map(layer)
+        .collect()
+    }
+
+    #[test]
+    fn chains_take_the_layer_filters_directly_above() {
+        let s = stack();
+        assert_eq!(chain_at(&s, 0), 0..=2);
+        // On a filter: it and the filters above it in the chain.
+        assert_eq!(chain_at(&s, 1), 1..=2);
+        assert_eq!(chain_at(&s, 2), 2..=2);
+        // A "below" filter with a "layer" filter above it.
+        assert_eq!(chain_at(&s, 3), 3..=4);
+        assert_eq!(chain_at(&s, 5), 5..=5);
+    }
+
+    /// Applies `MoveLayer`s as the command does.
+    fn apply(ids: &mut Vec<LayerId>, moves: &[(LayerId, usize)]) {
+        for &(id, to) in moves {
+            let from = ids.iter().position(|&i| i == id).unwrap();
+            let l = ids.remove(from);
+            ids.insert(to, l);
+        }
+    }
+
+    #[test]
+    fn chain_moves_keep_the_chain_together_and_in_order() {
+        let ids = ids(&[1, 2, 3, 4, 5, 6]);
+        let chain = 1..=3;
+        let moved = |to| {
+            let mut v = ids.clone();
+            apply(&mut v, &chain_moves(&ids, &chain, to));
+            v.into_iter().map(|i| i.0).collect::<Vec<_>>()
+        };
+        assert_eq!(moved(0), [2, 3, 4, 1, 5, 6]);
+        assert_eq!(moved(2), [1, 5, 2, 3, 4, 6]);
+        assert_eq!(moved(3), [1, 5, 6, 2, 3, 4]);
+        assert_eq!(moved(1), [1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn chain_move_targets() {
+        let chain = 1..=3;
+        assert_eq!(chain_move_target(6, &chain, Move::Up), Some(2));
+        assert_eq!(chain_move_target(6, &chain, Move::Down), Some(0));
+        assert_eq!(chain_move_target(6, &chain, Move::Top), Some(3));
+        assert_eq!(chain_move_target(6, &chain, Move::Bottom), Some(0));
+        assert_eq!(chain_move_target(4, &chain, Move::Up), None);
+        assert_eq!(chain_move_target(4, &chain, Move::Top), None);
+        assert_eq!(chain_move_target(6, &(0..=1), Move::Down), None);
+        assert_eq!(chain_move_target(6, &(0..=1), Move::Bottom), None);
+    }
+
+    #[test]
+    fn chain_drops() {
+        let chain = 1..=3;
+        // Dropped on the top row: the chain's top lands there.
+        assert_eq!(chain_drop_start(6, &chain, 5), Some(3));
+        assert_eq!(chain_drop_start(6, &chain, 4), Some(2));
+        // Dropped on its own rows: no move.
+        assert_eq!(chain_drop_start(6, &chain, 2), None);
+        assert_eq!(chain_drop_start(6, &chain, 3), None);
+        // Downward: its bottom lands there.
+        assert_eq!(chain_drop_start(6, &chain, 0), Some(0));
     }
 
     #[test]

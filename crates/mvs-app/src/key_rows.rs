@@ -9,7 +9,7 @@ use eframe::egui::Color32;
 use mvs_core::color;
 use mvs_core::modulation::keyframes::{self, Key, KeyValue, Kind, key_frame, modulator_field};
 use mvs_core::modulation::rate::Clock;
-use mvs_core::project::{Layer, LayerId, Project};
+use mvs_core::project::{Content, Layer, LayerId, Project};
 
 /// Amber: keys, in the inspector's key button and the strip's diamonds.
 pub const KEY_AMBER: Color32 = Color32::from_rgb(240, 170, 40);
@@ -75,25 +75,30 @@ const LABELS: &[(&str, &str)] = &[
 ];
 
 /// Where a path sorts: its parameter in the inspector's order (script
-/// params after the listed ones, by name), then the parameter itself before
-/// its modulator's amount and rate.
-fn order(path: &str) -> (usize, &str, u8) {
+/// params after the listed ones, by name; a filter's in its manifest's
+/// order), then the parameter itself before its modulator's amount and rate.
+fn order<'a>(layer: &Layer, path: &'a str) -> (usize, &'a str, u8) {
     let (param, field) = match modulator_field(path) {
         Some((param, "amount")) => (param, 1),
         Some((param, _)) => (param, 2),
         None => (path, 0),
     };
+    let declared = match (&layer.content, param.strip_prefix("content.params.")) {
+        (Content::Filter(f), Some(name)) => mvs_render::filter::find(&f.filter)
+            .and_then(|d| d.params.iter().position(|p| p.name == name)),
+        _ => None,
+    };
     let rank = LABELS
         .iter()
         .position(|(p, _)| *p == param)
-        .unwrap_or(LABELS.len());
+        .unwrap_or(LABELS.len() + declared.unwrap_or(0));
     (rank, param, field)
 }
 
 /// A layer's keyed paths in row order.
 pub fn paths(layer: &Layer) -> Vec<String> {
     let mut paths: Vec<&String> = layer.keyframes.keys().collect();
-    paths.sort_by(|a, b| order(a).cmp(&order(b)));
+    paths.sort_by(|a, b| order(layer, a).cmp(&order(layer, b)));
     paths.into_iter().cloned().collect()
 }
 
@@ -298,6 +303,34 @@ mod tests {
                 Row::Layer(0),
                 Row::Path(0, "compositing.opacity".into()),
                 Row::Path(0, "content.color".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn filter_params_follow_their_manifest() {
+        let mut l = Layer::new(
+            LayerId(1),
+            "k",
+            1,
+            Content::Filter(mvs_core::project::FilterContent {
+                filter: "kaleidoscope".into(),
+                ..Default::default()
+            }),
+        );
+        for path in [
+            "content.params.zoom",
+            "compositing.opacity",
+            "content.params.angle",
+        ] {
+            l.keyframes.insert(path.into(), vec![]);
+        }
+        assert_eq!(
+            paths(&l),
+            [
+                "compositing.opacity",
+                "content.params.angle",
+                "content.params.zoom"
             ]
         );
     }
