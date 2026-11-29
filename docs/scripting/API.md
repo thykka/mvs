@@ -195,6 +195,7 @@ The default mode. Shapes are anti-aliased at the buffer's resolution, and are dr
 | `pget(x, y, [alpha])` | Read a pixel: `0xrrggbb`, or with `alpha` true, the color as `rgb()` returns it, so `pset(x, y, pget(x, y, true))` copies alpha too. In palette mode, the index. |
 | `peek(i)` / `poke(i, v)` | Read or write buffer element `i`, counted row by row from the top-left pixel (0-based, `0 … W*H−1`), whatever `meta.origin` is. Values are packed `0xAARRGGBB`, or palette indices in palette mode, so `poke(i, peek(i))` changes nothing. `poke` wraps its value modulo 2^32 (256 in palette mode). |
 | `pal(i, col)` / `pal()` | Palette mode: set entry `i`, or reset the whole palette |
+| `w, h = text_line(str, x, y, [size], [col], [opts])` | Text in the built-in line font, drawn with lines, so it scales smoothly to any `size` (the letter height in pixels, default 8; fractions work). Capitals only: lowercase draws as capitals. Legible from size 4. `\n` breaks lines. `opts` sets `spacing` (between letters, default `size / 8`, at least 1), `line_spacing` (between lines, default `size / 2`, at least 2) and `wrap` (a width in pixels; letters past it start a new line; off by default, for scrollers). Returns the box drawn. |
 
 ### How shared calls behave in pixel mode
 
