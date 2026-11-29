@@ -303,6 +303,7 @@ const SHARED: &[&str] = &[
     "polyfill",
     "text",
     "text_line",
+    "font_line",
     "image",
     "stroke",
     "blend",

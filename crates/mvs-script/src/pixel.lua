@@ -18,7 +18,7 @@ local ffi, V, raise, argb, ptext, pimage, reset_palette, line_font = ...
 local cast, fill = ffi.cast, ffi.fill
 local floor, sqrt, abs = math.floor, math.sqrt, math.abs
 local type, tostring, format = type, tostring, string.format
-local byte, lower, char = string.byte, string.lower, string.char
+local byte, lower, sub = string.byte, string.lower, string.sub
 local INF = math.huge
 local TAG = 4294967296 -- 2^32: rgb() and hsv() mark alpha-carrying colors with it
 local OPAQUE = 4278190080 -- 0xff000000
@@ -32,6 +32,8 @@ local wrap = false
 local palette = false
 local ox, oy = 0, 0
 local cur = 0 -- the current color: packed 0xAARRGGBB, or an index
+-- text_line()'s glyphs and their widths: the bundled set, or font_line()'s.
+local lf_glyphs, lf_widths, bundled_widths = line_font, nil, nil
 
 local function begin(ptr, w, h, pal, wraps, x, y)
   pixel = false
@@ -47,6 +49,7 @@ local function begin(ptr, w, h, pal, wraps, x, y)
   wrap = wraps
   ox, oy = x, y
   cur = pal and 15 or 4294967295
+  lf_glyphs, lf_widths = line_font, bundled_widths
   pixel = true
 end
 
@@ -681,21 +684,95 @@ function api.image(img, x, y, w, h)
   return pimage(img, floor(x) + ox, floor(y) + oy, w, h)
 end
 
--- text_line(): the line font (line_font.lua), drawn with lines, so it
--- scales smoothly to any size. Each glyph's width (the rightmost x of its
--- points, in cells) is worked out once here.
+-- text_line(): the line font (line_font.lua, or a set font_line() gave),
+-- drawn with lines, so it scales smoothly to any size. Glyphs are keyed by
+-- one character (a UTF-8 sequence); each glyph's width, the rightmost x of
+-- its points in cells, is worked out when the set is.
 local MAX_TEXT_BYTES = 100000
-local glyph_width = {}
-for ch, glyph in pairs(line_font) do
-  local w = 0
-  for _, pts in ipairs(glyph) do
-    for p = 1, #pts, 2 do
-      if pts[p] > w then
-        w = pts[p]
+local MAX_GLYPHS = 4096
+
+-- The byte length of the UTF-8 sequence starting with byte `b` (a stray
+-- continuation byte counts as one).
+local function seq_len(b)
+  if b < 192 then
+    return 1
+  elseif b < 224 then
+    return 2
+  elseif b < 240 then
+    return 3
+  end
+  return 4
+end
+
+local function widths_of(glyphs)
+  local widths = {}
+  for ch, glyph in pairs(glyphs) do
+    local w = 0
+    for _, pts in ipairs(glyph) do
+      for p = 1, #pts, 2 do
+        if pts[p] > w then
+          w = pts[p]
+        end
       end
     end
+    widths[ch] = w
   end
-  glyph_width[ch] = w
+  return widths
+end
+bundled_widths = widths_of(line_font)
+
+-- font_line(glyphs): a checked copy of a glyph set, so changing the table
+-- later changes nothing.
+local function glyph_set(t)
+  local copy, count = {}, 0
+  for k, glyph in pairs(t) do
+    if type(k) == "number" then
+      k = tostring(k)
+    end
+    if type(k) ~= "string" or #k == 0 or #k ~= seq_len(byte(k, 1)) then
+      raise(format("font_line(): glyph keys must be single characters, got %s", tostring(k)))
+    end
+    if type(glyph) ~= "table" then
+      raise(format("font_line(): glyph %q must be a list of lines, got a %s", k, type(glyph)))
+    end
+    local g = {}
+    for i = 1, #glyph do
+      local pts = glyph[i]
+      if type(pts) ~= "table" or #pts == 0 or #pts % 2 ~= 0 then
+        raise(format("font_line(): glyph %q, line %d must be a list of x, y pairs", k, i))
+      end
+      local line = {}
+      for j = 1, #pts do
+        local v = pts[j]
+        if type(v) ~= "number" or not finite(v) then
+          raise(format("font_line(): glyph %q, line %d has a bad coordinate: %s", k, i, tostring(v)))
+        end
+        line[j] = v
+      end
+      g[i] = line
+    end
+    count = count + 1
+    if count > MAX_GLYPHS then
+      raise(format("font_line(): at most %d glyphs", MAX_GLYPHS))
+    end
+    copy[k] = g
+  end
+  return copy
+end
+
+function api.font_line(t)
+  if not pixel then
+    return V.font_line(t)
+  end
+  if t == nil then
+    lf_glyphs, lf_widths = line_font, bundled_widths
+    return
+  end
+  if type(t) ~= "table" then
+    raise(format("bad argument #1 to 'font_line' (table or nil expected, got %s)", type(t)))
+  end
+  lf_glyphs = glyph_set(t)
+  lf_widths = widths_of(lf_glyphs)
 end
 
 local function opt_num(opts, key)
@@ -758,19 +835,28 @@ function api.text_line(s, x, y, size, c, opts)
   if leading == nil then
     leading = size / 2 > 2 and size / 2 or 2
   end
+  local glyphs, widths = lf_glyphs, lf_widths
   local pitch = size + 1 + leading
   local gap = size / 2 -- a character without a glyph
   local bx, by = x + ox, y + oy -- the text's top-left in buffer pixels
   local px, line = 0, 0 -- the pen, from the top-left
   local w = 0
-  for i = 1, #s do
+  local i, n = 1, #s
+  while i <= n do
     local b = byte(s, i)
+    local len = seq_len(b)
+    local ch = sub(s, i, i + len - 1)
+    i = i + len
     if b == 10 then
       px, line = 0, line + 1
-    elseif b < 128 or b >= 192 then -- skip UTF-8 continuation bytes
-      local ch = b < 128 and lower(char(b)) or nil
-      local glyph = ch and line_font[ch]
-      local advance = glyph and size * glyph_width[ch] + 1 or gap
+    else
+      -- The character, else its lowercase (the bundled set has only that).
+      local glyph = glyphs[ch]
+      if glyph == nil then
+        ch = lower(ch)
+        glyph = glyphs[ch]
+      end
+      local advance = glyph and size * widths[ch] + 1 or gap
       if wrap_at and px > 0 and px + advance > wrap_at then
         px, line = 0, line + 1
       end

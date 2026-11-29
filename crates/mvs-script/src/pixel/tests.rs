@@ -692,3 +692,81 @@ fn text_line_errors() {
         "{e:?}"
     );
 }
+
+#[test]
+fn font_line_sets_and_resets_the_glyphs() {
+    // A set with one wide glyph, an uppercase-only one and a UTF-8 one.
+    let set = "local set = { a = {{0, 0, 2, 1}}, B = {{0, 0, 0, 1}}, ['○'] = {{0, 0, 1, 1}}, [7] = {{0, 0, 3, 0}} }";
+    let mut s = Script::new(1, Options::default());
+    let source = format!(
+        "meta = {{ mode = 'pixel', resolution = {{64, 32}} }}
+         {set}
+         function draw()
+           print(text_line('a', 0, 0, 4))
+           font_line(set)
+           set.a = {{{{0, 0, 9, 0}}}} -- changing the table later changes nothing
+           print(text_line('a', 0, 0, 4), text_line('A', 0, 0, 4), text_line('b', 0, 0, 4))
+           print(text_line('B', 0, 0, 4), text_line('○', 0, 0, 4), text_line('7', 0, 0, 4))
+           font_line(nil)
+           print(text_line('a', 0, 0, 4))
+           font_line(set)
+           font_line()
+           print(text_line('a', 0, 0, 4))
+           if frame == 0 then font_line(set) end
+         end"
+    );
+    s.load("t.lua", &source).unwrap();
+    s.draw(&inputs(0, [64, 32])).unwrap();
+    let log = s.take_log();
+    let bundled = numbers(&log[0])[0];
+    // 2 cells wide at size 4: 9 pixels. "A" falls back to "a"; "b" has no
+    // glyph (only "B"), so it's a gap of half the size.
+    assert_eq!(numbers(&log[1]), [9.0, 9.0, 2.0, 5.0]);
+    assert_eq!(
+        numbers(&log[2]),
+        [1.0, 5.0, 13.0, 5.0],
+        "B, ○ and the number key"
+    );
+    assert_eq!(numbers(&log[3])[0], bundled, "nil resets");
+    assert_eq!(numbers(&log[4])[0], bundled, "no argument resets");
+    // Each draw() starts with the bundled glyphs.
+    s.draw(&inputs(1, [64, 32])).unwrap();
+    assert_eq!(numbers(&s.take_log()[0])[0], bundled);
+}
+
+#[test]
+fn font_line_errors() {
+    for (body, want) in [
+        ("font_line(5)", "table or nil expected, got number"),
+        (
+            "font_line({ab = {{0, 0}}})",
+            "glyph keys must be single characters, got ab",
+        ),
+        (
+            "font_line({[1.5] = {{0, 0}}})",
+            "single characters, got 1.5",
+        ),
+        ("font_line({a = 1})", "glyph \"a\" must be a list of lines"),
+        (
+            "font_line({a = {{0}}})",
+            "glyph \"a\", line 1 must be a list of x, y pairs",
+        ),
+        (
+            "font_line({a = {{0, 0}, {}}})",
+            "line 2 must be a list of x, y pairs",
+        ),
+        ("font_line({a = {{0, 0/0}}})", "bad coordinate: nan"),
+        ("font_line({a = {{0, 'x'}}})", "bad coordinate: x"),
+    ] {
+        let e = error("", body);
+        assert!(e.contains(want), "{body}: {e}");
+    }
+    let mut v = Script::new(1, Options::default());
+    v.load("v.lua", "function draw() font_line() end").unwrap();
+    let e = v.draw(&inputs(0, [W, H])).unwrap_err();
+    assert!(
+        e.message
+            .contains("font_line() sets text_line()'s glyphs, so it only works in pixel mode"),
+        "{e:?}"
+    );
+}
