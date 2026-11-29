@@ -20,7 +20,7 @@ use mvs_core::modulation::{AudioFeatures, ModulationState, Reading};
 use mvs_core::project::{Content, Layer, LayerId, Project, SeekChoice};
 use mvs_core::time::{frame_count, frame_time};
 use mvs_script::Options;
-use mvs_script::decl::{Info, ParamDecl, ParamKind, ParamValue, SeekMode, resolve};
+use mvs_script::decl::{Info, OnChange, ParamDecl, ParamKind, ParamValue, SeekMode, resolve};
 use mvs_script::draw::DrawList;
 use mvs_script::script::{FrameInputs, ScriptError, TempoInputs};
 use mvs_script::worker::{Job, Outcome, PREVIEW_WATCHDOG, Reply, Worker};
@@ -112,6 +112,13 @@ struct ScriptLayer {
     drawn: Option<Drawn>,
     /// Changes on every fresh start (see [`DrawId::epoch`]).
     epoch: u64,
+    /// The inputs `drawn` was drawn with: a draw at the same frame with
+    /// other inputs is a redraw (`features/script-runtime.md` → Live edits
+    /// while paused).
+    drawn_with: Option<FrameInputs>,
+    /// The stored values of the `on_change = "restart"` params, as last
+    /// seen: an edit of one starts the layer over.
+    restart_values: Option<BTreeMap<String, ParamValue>>,
     /// State changed since `drawn`.
     dirty: bool,
 }
@@ -130,6 +137,8 @@ impl ScriptLayer {
             resim: None,
             drawn: None,
             epoch: 0,
+            drawn_with: None,
+            restart_values: None,
             dirty: true,
         }
     }
@@ -175,6 +184,9 @@ pub struct ScriptLayers {
     version: u64,
     /// The source of epochs and draw serials.
     serial: u64,
+    /// The preview is playing: a restart param's edit is then always a
+    /// reset, so playback never waits for a resimulation.
+    playing: bool,
 }
 
 impl Default for ScriptLayers {
@@ -196,7 +208,13 @@ impl ScriptLayers {
             options,
             version: 0,
             serial: 0,
+            playing: false,
         }
+    }
+
+    /// Whether the preview is playing (see [`ScriptLayers::playing`]).
+    pub fn set_playing(&mut self, playing: bool) {
+        self.playing = playing;
     }
 
     /// Changes whenever a frame's script content may have.
@@ -403,6 +421,45 @@ impl ScriptLayers {
             s.dirty = true;
             self.version += 1;
         }
+        self.restart_on_edits(project);
+    }
+
+    /// Starts a layer over when the stored value of one of its
+    /// `on_change = "restart"` params changed: following its seek mode
+    /// while paused, and as a reset while playing. Keyframes and modulation
+    /// don't count, and neither does a param a new version just declared.
+    fn restart_on_edits(&mut self, project: &Project) {
+        for layer in &project.layers {
+            let Content::Script(content) = &layer.content else {
+                continue;
+            };
+            let Some(s) = self.layers.get_mut(&layer.id) else {
+                continue;
+            };
+            let Some(info) = &s.view.info else {
+                continue;
+            };
+            let values: BTreeMap<String, ParamValue> = info
+                .params
+                .iter()
+                .filter(|d| d.on_change == OnChange::Restart)
+                .map(|d| (d.name.clone(), d.value_for(content.params.get(&d.name))))
+                .collect();
+            let edited = s.restart_values.as_ref().is_some_and(|before| {
+                values
+                    .iter()
+                    .any(|(name, v)| before.get(name).is_some_and(|b| b != v))
+            });
+            s.restart_values = Some(values);
+            if edited {
+                s.last = None;
+                s.resim = None;
+                s.view.resimulating = None;
+                s.start_as = self.playing.then_some(SeekMode::Reset);
+                s.dirty = true;
+                self.version += 1;
+            }
+        }
     }
 
     /// Advances every visible script layer to frame `n`, following the seek
@@ -514,17 +571,24 @@ impl ScriptLayers {
             let visible =
                 keyframes::enabled_at(layer, project, n) && layer.timing.is_visible(t, scene.end);
             let current = s.last == Some(n) && s.resim.is_none();
-            let stale = s.dirty || s.drawn.as_ref().is_none_or(|d| d.id.frame != n);
-            if !(s.runnable() && visible && current && stale) {
+            if !(s.runnable() && visible && current) {
                 continue;
             }
             let i = inputs(scene, layer, s.view.info.as_ref(), modulation, n);
+            let stale = s.dirty
+                || s.drawn.as_ref().is_none_or(|d| d.id.frame != n)
+                || s.drawn_with
+                    .as_ref()
+                    .is_none_or(|w| !same_draw_inputs(w, &i));
+            if !stale {
+                continue;
+            }
             if let Some(w) = &mut s.worker {
-                w.submit(Job::Draw(Box::new(i)));
-                drawing.push(layer.id);
+                w.submit(Job::Draw(Box::new(i.clone())));
+                drawing.push((layer.id, i));
             }
         }
-        for id in drawing {
+        for (id, i) in drawing {
             let s = self.layers.get_mut(&id).expect("just drawn");
             let reply = s.worker.as_mut().map(|w| w.wait(self.watchdog));
             match reply {
@@ -542,6 +606,7 @@ impl ScriptLayers {
                                 list: Arc::new(list),
                                 id,
                             });
+                            s.drawn_with = Some(i);
                         }
                         Ok(_) => {}
                         Err(e) => s.view.error = Some(e),
@@ -554,6 +619,27 @@ impl ScriptLayers {
             s.dirty = false;
         }
     }
+}
+
+/// Whether a draw with `b` would see what the draw with `a` saw: the same
+/// frame, params, tempo and audio.
+fn same_draw_inputs(a: &FrameInputs, b: &FrameInputs) -> bool {
+    fn same<T>(a: &Option<Arc<T>>, b: &Option<Arc<T>>) -> bool {
+        match (a, b) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        }
+    }
+    a.n == b.n
+        && a.frame == b.frame
+        && a.t == b.t
+        && a.fps == b.fps
+        && a.size == b.size
+        && a.params == b.params
+        && a.tempo == b.tempo
+        && same(&a.audio.track, &b.audio.track)
+        && same(&a.audio.decoded, &b.audio.decoded)
 }
 
 /// Marks a layer hung and abandons its worker.

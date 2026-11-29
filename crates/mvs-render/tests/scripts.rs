@@ -370,3 +370,151 @@ fn a_missing_file_is_a_problem() {
     let problems = rig.scripts.problems(&rig.project);
     assert_eq!(problems, ["layer \"s\": the script file couldn't be read"]);
 }
+
+// Live edits while paused (`features/script-runtime.md`).
+
+impl Rig {
+    fn set_param(&mut self, name: &str, value: serde_json::Value) {
+        let Content::Script(c) = &mut self.project.layers[0].content else {
+            unreachable!()
+        };
+        c.params.insert(name.into(), value);
+    }
+
+    /// Every line the script printed, oldest first.
+    fn log(&self) -> Vec<String> {
+        self.view().log.iter().cloned().collect()
+    }
+}
+
+/// Prints `u` in every `update` and the title and steps in every `draw`.
+const TITLED: &str = r#"
+params = { title = {"Hello"} }
+function init() steps = 0 end
+function update(dt) steps = steps + 1; print("u") end
+function draw() print(params.title .. " " .. steps) end
+"#;
+
+#[test]
+fn a_param_edit_while_paused_redraws_the_frame_once_without_updating() {
+    let mut rig = Rig::new(SeekChoice::Script, TITLED);
+    rig.step(30);
+    rig.step(31);
+    assert_eq!(rig.draw(31).as_deref(), Some("Hello 2"));
+    let before = rig.log().len();
+    // Several edits in one tick: the tick draws once, with the latest.
+    rig.set_param("title", json!("Night"));
+    rig.set_param("title", json!("Night drive"));
+    rig.step(31);
+    assert_eq!(rig.draw(31).as_deref(), Some("Night drive 2"));
+    assert_eq!(rig.log()[before..], ["Night drive 2"], "no update ran");
+    // The same inputs again: no call.
+    rig.draw(31);
+    assert_eq!(rig.log().len(), before + 1);
+    // Playing on uses the edited value, as if it had been there.
+    rig.step(32);
+    assert_eq!(rig.draw(32).as_deref(), Some("Night drive 3"));
+}
+
+#[test]
+fn compositor_changes_dont_call_the_script_and_a_tempo_change_redraws() {
+    let mut rig = Rig::new(SeekChoice::Script, TITLED);
+    rig.step(30);
+    rig.draw(30);
+    let before = rig.log().len();
+    let c = &mut rig.project.layers[0].compositing;
+    c.opacity = 0.5;
+    c.transform.x = 100.0;
+    c.transform.rotation = 45.0;
+    rig.step(30);
+    rig.draw(30);
+    assert_eq!(rig.log().len(), before, "a transform isn't a draw input");
+    rig.project.tempo.bpm = 140.0;
+    rig.draw(30);
+    assert_eq!(rig.log().len(), before + 1, "tempo is");
+}
+
+/// The walk, with a restart param `init()` reads.
+const COUNTED: &str = r#"
+params = { count = {1, min = 1, max = 9, on_change = "restart"} }
+function init() x = 0; steps = 0; started = frame; n = params.count end
+function update(dt) x = x + math.random() - 0.5; steps = steps + 1 end
+function draw() print(string.format("%d %d %d %.12f", n, started, steps, x)) end
+"#;
+
+#[test]
+fn a_restart_param_edit_while_paused_resets_at_the_frame_in_reset_mode() {
+    let mut rig = Rig::new(SeekChoice::Reset, COUNTED);
+    for n in 30..=40 {
+        rig.step(n);
+    }
+    rig.set_param("count", json!(4));
+    rig.step(40);
+    let edited = rig.draw(40).unwrap();
+    let mut fresh = Rig::new(SeekChoice::Reset, COUNTED);
+    fresh.set_param("count", json!(4));
+    fresh.step(40);
+    assert_eq!(edited, fresh.draw(40).unwrap());
+    assert!(edited.starts_with("4 10 1 "), "{edited}");
+}
+
+#[test]
+fn a_restart_param_edit_while_paused_resimulates_in_resimulate_mode() {
+    // Guardrail #16: the same as a continuous run with the new value.
+    let target = 30 + RESIM_CHUNK + 5;
+    let mut continuous = Rig::new(SeekChoice::Resimulate, COUNTED);
+    continuous.set_param("count", json!(4));
+    for n in 0..=target {
+        continuous.step(n);
+    }
+    let expected = continuous.draw(target).unwrap();
+
+    let mut edited = Rig::new(SeekChoice::Resimulate, COUNTED);
+    for n in 0..=target {
+        edited.step(n);
+    }
+    edited.draw(target);
+    edited.set_param("count", json!(4));
+    edited.step(target);
+    assert!(edited.scripts.resimulating().is_some(), "chunked");
+    edited.step_settled(target);
+    assert_eq!(edited.draw(target).unwrap(), expected);
+}
+
+#[test]
+fn a_restart_param_edit_while_playing_is_always_a_reset() {
+    let mut rig = Rig::new(SeekChoice::Resimulate, COUNTED);
+    rig.scripts.set_playing(true);
+    for n in 30..=40 {
+        rig.step(n);
+    }
+    rig.set_param("count", json!(4));
+    rig.step(41);
+    assert!(
+        rig.scripts.resimulating().is_none(),
+        "playback doesn't stall"
+    );
+    let drawn = rig.draw(41).unwrap();
+    assert!(drawn.starts_with("4 11 1 "), "{drawn}");
+}
+
+#[test]
+fn modulation_on_a_restart_param_doesnt_restart_the_layer() {
+    let mut rig = Rig::new(SeekChoice::Reset, COUNTED);
+    let mut m = Modulator::new(Source::Lfo(Lfo::default()), 1.0);
+    m.bipolar = false;
+    rig.project.layers[0]
+        .modulation
+        .insert("content.params.count".into(), m);
+    rig.project.validate().unwrap();
+    for n in 30..=60 {
+        rig.step(n);
+    }
+    let drawn = rig.draw(60).unwrap();
+    let fields: Vec<_> = drawn.split(' ').collect();
+    assert_eq!(
+        fields[1..3],
+        ["0", "31"],
+        "started at 0, never again: {drawn}"
+    );
+}

@@ -97,6 +97,18 @@ pub const MAX_RESOLUTION: u32 = 8192;
 pub struct ParamDecl {
     pub name: String,
     pub kind: ParamKind,
+    pub on_change: OnChange,
+}
+
+/// A param's `on_change`: what editing its value does in the preview
+/// (`features/script-runtime.md` → Live edits while paused).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OnChange {
+    /// `draw()` runs again at the frame.
+    #[default]
+    Draw,
+    /// The layer starts over at the frame.
+    Restart,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -343,8 +355,12 @@ pub fn parse_params(value: Value, source: &str) -> Result<Vec<ParamDecl>, String
             Value::String(s) if is_identifier(&s.to_string_lossy()) => s.to_string_lossy(),
             _ => return Err("params: every key must be a name (letters, digits, _)".into()),
         };
-        let kind = parse_param(&value).map_err(|e| format!("params.{name}: {e}"))?;
-        decls.push(ParamDecl { name, kind });
+        let (kind, on_change) = parse_param(&value).map_err(|e| format!("params.{name}: {e}"))?;
+        decls.push(ParamDecl {
+            name,
+            kind,
+            on_change,
+        });
     }
     let positions = source_order(source);
     decls.sort_by(|a, b| {
@@ -354,7 +370,7 @@ pub fn parse_params(value: Value, source: &str) -> Result<Vec<ParamDecl>, String
     Ok(decls)
 }
 
-fn parse_param(value: &Value) -> Result<ParamKind, String> {
+fn parse_param(value: &Value) -> Result<(ParamKind, OnChange), String> {
     let Value::Table(t) = value else {
         return Err("must be a table like {default, min = …, max = …}".into());
     };
@@ -363,6 +379,7 @@ fn parse_param(value: &Value) -> Result<ParamKind, String> {
     let mut max = None;
     let mut step = None;
     let mut choices: Option<Vec<String>> = None;
+    let mut on_change = OnChange::Draw;
     for pair in t.clone().pairs::<Value, Value>() {
         let (key, v) = pair.map_err(|e| e.to_string())?;
         let key = match key {
@@ -385,6 +402,13 @@ fn parse_param(value: &Value) -> Result<ParamKind, String> {
             "max" => max = Some(number()?),
             "step" => step = Some(number()?),
             "choices" => choices = Some(string_list(&v)?),
+            "on_change" => {
+                on_change = match &v {
+                    Value::String(s) if *s.to_string_lossy() == *"draw" => OnChange::Draw,
+                    Value::String(s) if *s.to_string_lossy() == *"restart" => OnChange::Restart,
+                    _ => return Err("on_change must be \"draw\" or \"restart\"".into()),
+                }
+            }
             _ => return Err(format!("{key} isn't a param field")),
         }
     }
@@ -412,7 +436,7 @@ fn parse_param(value: &Value) -> Result<ParamKind, String> {
     if choices.is_some() && ty != "choice" {
         return Err("choices only applies to type = \"choice\"".into());
     }
-    match (ty.as_str(), default) {
+    let kind = match (ty.as_str(), default) {
         ("number", Value::Integer(i)) => number_param(i as f64, min, max, step),
         ("number", Value::Number(n)) => number_param(n, min, max, step),
         ("bool", Value::Boolean(default)) => Ok(ParamKind::Bool { default }),
@@ -444,7 +468,8 @@ fn parse_param(value: &Value) -> Result<ParamKind, String> {
         _ => Err(format!(
             "type must be \"number\", \"bool\", \"color\", \"choice\" or \"text\", not \"{ty}\""
         )),
-    }
+    }?;
+    Ok((kind, on_change))
 }
 
 fn number_param(
@@ -702,6 +727,22 @@ mod tests {
     }
 
     #[test]
+    fn on_change_defaults_to_draw() {
+        let p = params(
+            "params = { a = {1}, b = {1, on_change = 'restart'}, c = {1, on_change = 'draw'} }",
+        );
+        let got: Vec<_> = p.iter().map(|d| (d.name.as_str(), d.on_change)).collect();
+        assert_eq!(
+            got,
+            [
+                ("a", OnChange::Draw),
+                ("b", OnChange::Restart),
+                ("c", OnChange::Draw)
+            ]
+        );
+    }
+
+    #[test]
     fn params_keep_source_order() {
         let p = params(
             "local speed = 3\nparams = {\n  zeta = {1},\n  alpha = {true},\n  speed = {2, min = 0},\n}",
@@ -737,6 +778,10 @@ mod tests {
             ("params = { a = {1, type = 'color'} }", "doesn't fit"),
             ("params = { a = {1, step = 0} }", "step must be above 0"),
             ("params = { [1] = {1} }", "every key must be a name"),
+            (
+                "params = { a = {1, on_change = 'reset'} }",
+                "on_change must be \"draw\" or \"restart\"",
+            ),
         ] {
             let e = info(src).unwrap_err();
             assert!(e.contains(expect), "{src}: {e}");

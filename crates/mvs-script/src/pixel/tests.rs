@@ -1,5 +1,6 @@
 use super::*;
 use crate::Options;
+use crate::decl::ParamValue;
 use crate::script::{FrameInputs, Script, ScriptError};
 
 const W: u32 = 16;
@@ -316,6 +317,37 @@ fn the_buffer_persists_until_cls_or_a_fresh_start() {
     draw(&mut s, 4).unwrap();
     s.restart().unwrap();
     assert_eq!(lit(&draw(&mut s, 5).unwrap()), 1);
+}
+
+#[test]
+fn a_redraw_starts_from_the_buffer_before_the_frame() {
+    // No `cls()`: each draw adds to the buffer, so a redraw that started
+    // from the drawn buffer would apply twice.
+    let mut s = script(
+        "",
+        "params = { x = {0} }
+         function draw() pset(frame + params.x, 0) end",
+    );
+    let mut i = inputs(0, [W, H]);
+    i.params.insert("x".into(), ParamValue::Number(0.0));
+    s.draw(&i).unwrap();
+    i.n = 1;
+    i.frame = 1;
+    s.update(&i).unwrap();
+    let once = s.draw(&i).unwrap().pixels.unwrap();
+    assert_eq!(ascii(&once)[0], "##..............");
+    // The same frame again, with a param edited: one draw over frame 0's.
+    i.params.insert("x".into(), ParamValue::Number(2.0));
+    let p = s.draw(&i).unwrap().pixels.unwrap();
+    assert_eq!(ascii(&p)[0], "#..#............");
+    let p = s.draw(&i).unwrap().pixels.unwrap();
+    assert_eq!(ascii(&p)[0], "#..#............");
+    // The next frame starts from the latest draw.
+    i.n = 2;
+    i.frame = 2;
+    s.update(&i).unwrap();
+    let p = s.draw(&i).unwrap().pixels.unwrap();
+    assert_eq!(ascii(&p)[0], "#..##...........");
 }
 
 #[test]

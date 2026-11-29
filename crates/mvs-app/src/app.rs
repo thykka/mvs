@@ -1599,6 +1599,7 @@ impl App {
         let last = self.preview.as_ref().and_then(|p| p.pipeline.simulated());
         let plan = plan_tick(last, target, CATCH_UP_CAP);
         self.stats.record_skip(plan.skipped);
+        let playing = self.is_playing();
 
         let (Some(rs), Some(preview)) = (rs, self.preview.as_mut()) else {
             return;
@@ -1621,6 +1622,7 @@ impl App {
             media: &media,
             audio: &audio,
         };
+        preview.pipeline.set_playing(playing);
         if plan.reset {
             preview.pipeline.reset();
         }

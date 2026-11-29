@@ -150,6 +150,9 @@ pub struct Script {
     /// The asset files a failed version tried to load, so saving a missing
     /// one reloads the script.
     tried: BTreeSet<PathBuf>,
+    /// The frame `draw()` last ran at, since the last `update()` or
+    /// `init()`: a draw at that frame again is a redraw.
+    drawn: Option<u64>,
 }
 
 impl Script {
@@ -172,6 +175,7 @@ impl Script {
             log: Vec::new(),
             assets: BTreeSet::new(),
             tried: BTreeSet::new(),
+            drawn: None,
         }
     }
 
@@ -258,10 +262,12 @@ impl Script {
     }
 
     pub fn init(&mut self, inputs: &FrameInputs) -> Result<(), ScriptError> {
+        self.drawn = None;
         self.call(Phase::Init, "init", inputs, false)
     }
 
     pub fn update(&mut self, inputs: &FrameInputs) -> Result<(), ScriptError> {
+        self.drawn = None;
         self.call(Phase::Update, "update", inputs, true)
     }
 
@@ -277,10 +283,12 @@ impl Script {
                 palette: meta.palette,
                 edges: meta.edges,
                 origin: meta.origin,
+                redraw: self.drawn == Some(inputs.n),
             };
             self.pixels(|lua, shared| pixel::begin(lua, shared, &how))?;
         }
         let result = self.call(Phase::Draw, "draw", inputs, false);
+        self.drawn = Some(inputs.n);
         let mut list = canvas.borrow_mut().finish();
         if pixel {
             self.pixels(pixel::finish)?;

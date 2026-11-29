@@ -163,6 +163,13 @@ impl FramePipeline {
         self.scripts.restart(id);
     }
 
+    /// Whether the preview is playing: an edit of an `on_change =
+    /// "restart"` script param is then always a reset, even in resimulate
+    /// mode (`features/script-runtime.md` → Live edits while paused).
+    pub fn set_playing(&mut self, playing: bool) {
+        self.scripts.set_playing(playing);
+    }
+
     /// Resimulation progress over all script layers: frames done and total.
     pub fn resimulating(&self) -> Option<(u64, u64)> {
         self.scripts.resimulating()

@@ -24,7 +24,7 @@ use mvs_core::project::{
 use mvs_core::rng::SeededRng;
 use mvs_core::time::{Timing, frame_count};
 use mvs_render::scripts::{ScriptView, keyed_param};
-use mvs_script::decl::{ParamDecl, ParamKind};
+use mvs_script::decl::{OnChange, ParamDecl, ParamKind};
 use serde_json::Value;
 
 use crate::families::{Families, matching};
@@ -327,6 +327,7 @@ impl Inspector {
                 salt: layer.id.0,
                 edits: &mut edits,
                 field_width: 0.0,
+                label_hint: None,
                 time,
                 families,
                 script,
@@ -388,6 +389,8 @@ struct Fields<'a> {
     /// The field column's width in the current grid, so every section's
     /// reset buttons line up on the right.
     field_width: f32,
+    /// A tooltip for the next row's label.
+    label_hint: Option<&'static str>,
     time: &'a TimeContext,
     families: &'a Families,
     /// The script layer's runtime state, for a script layer.
@@ -579,7 +582,12 @@ impl Fields<'_> {
     /// script's default (even a changed one) applies.
     fn script_param(&mut self, ui: &mut egui::Ui, content: &ScriptContent, decl: &ParamDecl) {
         let path = format!("content.params.{}", decl.name);
-        let label = decl.name.replace('_', " ");
+        let mut label = decl.name.replace('_', " ");
+        if decl.on_change == OnChange::Restart {
+            // `features/script-runtime.md` → Live edits while paused.
+            label.push_str(" ↻");
+            self.label_hint = Some("Changing this restarts the layer");
+        }
         match &decl.kind {
             ParamKind::Number {
                 min,
@@ -610,6 +618,7 @@ impl Fields<'_> {
                 self.choice(ui, &label, &path, &options);
             }
         }
+        self.label_hint = None;
         let _ = content;
     }
 
@@ -688,7 +697,10 @@ impl Fields<'_> {
         let left = egui::Layout::left_to_right(egui::Align::Center);
         ui.allocate_ui_with_layout(egui::vec2(LABEL_WIDTH, height), left, |ui| {
             ui.set_min_width(LABEL_WIDTH);
-            ui.add(egui::Label::new(label).truncate());
+            let label = ui.add(egui::Label::new(label).truncate());
+            if let Some(hint) = self.label_hint.take() {
+                label.on_hover_text(hint);
+            }
         });
         ui.vertical(|ui| {
             ui.set_width(self.field_width);

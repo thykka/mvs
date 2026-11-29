@@ -57,6 +57,10 @@ const MAX_CACHED_GLYPHS: usize = 4096;
 #[derive(Default)]
 pub struct PixelState {
     buffer: Option<(Shape, PixelBuffer)>,
+    /// The buffer before the frame's first `draw()`, which a redraw of the
+    /// same frame starts from (`features/script-runtime.md` → Live edits
+    /// while paused).
+    before: Option<(Shape, Vec<u32>)>,
     /// A pixel-mode `draw()` is running.
     active: bool,
     wrap: bool,
@@ -174,11 +178,29 @@ impl PixelState {
         Ok(&self.buffer.as_ref().expect("just made").1)
     }
 
+    /// Before a draw: on a redraw, puts back the buffer from before the
+    /// frame's first draw; otherwise keeps a copy of the buffer as it is.
+    fn keep_or_restore(&mut self, redraw: bool) {
+        let Some((shape, buffer)) = self.buffer.as_mut() else {
+            return;
+        };
+        match &mut self.before {
+            Some((kept, words)) if redraw && *kept == *shape => {
+                buffer.words_mut().copy_from_slice(words);
+            }
+            Some((kept, words)) if *kept == *shape => {
+                words.copy_from_slice(buffer.words());
+            }
+            _ => self.before = Some((*shape, buffer.words().to_vec())),
+        }
+    }
+
     /// Drops the buffer: the next draw starts from a clear one (a fresh
     /// start of the script).
     pub fn clear(&mut self) {
         debug_assert!(!self.active);
         self.buffer = None;
+        self.before = None;
     }
 
     /// The buffer as a frame: straight-alpha sRGB, B, G, R, A per pixel.
@@ -250,6 +272,9 @@ pub struct Begin {
     pub palette: bool,
     pub edges: Edges,
     pub origin: Origin,
+    /// The frame was drawn already: start from the buffer before its first
+    /// draw instead of keeping a new copy of it.
+    pub redraw: bool,
 }
 
 /// Starts a pixel-mode draw: readies the buffer and binds it to the state's
@@ -259,9 +284,15 @@ pub fn begin(lua: &Lua, shared: &DrawShared, how: &Begin) -> mlua::Result<()> {
     let mut state = shared.pixels.borrow_mut();
     state.active = false;
     state.wrap = how.edges == Edges::Wrap;
-    let ptr = state
+    state
         .prepare(how.size, how.palette)
-        .map_err(mlua::Error::runtime)?
+        .map_err(mlua::Error::runtime)?;
+    state.keep_or_restore(how.redraw);
+    let ptr = state
+        .buffer
+        .as_ref()
+        .expect("just prepared")
+        .1
         .lua_pointer();
     let [w, h] = how.size;
     let (ox, oy) = match how.origin {
