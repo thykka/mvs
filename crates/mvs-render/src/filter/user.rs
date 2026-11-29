@@ -252,6 +252,17 @@ mod tests {
         assert!(load(&over, "gain").unwrap_err().contains("override"));
     }
 
+    /// The host's own types are prefixed (`MvsAudio`), so a user's plain
+    /// type names don't collide with them.
+    #[test]
+    fn plain_type_names_are_the_users() {
+        let own = GOOD.replace(
+            "fn pixel",
+            "struct Input { a: f32 }\nstruct Tempo { a: f32 }\nstruct Audio { a: f32 }\nfn pixel",
+        );
+        load(&own, "gain").unwrap();
+    }
+
     #[test]
     fn a_wrong_pixel_signature_is_an_error() {
         let bad = GOOD.replace("-> vec4f", "-> vec3f").replace(

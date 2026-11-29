@@ -52,7 +52,7 @@ struct MvsMix {
 // code names them (or `band`).
 @group(0) @binding(5) var<storage, read> mvs_audio: array<f32>;
 
-struct Input {
+struct MvsInput {
     // The input's size in pixels.
     size: vec2f,
     // The canvas center's position in the input, in pixels.
@@ -64,7 +64,7 @@ struct Input {
     canvas: vec2f,
 }
 
-struct Tempo {
+struct MvsTempo {
     bpm: f32,
     beat: f32,
     bar: f32,
@@ -72,7 +72,7 @@ struct Tempo {
     bar_phase: f32,
 }
 
-struct Audio {
+struct MvsAudio {
     rms: f32,
     bass: f32,
     mid: f32,
@@ -86,9 +86,9 @@ var<private> fps: u32;
 var<private> dt: f32;
 // The layer's seed (its low 32 bits).
 var<private> seed: u32;
-var<private> tempo: Tempo;
-var<private> audio: Audio;
-var<private> input: Input;
+var<private> tempo: MvsTempo;
+var<private> audio: MvsAudio;
+var<private> input: MvsInput;
 // Whether linear blending is on: colors are linear light when true, and
 // sRGB-encoded numbers when false.
 var<private> linear_blending: bool;
@@ -101,9 +101,9 @@ fn mvs_init() {
     fps = g.fps;
     dt = g.dt;
     seed = g.seed;
-    tempo = Tempo(g.bpm, g.beat, g.bar, g.beat_phase, g.bar_phase);
-    audio = Audio(g.rms, g.bass, g.mid, g.treble);
-    input = Input(g.size, g.center, g.px_per_unit, g.canvas);
+    tempo = MvsTempo(g.bpm, g.beat, g.bar, g.beat_phase, g.bar_phase);
+    audio = MvsAudio(g.rms, g.bass, g.mid, g.treble);
+    input = MvsInput(g.size, g.center, g.px_per_unit, g.canvas);
     linear_blending = g.linear == 1u;
 }
 
