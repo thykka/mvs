@@ -52,8 +52,8 @@ pub enum Step {
 }
 
 /// What a filter layer filters: whether it acts on everything below, and
-/// otherwise the layer at the bottom of its chain. `None` for a `"layer"`
-/// filter with nothing below it.
+/// otherwise the layer at the bottom of its chain. `None` if the layer
+/// isn't a filter.
 fn filter_target(project: &Project, index: usize) -> Option<Option<usize>> {
     let below = |i: usize| match &project.layers[i].content {
         Content::Filter(f) => Some(f.scope),
@@ -63,10 +63,15 @@ fn filter_target(project: &Project, index: usize) -> Option<Option<usize>> {
         return Some(None);
     }
     // The nearest layer below that isn't a `"layer"` filter. A `"below"`
-    // filter there makes the chain filter the whole frame so far.
-    let base = (0..index)
+    // filter there makes the chain filter the whole frame so far. With none,
+    // the filter is at the bottom of the stack: its input is the frame so
+    // far, still empty and transparent, as a `"below"` filter's would be.
+    let Some(base) = (0..index)
         .rev()
-        .find(|&i| below(i) != Some(FilterScope::Layer))?;
+        .find(|&i| below(i) != Some(FilterScope::Layer))
+    else {
+        return Some(None);
+    };
     Some(match below(base) {
         Some(FilterScope::Below) => None,
         _ => Some(base),
@@ -75,14 +80,14 @@ fn filter_target(project: &Project, index: usize) -> Option<Option<usize>> {
 
 /// The frame's steps, from the layers it shows ([`frame_layers`]). A
 /// filter that isn't shown passes its input through, so it's left out. A
-/// chain whose bottom layer isn't shown has nothing to filter, and a
-/// `"layer"` filter with no layer below it filters nothing.
+/// chain whose bottom layer isn't shown has nothing to filter. A `"layer"`
+/// filter at the bottom of the stack filters the empty frame, so a user
+/// filter that draws without its input shows.
 pub fn steps(project: &Project, shown: &[FrameLayer]) -> Vec<Step> {
     let mut steps: Vec<Step> = Vec::new();
     for f in shown {
         let index = f.index;
         match filter_target(project, index) {
-            None if matches!(project.layers[index].content, Content::Filter(_)) => {}
             None => steps.push(Step::Layer {
                 index,
                 chain: Vec::new(),
@@ -256,7 +261,26 @@ mod tests {
         let mut p = stack("iiL");
         p.layers[1].enabled = false;
         assert_eq!(plan(&p), [layer(0, &[])]);
-        assert_eq!(plan(&stack("Li")), [layer(1, &[])]);
-        assert_eq!(plan(&stack("LLB")), [Step::Below { index: 2 }]);
+    }
+
+    /// Its input is the empty frame so far, so it runs as a `"below"`
+    /// filter would, and the `"layer"` filters above it chain onto it.
+    #[test]
+    fn a_layer_filter_at_the_bottom_filters_the_empty_frame() {
+        assert_eq!(
+            plan(&stack("Li")),
+            [Step::Below { index: 0 }, layer(1, &[])]
+        );
+        assert_eq!(
+            plan(&stack("LLB")),
+            [
+                Step::Below { index: 0 },
+                Step::Below { index: 1 },
+                Step::Below { index: 2 }
+            ]
+        );
+        let mut p = stack("LLi");
+        p.layers[0].enabled = false;
+        assert_eq!(plan(&p), [Step::Below { index: 1 }, layer(2, &[])]);
     }
 }

@@ -737,6 +737,23 @@ fn missing_and_broken_user_filters_pass_through() {
     }
 }
 
+/// A `"layer"` filter at the bottom of the stack gets an empty, transparent
+/// input, so a user filter that draws without it shows, and a `"layer"`
+/// filter above chains onto it.
+#[test]
+fn a_layer_filter_at_the_bottom_draws_on_the_empty_frame() {
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[])
+        .with_shader("fx/flat.wgsl", FLAT)
+        .with_shader("fx/invert.wgsl", INVERT);
+    let mut p = project(false, vec![user_filter("fx/flat.wgsl", FilterScope::Layer)]);
+    assert_eq!(center(&draw(&gpu, &p, &media)), [0, 255, 0]);
+    let id = p.alloc_layer_id();
+    let chain = user_filter("fx/invert.wgsl", FilterScope::Layer);
+    p.layers.push(Layer::new(id, "invert", 1, chain));
+    assert_eq!(center(&draw(&gpu, &p, &media)), [255, 0, 255]);
+}
+
 /// A shader layer draws from nothing, composited with its own opacity,
 /// and a `"layer"` filter above it filters it.
 #[test]
