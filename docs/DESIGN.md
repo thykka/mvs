@@ -46,9 +46,10 @@ Every layer has:
 - a transform: position, scale, rotation and anchor
 - an in/out time range
 - fade in/out
-- an **effect stack**, whose slot exists in the MVP while the filters arrive in Phase 2
 
 Every one of these parameters can be modulated.
+
+**Filters are layers** too (Phase 2, `features/filter-layers.md`): a filter layer filters either everything below it or the layer directly below, so several filters above one layer chain into its effect stack.
 
 ### MVP layer types
 

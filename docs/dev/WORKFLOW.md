@@ -58,6 +58,7 @@ Add a line here to introduce a new scope.
 - `timeline`: time, tempo, timeline strip
 - `ui`
 - `export`
+- `filters`: filter layers and filter definitions
 - `project`: project model, serialization, commands and undo
 - `docs`
 - `guardrails`: lints, hooks, determinism and test infrastructure

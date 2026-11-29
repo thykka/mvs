@@ -16,7 +16,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
-- Nothing queued: Phase 1 is done. Pick the next items from `ROADMAP.md`.
+- Filter layers, from the spec agreed with the user (2026-11-29, `docs/features/filter-layers.md`): the four Phase 2 items in `ROADMAP.md`, in order, starting with the core and color adjust.
 
 ## Known issues
 

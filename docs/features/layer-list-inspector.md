@@ -44,7 +44,7 @@ Build a project in the app instead of by hand: add, arrange, hide and remove lay
   2. **Timing** (sub-feature 3).
   3. **Compositing:** opacity, blend, clip, and the transform (x, y, scale, rotation, anchor x/y). Scale is one **Scale** field while **Link X and Y** is on (the default), and **Scale X** and **Scale Y** fields while it's off, for flips (−100 %) and squash and stretch.
   4. **Content:** the fields of the layer's type.
-- **All supported properties and sub-properties are shown**, except `id`, `content.type`, `effects` (no Effects section until Phase 2) and `modulation` (modulation adds its own UI).
+- **All supported properties and sub-properties are shown**, except `id`, `content.type`, `effects` (unused; filters are layers instead, `filter-layers.md`) and `modulation` (modulation adds its own UI).
 - **Field types:**
   - Numbers are drag fields like the BPM field, clamped to what `Layer::validate` allows. Per-field drag speeds are the implementer's choice.
   - Distance fields (units): Ctrl-drag moves in steps of 10, five times faster than a plain drag, so large values don't need several drags.

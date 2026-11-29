@@ -24,7 +24,7 @@ For frame time `t`:
 1. Evaluate all modulators to get the effective parameters (see `modulation.md`).
 2. For each enabled, visible layer, bottom to top:
    1. Render its content into a **layer texture** (RGBA16F, canvas size, premultiplied alpha).
-   2. Run its effect stack by ping-ponging between two textures. The stack is empty in the MVP, but the plumbing exists.
+   2. Run its effect stack by ping-ponging between two textures. The stack is empty in the MVP, but the plumbing exists. Filter layers (`filter-layers.md`) will use it: a layer's stack is the chain of `"layer"` filters above it, and a `"below"` filter filters the accumulator.
    3. Composite it onto the **accumulator** (RGBA16F) as a transformed quad: position, scale and rotation around the anchor. Opacity is multiplied by the fade factor.
 3. Convert the accumulator to the **output texture** (RGBA8 sRGB) for display or readback.
 

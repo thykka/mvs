@@ -55,7 +55,10 @@ Each phase begins with a short design interview, and its results are written int
 ## Phase 2: Effects
 
 - [x] `script`: live param edits while paused: a changed draw input redraws the frame, persisted canvases redraw from the frame before, and `on_change = "restart"` params start the layer over ([spec](features/script-runtime.md#live-edits-while-paused))
-- [ ] Shader filter effects in the layer effect stack: color correction, feedback, kaleidoscope, blur, displacement…
+- [ ] `filters`: filter layers core: `content.type = "filter"`, the v3 migration dropping `effects`, `"below"` and `"layer"` scope with chains, pass-through and mix, the definition format with its prelude, and the **color adjust** filter. No UI ([spec](features/filter-layers.md))
+- [ ] `filters`: **kaleidoscope** and the `edge` modes of `sample_edge` ([spec](features/filter-layers.md#built-in-filters))
+- [ ] `filters`: **blur**, a native filter reusing `blur_plan` ([spec](features/filter-layers.md#built-in-filters))
+- [ ] `ui`: filter layers in the app: Add… → Filter, the Mix and Filter inspector sections, the ↳ marker, and Shift chain moves ([spec](features/filter-layers.md#ui))
 - [ ] User authorable shader filters
 
 ## Phase 3: Video enhancements
@@ -90,7 +93,7 @@ Each phase begins with a short design interview, and its results are written int
 - Multi-select in the layer list, with batch editing of the selected layers' parameters; picking layers on the canvas
 - A tile fit mode for image and script layers, like a repeating CSS background: copies fill the visible area, with their scale set separately from the layer transform (which today would shrink the whole tiled field). Open: whether the tiled area can be limited instead of always covering the canvas
 - A sprite model for image and script layers: today a sprite is `contain`-fitted into a canvas-sized layer texture and scaled back down to its own size, so a small sprite costs a full layer texture, and `blur_extend` and `mirror_extend` fill out to the canvas's aspect ratio, which means nothing for a sprite. Decide too whether fill-the-frame modes should fill the visible frame after the layer transform rather than the layer texture
-- Effect layers: apply one or more effects to everything composited below, like an adjustment layer in Photoshop
+- Feedback filters: mix in the previous frame (zoom, rotate, fade). Open: the use cases beyond what scripts can already do, and seek behavior, since the state needs warm-up like the script runtime's (left out of the first filters, 2026-11-29, `filter-layers.md`)
 - Animated text (typewriter, per-letter motion)
 - A built-in code editor
 - Video clips: slip editing (Alt-drag shifts `source_in` and keeps the range), the clip's own audio mixed in, alpha video (ProRes 4444, WebM with alpha), and a per-layer override for a clip's color tags, for captures that are mistagged ([spec](features/video-layer.md))
