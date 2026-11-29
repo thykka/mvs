@@ -266,8 +266,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Status: open
 
 ### workflow: a new layer type missed a path gated on another type
-- Count: 1
-- Seen: 2026-11-29 (`filters/user-shader-files`), reported by the user
+- Count: 2
+- Seen: 2026-11-29 (`filters/user-shader-files`), reported by the user, twice
 - What happened: shader layers (and, since `filters/core`, built-in filters) reuse the script param plumbing, but the inspector's modulation reading came from `script_reading`, which returned `None` for any layer that isn't `Content::Script`. The match compiled, so nothing flagged it, and the Xvfb check never opened a modulation editor on a filter or shader param. The "now" row showed no value. Fixed with `declared_reading`, which takes any layer's declarations.
-- Status: open. When a feature reuses another content type's plumbing, grep for `Content::<Type>` guards (`let … else`, `matches!`) along that path, and check each UI piece it feeds (here: the modulation editor's meter).
+- Second time: the inspector's reset for a declared param checked for a stored value with `Content::Script(s) => …, Content::Filter(f) => …, _ => false`, so a shader layer's reset was never enabled. The `_` arm hid it from the compiler. Fixed with `Content::declared_params`, which every such check now uses.
+- Status: proposed (2026-11-29): a CLAUDE.md rule, "Don't end a `match` on `Content` with a `_` arm that gives a real answer; list the variants, so a new content type is a compile error wherever it needs a decision." `Content::declared_params` already follows it.
 
