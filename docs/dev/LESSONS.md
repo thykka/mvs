@@ -264,3 +264,10 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-29 (`filters/core`)
 - What happened: the filter layers spec (written in the design session the same day) named the shader filter's entry point `fn filter(uv)`. WGSL reserves `filter` as a keyword, so the first GPU test failed with naga's "name `filter` is a reserved keyword" when the built-in shader compiled. Nobody had checked the name against WGSL's reserved-word list while designing. Fix: the entry point is `fn filter_pixel(uv)`, the spec is updated, and a unit test parses every built-in filter's shader with naga, so a reserved name fails without a GPU. Lesson: a name in a spec that becomes code in another language (WGSL, Lua) gets checked against that language's keywords before the spec is settled.
 - Status: open
+
+### workflow: a new layer type missed a path gated on another type
+- Count: 1
+- Seen: 2026-11-29 (`filters/user-shader-files`), reported by the user
+- What happened: shader layers (and, since `filters/core`, built-in filters) reuse the script param plumbing, but the inspector's modulation reading came from `script_reading`, which returned `None` for any layer that isn't `Content::Script`. The match compiled, so nothing flagged it, and the Xvfb check never opened a modulation editor on a filter or shader param. The "now" row showed no value. Fixed with `declared_reading`, which takes any layer's declarations.
+- Status: open. When a feature reuses another content type's plumbing, grep for `Content::<Type>` guards (`let … else`, `matches!`) along that path, and check each UI piece it feeds (here: the modulation editor's meter).
+
