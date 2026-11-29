@@ -81,6 +81,7 @@ Each phase begins with a short design interview, and its results are written int
 
 ## Future ideas
 
+- An LFO shape that falls: a reversed saw (1 down to 0 each period). Today it takes the saw with the chain's invert (raised by the user, 2026-11-29)
 - Export a single frame (for thumbnail)
 - UI for project-wide settings (decided so far: [spec](features/layer-list-inspector.md#later-project-settings))
 - A vector line font for scripts, from the user's PICO-8 line font (gist.github.com/thykka/6fba27b1eafa36c8ecda9cd529a0bf37): glyphs drawn as strokes, neat at many sizes but without every glyph. It would get its own calls rather than `load_font`, `font` and `text`

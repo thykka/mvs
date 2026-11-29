@@ -26,5 +26,6 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Open questions
 
+- What a "unit" should be (raised by the user, 2026-11-29, "a deeper discussion to be had"): today 1 unit is 1 px at 1080p on the short side. In shaders the user thinks of the canvas as 1 wide (`uv_to_units(uv) / 1920`), so `uv_to_canvas` was added for now.
 - Minimum supported window width (raised by the user, 2026-11-28): the transport row is close to full, and in a window under about 1280 px wide its controls start to overflow. The user works at 1920 px.
 - The preview doesn't set the watchdog's count hook, because it measured 65 % slower on compiled loops (`script-runtime.md` → Workers, 2026-11-10). That was measured while the JIT was in fact off. With it on, pixel-mode loops ran at about the same speed with and without the hook (2026-11-12). Worth measuring again before deciding whether the preview should use it, so a hung interpreted loop could stop.
