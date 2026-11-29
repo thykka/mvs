@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use mvs_audio::data::AudioData;
 use mvs_core::modulation::ModulationState;
-use mvs_core::project::{Content, Fit, Layer, LayerId, Project};
+use mvs_core::project::{BlendMode, Content, Fit, Layer, LayerId, Project};
 use mvs_core::time::{frame_count, frame_time};
 use mvs_core::video::source_time;
 use mvs_script::Options;
@@ -26,7 +26,9 @@ use mvs_script::draw::DrawList;
 use crate::compositor::{Compositor, FrameItem, FrameSettings, LayerInput};
 use crate::content::{Effect, LayerContent};
 use crate::filter;
-use crate::filter::gpu::{FilterAudio, FilterClock, FilterEffect};
+use crate::filter::FilterDef;
+use crate::filter::gpu::{FilterAudio, FilterClock, FilterEffect, ShaderLayer};
+use crate::filter::user::{ShaderStatus, UserShaders};
 use crate::frame::{FrameLayer, Step, frame_layers, steps};
 use crate::image_layer::{Image, ImageTexture};
 use crate::scripts::{ScriptLayers, ScriptView};
@@ -44,6 +46,13 @@ pub trait MediaSource {
     /// A script file's text. A new `Arc` with different text is a new
     /// version: the layer hot-reloads it.
     fn script(&self, stored_path: &str) -> Option<Arc<str>> {
+        let _ = stored_path;
+        None
+    }
+    /// A user shader file's text (`features/filter-layers.md` → User
+    /// shaders). A new `Arc` with different text is a new version: it's
+    /// checked again, and runs if it compiles.
+    fn shader(&self, stored_path: &str) -> Option<Arc<str>> {
         let _ = stored_path;
         None
     }
@@ -98,6 +107,8 @@ pub struct FramePipeline {
     /// Slew and average state, by layer and parameter.
     modulation: ModulationState,
     scripts: ScriptLayers,
+    /// User shader files, with their last good versions.
+    shaders: UserShaders,
     /// Vector-mode script layers' buffers, kept between renders.
     persisted: BTreeMap<LayerId, Arc<Mutex<VectorCanvas>>>,
 }
@@ -113,6 +124,7 @@ impl FramePipeline {
             simulated: None,
             modulation: ModulationState::default(),
             scripts: ScriptLayers::default(),
+            shaders: UserShaders::default(),
             persisted: BTreeMap::new(),
         }
     }
@@ -205,6 +217,22 @@ impl FramePipeline {
         self.scripts.problems(project)
     }
 
+    /// A user shader file's status, as of the last draw.
+    pub fn shader_status(&self, stored_path: &str) -> Option<&ShaderStatus> {
+        self.shaders.status(stored_path)
+    }
+
+    /// The version of a user shader file that runs, as of the last draw.
+    pub fn shader_def(&self, stored_path: &str) -> Option<&Arc<FilterDef>> {
+        self.shaders.def(stored_path)
+    }
+
+    /// Changes whenever a user shader file's status does: the preview
+    /// draws again.
+    pub fn shaders_version(&self) -> u64 {
+        self.shaders.version()
+    }
+
     /// The last frame stepped; `None` after a reset or before the first step.
     pub fn simulated(&self) -> Option<u64> {
         self.simulated
@@ -228,6 +256,7 @@ impl FramePipeline {
     ) -> &wgpu::Texture {
         // Every modulated parameter at its effective value for this frame.
         self.scripts.draw(scene, frame, &self.modulation);
+        self.shaders.sync(scene.project, scene.media);
         let effective = self.modulation.effective(scene.project, scene.audio, frame);
         let project: &Project = &effective;
         let settings = FrameSettings::for_project(project, scale);
@@ -241,8 +270,9 @@ impl FramePipeline {
         // `"below"` filter, or content that doesn't draw). An unknown filter
         // passes its input through, so it has no effect.
         let modulation = &self.modulation;
+        let shaders = &self.shaders;
         let filter = |i: usize| {
-            filter_effect(project, scene, modulation, by_index[&i], frame, t)
+            filter_effect(project, scene, modulation, shaders, by_index[&i], frame, t)
                 .map(|e| Box::new(e) as Box<dyn Effect>)
         };
         let mut effects: Vec<Vec<Box<dyn Effect>>> = steps
@@ -252,12 +282,32 @@ impl FramePipeline {
                 Step::Below { index } => filter(*index).into_iter().collect(),
             })
             .collect();
+        // Shader layers draw through their effect.
+        let mut shader_layers: BTreeMap<usize, Option<FilterEffect>> = steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::Layer { index, .. }
+                    if matches!(project.layers[*index].content, Content::Shader(_)) =>
+                {
+                    let shown = by_index[index];
+                    let effect =
+                        shader_effect(project, scene, modulation, shaders, shown, frame, t);
+                    Some((*index, effect))
+                }
+                _ => None,
+            })
+            .collect();
         let mut contents: Vec<Option<Box<dyn LayerContent>>> = steps
             .iter()
             .map(|step| match step {
-                Step::Layer { index, .. } => {
-                    self.content_for(project, &project.layers[*index], t, unit, scene.media)
-                }
+                Step::Layer { index, .. } => match shader_layers.remove(index) {
+                    Some(effect) => {
+                        effect.map(|e| Box::new(ShaderLayer(e)) as Box<dyn LayerContent>)
+                    }
+                    None => {
+                        self.content_for(project, &project.layers[*index], t, unit, scene.media)
+                    }
+                },
                 Step::Below { .. } => None,
             })
             .collect();
@@ -320,8 +370,9 @@ impl FramePipeline {
             }
             // Both modes draw through the vector buffer: pixel mode's draw
             // list carries its whole buffer (`Vector` uploads it).
-            // A filter draws nothing itself: it's an effect (`draw`).
-            Content::Filter(_) => None,
+            // A filter draws nothing itself: it's an effect (`draw`). A
+            // shader layer is drawn by `draw`, which has its effect.
+            Content::Filter(_) | Content::Shader(_) => None,
             Content::Script(_) => {
                 let drawn = self.scripts.drawn(layer.id)?;
                 let info = self.scripts.view(layer.id).and_then(|v| v.info.as_ref());
@@ -371,11 +422,12 @@ fn filter_clock(project: &Project, layer: &Layer, n: u64, t: f64) -> FilterClock
 
 /// A shown filter layer's effect at frame `n`: its params resolved (keys,
 /// modulation) and packed, and its mix. `None` for a filter this build
-/// doesn't know.
+/// doesn't know, and a user file that's missing or has never compiled.
 fn filter_effect(
     project: &Project,
     scene: &Scene,
     modulation: &ModulationState,
+    shaders: &UserShaders,
     shown: &FrameLayer,
     n: u64,
     t: f64,
@@ -384,24 +436,87 @@ fn filter_effect(
     let Content::Filter(content) = &layer.content else {
         return None;
     };
-    let def = filter::find(&content.filter)?;
+    let def = if content.is_user() {
+        shaders.def(&content.source)?
+    } else {
+        filter::find(&content.filter)?
+    };
+    let effect = effect(
+        project,
+        scene,
+        modulation,
+        def,
+        layer,
+        &content.params,
+        n,
+        t,
+    );
+    Some(FilterEffect {
+        mix: shown.alpha(),
+        blend: shown.compositing.blend,
+        ..effect
+    })
+}
+
+/// A shown shader layer's effect at frame `n`, drawing the whole layer from
+/// a transparent input: the layer's own opacity and blend apply when it's
+/// composited. `None` for a file that's missing or has never compiled.
+fn shader_effect(
+    project: &Project,
+    scene: &Scene,
+    modulation: &ModulationState,
+    shaders: &UserShaders,
+    shown: &FrameLayer,
+    n: u64,
+    t: f64,
+) -> Option<FilterEffect> {
+    let layer = &project.layers[shown.index];
+    let Content::Shader(content) = &layer.content else {
+        return None;
+    };
+    let def = shaders.def(&content.source)?;
+    Some(effect(
+        project,
+        scene,
+        modulation,
+        def,
+        layer,
+        &content.params,
+        n,
+        t,
+    ))
+}
+
+/// A definition's effect on a layer at frame `n`, fully mixed in with
+/// normal blend.
+#[allow(clippy::too_many_arguments)]
+fn effect(
+    project: &Project,
+    scene: &Scene,
+    modulation: &ModulationState,
+    def: &Arc<FilterDef>,
+    layer: &Layer,
+    stored: &BTreeMap<String, serde_json::Value>,
+    n: u64,
+    t: f64,
+) -> FilterEffect {
     let values = declared_values(
         project,
         scene.audio,
         layer,
         &def.params,
-        &content.params,
+        stored,
         modulation,
         n,
     );
-    Some(FilterEffect {
-        def,
+    FilterEffect {
+        def: def.clone(),
         params: filter::pack(&def.params, &values, project.output.linear_blending),
         clock: filter_clock(project, layer, n, t),
         audio: FilterAudio::at(scene.audio, n, def.audio),
-        mix: shown.alpha(),
-        blend: shown.compositing.blend,
-    })
+        mix: 1.0,
+        blend: BlendMode::Normal,
+    }
 }
 
 #[cfg(test)]
@@ -418,7 +533,7 @@ mod tests {
         let content = Content::Filter(FilterContent {
             filter: "color_adjust".into(),
             scope: FilterScope::Below,
-            params: BTreeMap::new(),
+            ..FilterContent::default()
         });
         let mut layer = Layer::new(project.alloc_layer_id(), "f", 9, content);
         layer.timing.in_ = 1.0;

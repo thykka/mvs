@@ -11,6 +11,7 @@ use std::ops::RangeInclusive;
 
 use eframe::egui;
 use mvs_core::project::{Content, FilterScope, FontRef, Layer, LayerId, Project};
+use mvs_render::filter::user::{self, ShaderStatus};
 
 use crate::families::Families;
 use crate::images::ImageCache;
@@ -183,6 +184,8 @@ pub struct MediaState<'a> {
     pub families: &'a Families,
     /// Each script layer's problem (an unreadable file, an error, a hang).
     pub scripts: &'a BTreeMap<LayerId, String>,
+    /// Each user shader file's status, by stored path.
+    pub shaders: &'a BTreeMap<String, ShaderStatus>,
 }
 
 /// Why a layer's media can't be used, for the row's `error` tooltip.
@@ -192,7 +195,15 @@ pub fn layer_error(layer: &Layer, media: MediaState) -> Option<String> {
         videos,
         families,
         scripts,
+        shaders,
     } = media;
+    if let Some(source) = user::source(&layer.content) {
+        let status = shaders.get(source);
+        return status.and_then(|s| s.error.clone()).or_else(|| {
+            let running = status.is_some_and(|s| s.running.is_some());
+            (status.is_some() && !running).then(|| "the shader hasn't compiled yet".into())
+        });
+    }
     match &layer.content {
         Content::Image(img) => images.error(&img.path),
         Content::Video(v) => videos.error(layer.id, &v.path),
@@ -203,6 +214,7 @@ pub fn layer_error(layer: &Layer, media: MediaState) -> Option<String> {
             _ => None,
         },
         Content::Script(_) => scripts.get(&layer.id).cloned(),
+        Content::Shader(_) => None,
         Content::Filter(f) => mvs_render::filter::find(&f.filter).is_none().then(|| {
             format!(
                 "this version of mvs has no filter {:?}; the layer passes its input through",
@@ -212,14 +224,24 @@ pub fn layer_error(layer: &Layer, media: MediaState) -> Option<String> {
     }
 }
 
-/// The row's type label: the content type, or a filter's name in lower
-/// case, such as `blur`.
-fn type_label(content: &Content) -> String {
+/// The row's type label: the content type, or a filter's or user
+/// shader's name in lower case, such as `blur`.
+fn type_label(content: &Content, shaders: &BTreeMap<String, ShaderStatus>) -> String {
+    if let Some(source) = user::source(content) {
+        let running = shaders.get(source).and_then(|s| s.running.as_ref());
+        let kind = if matches!(content, Content::Shader(_)) {
+            "shader"
+        } else {
+            "filter"
+        };
+        return running.map_or_else(|| kind.into(), |d| d.name.to_lowercase());
+    }
     match content {
         Content::Image(_) => "image".into(),
         Content::Text(_) => "text".into(),
         Content::Script(_) => "script".into(),
         Content::Video(_) => "video".into(),
+        Content::Shader(_) => "shader".into(),
         Content::Filter(f) => mvs_render::filter::find(&f.filter)
             .map_or_else(|| "filter".into(), |d| d.name.to_lowercase()),
     }
@@ -251,6 +273,10 @@ pub enum ListAction {
     AddScript,
     /// A built-in filter, by id.
     AddFilter(String),
+    /// A filter from a user shader file (a file dialog).
+    AddFilterFile,
+    /// A shader layer (a file dialog).
+    AddShader,
     Select(LayerId),
     SetEnabled(LayerId, bool),
     Rename(LayerId, String),
@@ -260,6 +286,16 @@ pub enum ListAction {
     MoveTo(LayerId, usize),
     /// Moves the layer's chain ([`chain_at`]) to start at this array index.
     MoveChain(LayerId, usize),
+}
+
+/// What a row shows on its right, besides its buttons.
+struct RowTags {
+    /// Why the layer's media can't be used.
+    error: Option<String>,
+    /// A video's proxy progress.
+    status: Option<String>,
+    /// The type label ([`type_label`]).
+    label: String,
 }
 
 /// The list's own UI state.
@@ -348,7 +384,26 @@ impl LayerList {
                         ui.close();
                     }
                 }
+                ui.separator();
+                if ui
+                    .button("From file…")
+                    .on_hover_text(
+                        "A filter from a .wgsl shader file, over the selected layer or \
+                         everything below",
+                    )
+                    .clicked()
+                {
+                    actions.push(ListAction::AddFilterFile);
+                    ui.close();
+                }
             });
+            if ui
+                .button("Shader…")
+                .on_hover_text("A layer drawn by a .wgsl shader file, above the selected layer")
+                .clicked()
+            {
+                actions.push(ListAction::AddShader);
+            }
         })
         .response
         .on_hover_text("Add a layer above the selected layer");
@@ -372,7 +427,12 @@ impl LayerList {
                         _ => None,
                     };
                     let selected = selected == Some(layer.id);
-                    let rect = self.row(ui, layer, selected, error, status, &mut actions);
+                    let tags = RowTags {
+                        error,
+                        status,
+                        label: type_label(&layer.content, media.shaders),
+                    };
+                    let rect = self.row(ui, layer, selected, tags, &mut actions);
                     row_rects.push(rect);
                 }
                 self.drop_marker(ui, project, &row_rects, &mut actions);
@@ -385,10 +445,14 @@ impl LayerList {
         ui: &mut egui::Ui,
         layer: &Layer,
         is_selected: bool,
-        error: Option<String>,
-        status: Option<String>,
+        tags: RowTags,
         actions: &mut Vec<ListAction>,
     ) -> egui::Rect {
+        let RowTags {
+            error,
+            status,
+            label,
+        } = tags;
         let id = layer.id;
         let height = ui.spacing().interact_size.y + 4.0;
         // The row's background first, so the widgets on it take their own
@@ -467,7 +531,7 @@ impl LayerList {
                 // Not selectable, so a drag that starts on it moves the row.
                 ui.add(
                     egui::Label::new(
-                        egui::RichText::new(type_label(&layer.content))
+                        egui::RichText::new(label)
                             .small()
                             .color(ui.visuals().weak_text_color()),
                     )
@@ -635,6 +699,56 @@ mod tests {
 
     fn layer(content: Content) -> Layer {
         Layer::new(LayerId(0), "x", 1, content)
+    }
+
+    /// A user shader's row: its name once a version runs, and `error` for
+    /// one that hasn't compiled or whose save doesn't.
+    #[test]
+    fn user_shader_rows() {
+        use std::sync::Arc;
+        let content = Content::Shader(mvs_core::project::ShaderContent {
+            source: "fx/plasma.wgsl".into(),
+            ..Default::default()
+        });
+        let mut shaders = BTreeMap::new();
+        assert_eq!(type_label(&content, &shaders), "shader");
+        let def = mvs_render::filter::user::load(
+            "/* mvs-filter\nname = \"Plasma\"\n*/\nfn pixel(uv: vec2f) -> vec4f { return vec4f(1.0); }\n",
+            "plasma",
+        )
+        .unwrap();
+        let running = ShaderStatus {
+            running: Some(Arc::new(def)),
+            error: None,
+        };
+        shaders.insert("fx/plasma.wgsl".to_string(), running.clone());
+        assert_eq!(type_label(&content, &shaders), "plasma");
+        let (images, videos, families, scripts) = (
+            ImageCache::default(),
+            VideoFiles::new(None),
+            Families::default(),
+            BTreeMap::new(),
+        );
+        let error = |shaders: &BTreeMap<String, ShaderStatus>| {
+            let media = MediaState {
+                images: &images,
+                videos: &videos,
+                families: &families,
+                scripts: &scripts,
+                shaders,
+            };
+            layer_error(&layer(content.clone()), media)
+        };
+        assert_eq!(error(&shaders), None);
+        let failing = ShaderStatus {
+            error: Some("line 3: oops".into()),
+            ..running
+        };
+        shaders.insert("fx/plasma.wgsl".into(), failing);
+        assert_eq!(error(&shaders).as_deref(), Some("line 3: oops"));
+        shaders.insert("fx/plasma.wgsl".into(), ShaderStatus::default());
+        assert!(error(&shaders).unwrap().contains("hasn't compiled"));
+        assert_eq!(error(&BTreeMap::new()), None, "not drawn yet");
     }
 
     fn filter(scope: FilterScope) -> Content {

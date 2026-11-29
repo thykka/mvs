@@ -105,7 +105,7 @@ fn shader_filter(
         .map(|(k, v)| ((*k).to_owned(), v.clone()))
         .collect();
     Box::new(FilterEffect {
-        def,
+        def: def.clone(),
         params: filter::pack(&def.params, &values, true),
         clock: FilterClock::default(),
         audio: FilterAudio::default(),

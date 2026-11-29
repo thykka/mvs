@@ -14,9 +14,10 @@ pub mod color_adjust;
 pub mod edge;
 pub mod gpu;
 pub mod kaleidoscope;
+pub mod user;
 
 use std::collections::BTreeMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 use mvs_script::decl::{OnChange, ParamDecl, ParamKind, ParamValue, is_color};
 use toml::{Table, Value};
@@ -36,6 +37,9 @@ pub struct FilterDef {
     /// A shader filter's WGSL after the manifest: at least
     /// `fn pixel(uv: vec2f) -> vec4f`. Empty for a native filter.
     pub shader: String,
+    /// The line of the file that `shader` starts on (1-based), so errors
+    /// in it give the file's lines.
+    pub first_line: usize,
     pub kind: Kind,
     /// Which of the on-demand audio the shader reads.
     pub audio: AudioUse,
@@ -98,8 +102,8 @@ const BUILTIN_SOURCES: &[(Kind, &str)] = &[
 
 /// The filters built into mvs, parsed once. A built-in that doesn't parse
 /// is a bug, which the unit tests catch.
-pub fn builtins() -> &'static [FilterDef] {
-    static DEFS: OnceLock<Vec<FilterDef>> = OnceLock::new();
+pub fn builtins() -> &'static [Arc<FilterDef>] {
+    static DEFS: OnceLock<Vec<Arc<FilterDef>>> = OnceLock::new();
     DEFS.get_or_init(|| {
         BUILTIN_SOURCES
             .iter()
@@ -110,6 +114,7 @@ pub fn builtins() -> &'static [FilterDef] {
                         parse_manifest(src, Origin::Builtin, Kind::Native, String::new())
                     }
                 }
+                .map(Arc::new)
                 .unwrap_or_else(|e| panic!("a built-in filter: {e}"))
             })
             .collect()
@@ -117,7 +122,7 @@ pub fn builtins() -> &'static [FilterDef] {
 }
 
 /// The definition with this id, if the build has one.
-pub fn find(id: &str) -> Option<&'static FilterDef> {
+pub fn find(id: &str) -> Option<&'static Arc<FilterDef>> {
     builtins().iter().find(|d| d.id == id)
 }
 
@@ -151,7 +156,10 @@ fn parse_source(source: &str, origin: Origin) -> Result<FilterDef, String> {
     let (manifest, shader) = rest
         .split_once("*/")
         .ok_or("the manifest's block comment isn't closed")?;
-    let def = parse_manifest(manifest, origin, Kind::Shader, shader.to_owned())?;
+    let mut def = parse_manifest(manifest, origin, Kind::Shader, shader.to_owned())?;
+    // `shader` is the source's tail.
+    let before = &source[..source.len() - shader.len()];
+    def.first_line = before.matches('\n').count() + 1;
     if !words(&def.shader)
         .collect::<Vec<_>>()
         .windows(2)
@@ -179,6 +187,7 @@ fn parse_manifest(
         units: Vec::new(),
         audio: AudioUse::of(&shader),
         shader,
+        first_line: 1,
         kind,
     };
     for (key, value) in &table {

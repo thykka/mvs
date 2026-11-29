@@ -36,6 +36,8 @@ const H: u32 = 36;
 /// Images named by their color: `"#rrggbb"` is a solid 4×4 image of it.
 struct Solids {
     textures: BTreeMap<String, Arc<ImageTexture>>,
+    /// User shader files' text, by stored path.
+    shaders: BTreeMap<String, Arc<str>>,
 }
 
 impl Solids {
@@ -49,7 +51,16 @@ impl Solids {
                 (hex([r, g, b]), Arc::new(texture))
             })
             .collect();
-        Self { textures }
+        Self {
+            textures,
+            shaders: BTreeMap::new(),
+        }
+    }
+
+    /// Adds a user shader file.
+    fn with_shader(mut self, path: &str, text: &str) -> Self {
+        self.shaders.insert(path.into(), Arc::from(text));
+        self
     }
 
     /// Adds [`SPLIT`]: an image red on its left half, blue on its right.
@@ -79,6 +90,9 @@ impl MediaSource for Solids {
     }
     fn font(&self, _: &str) -> Option<Arc<Vec<u8>>> {
         None
+    }
+    fn shader(&self, path: &str) -> Option<Arc<str>> {
+        self.shaders.get(path).cloned()
     }
 }
 
@@ -125,6 +139,7 @@ fn filter_of(id: &str, scope: FilterScope, params: Value) -> Content {
         filter: id.into(),
         scope,
         params: params.into_iter().collect(),
+        ..FilterContent::default()
     })
 }
 
@@ -583,7 +598,7 @@ fn pixel(uv: vec2f) -> vec4f {
     )
     .unwrap();
     assert!(def.audio.raw && def.audio.waveform);
-    let def = Box::leak(Box::new(def));
+    let def = Arc::new(def);
     let p = project(false, vec![]);
     let audio = sine_audio(&p);
     let n = 15;
@@ -600,7 +615,7 @@ fn pixel(uv: vec2f) -> vec4f {
         seed: 200,
     };
     let mut effect = FilterEffect {
-        def,
+        def: def.clone(),
         params: mvs_render::filter::pack(&def.params, &BTreeMap::new(), false),
         clock,
         audio: filter_audio.clone(),
@@ -662,4 +677,134 @@ fn pixel(uv: vec2f) -> vec4f {
         let got = rgb(&f, x, H / 2);
         assert!(near(got, want, 2), "x {x}: got {got:?}, want {want:?}");
     }
+}
+
+// ---- user shader files (`filter-layers.md` → User shaders) ----
+
+const INVERT: &str = "/* mvs-filter */\nfn pixel(uv: vec2f) -> vec4f {\n    let c = sample_input(uv);\n    return vec4f(1.0 - c.rgb, c.a);\n}\n";
+
+/// A shader layer of one color, from its `color` param.
+const FLAT: &str = "/* mvs-filter\n[[params]]\nname = \"color\"\ntype = \"color\"\ndefault = \"#00ff00\"\n*/\nfn pixel(uv: vec2f) -> vec4f {\n    return params.color;\n}\n";
+
+const SPECTRUM_WARP: &str = include_str!("../../../docs/scripting/examples/spectrum_warp.wgsl");
+const PLASMA: &str = include_str!("../../../docs/scripting/examples/plasma.wgsl");
+
+fn user_filter(source: &str, scope: FilterScope) -> Content {
+    Content::Filter(FilterContent {
+        source: source.into(),
+        scope,
+        ..FilterContent::default()
+    })
+}
+
+fn shader_layer(source: &str, params: Value) -> Content {
+    let Value::Object(params) = params else {
+        panic!("params are an object");
+    };
+    Content::Shader(mvs_core::project::ShaderContent {
+        source: source.into(),
+        params: params.into_iter().collect(),
+    })
+}
+
+#[test]
+fn a_user_filter_file_filters_like_a_built_in() {
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[RED]).with_shader("fx/invert.wgsl", INVERT);
+    let p = project(
+        false,
+        vec![
+            image(RED),
+            user_filter("fx/invert.wgsl", FilterScope::Below),
+        ],
+    );
+    assert_eq!(center(&draw(&gpu, &p, &media)), [0, 255, 255]);
+}
+
+/// A missing file, and one that has never compiled, pass the input
+/// through.
+#[test]
+fn missing_and_broken_user_filters_pass_through() {
+    let gpu = gpu();
+    let broken = INVERT.replace("1.0 - c.rgb", "1.0 - c.rgbz");
+    let media = Solids::new(&gpu, &[RED]).with_shader("fx/broken.wgsl", &broken);
+    for source in ["fx/missing.wgsl", "fx/broken.wgsl"] {
+        let p = project(
+            false,
+            vec![image(RED), user_filter(source, FilterScope::Below)],
+        );
+        assert_eq!(center(&draw(&gpu, &p, &media)), RED, "{source}");
+    }
+}
+
+/// A shader layer draws from nothing, composited with its own opacity,
+/// and a `"layer"` filter above it filters it.
+#[test]
+fn a_shader_layer_draws_and_composites_like_a_layer() {
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[BLUE])
+        .with_shader("fx/flat.wgsl", FLAT)
+        .with_shader("fx/invert.wgsl", INVERT);
+    let mut p = project(
+        false,
+        vec![
+            image(BLUE),
+            shader_layer("fx/flat.wgsl", json!({"color": "#ff0000"})),
+        ],
+    );
+    assert_eq!(center(&draw(&gpu, &p, &media)), RED);
+    p.layers[1].compositing.opacity = 0.5;
+    assert!(near(center(&draw(&gpu, &p, &media)), [128, 0, 128], 1));
+    p.layers[1].compositing.opacity = 1.0;
+    let id = p.alloc_layer_id();
+    let chain = user_filter("fx/invert.wgsl", FilterScope::Layer);
+    p.layers.push(Layer::new(id, "invert", 1, chain));
+    assert_eq!(center(&draw(&gpu, &p, &media)), [0, 255, 255]);
+    // Missing: draws nothing.
+    let p = project(
+        false,
+        vec![image(BLUE), shader_layer("fx/none.wgsl", json!({}))],
+    );
+    assert_eq!(center(&draw(&gpu, &p, &media)), BLUE);
+}
+
+/// The examples in `docs/scripting/examples` load, validate and draw.
+#[test]
+fn the_example_shaders_draw() {
+    use mvs_render::filter::user::load;
+    for (text, stem) in [(SPECTRUM_WARP, "spectrum_warp"), (PLASMA, "plasma")] {
+        load(text, stem).unwrap_or_else(|e| panic!("{stem}: {e}"));
+    }
+    let gpu = gpu();
+    let media = Solids::new(&gpu, &[RED])
+        .with_split(&gpu)
+        .with_shader("warp.wgsl", SPECTRUM_WARP)
+        .with_shader("plasma.wgsl", PLASMA);
+    // Silence: the spectrum is 0, so the warp moves nothing.
+    let p = project(
+        false,
+        vec![
+            image_at(SPLIT),
+            user_filter("warp.wgsl", FilterScope::Below),
+        ],
+    );
+    let f = draw(&gpu, &p, &media);
+    assert_eq!(rgb(&f, 8, H / 2), RED);
+    assert_eq!(rgb(&f, W - 8, H / 2), BLUE);
+    // Plasma: opaque, between its two colors, and not the same everywhere.
+    let p = project(
+        false,
+        vec![shader_layer(
+            "plasma.wgsl",
+            json!({"color_a": "#ff0000", "color_b": "#0000ff", "scale": 5.0}),
+        )],
+    );
+    let f = draw(&gpu, &p, &media);
+    let px: Vec<[u8; 3]> = (0..W).step_by(8).map(|x| rgb(&f, x, H / 2)).collect();
+    assert!(
+        px.iter()
+            .all(|c| c[1] == 0 && c[0] as u16 + c[2] as u16 >= 250),
+        "{px:?}"
+    );
+    assert!(px.iter().any(|c| *c != px[0]), "{px:?}");
 }

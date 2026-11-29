@@ -50,11 +50,12 @@ pub fn default_output(
     dir.join(format!("{}.mp4", stem.unwrap_or_else(|| "export".into())))
 }
 
-/// Whether any modulator or script reads the audio analysis (with audio to
-/// analyze).
+/// Whether any modulator, script or user shader reads the audio analysis
+/// (with audio to analyze).
 pub fn needs_analysis(project: &Project) -> bool {
     let reads_audio = |l: &mvs_core::project::Layer| {
         matches!(l.content, mvs_core::project::Content::Script(_))
+            || mvs_render::filter::user::source(&l.content).is_some()
             || l.modulation
                 .values()
                 .any(|m| matches!(m.source, Source::Audio(_)))
@@ -551,6 +552,11 @@ mod tests {
         p.layers.push(Layer::new(LayerId(2), "", 1, script));
         p.next_layer_id = 3;
         assert!(needs_analysis(&p), "scripts read the audio");
+        p.layers[1].content = Content::Shader(mvs_core::project::ShaderContent {
+            source: "s.wgsl".into(),
+            ..Default::default()
+        });
+        assert!(needs_analysis(&p), "user shaders can read the audio");
         p.audio = None;
         assert!(!needs_analysis(&p), "no audio, nothing to wait for");
     }

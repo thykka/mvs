@@ -22,7 +22,7 @@ use super::{AudioUse, FilterDef, Kind, builtins, params_struct, unpack};
 use crate::compositor::{
     blend_index, fullscreen_pass, fullscreen_pipeline, texture_entry, uniform_entry,
 };
-use crate::content::{DrawContext, Effect, LAYER_FORMAT, LayerTarget};
+use crate::content::{DrawContext, Effect, LAYER_FORMAT, LayerContent, LayerTarget};
 
 const PRELUDE: &str = include_str!("prelude.wgsl");
 
@@ -63,12 +63,20 @@ fn mvs_blend(s: vec4f, d: vec4f, mode: u32) -> vec4f {
 
 /// The whole WGSL module for a shader filter.
 pub fn shader_source(def: &FilterDef) -> String {
-    format!(
-        "{}\n{PRELUDE}\n// ---- {} ----\n{}\n{BLEND}\n{MAIN}",
+    shader_module(def).0
+}
+
+/// The whole WGSL module for a shader filter, and the module's line
+/// (1-based) that the filter's own code starts on.
+pub fn shader_module(def: &FilterDef) -> (String, usize) {
+    let head = format!(
+        "{}\n{PRELUDE}\n// ---- {} ----\n",
         params_struct(&def.params),
-        def.name,
-        def.shader
-    )
+        def.name.replace(['\n', '\r'], " ")
+    );
+    let line = head.matches('\n').count() + 1;
+    let module = format!("{head}{}\n{BLEND}\n{MAIN}", def.shader);
+    (module, line)
 }
 
 #[repr(C)]
@@ -114,6 +122,8 @@ pub struct FilterPipelines {
     layout: wgpu::BindGroupLayout,
     pipelines: Mutex<BTreeMap<String, Arc<wgpu::RenderPipeline>>>,
     sampler: wgpu::Sampler,
+    /// A transparent 1×1 input, for shader layers.
+    empty: wgpu::TextureView,
     pub(crate) blur: BlurPipelines,
 }
 
@@ -161,10 +171,28 @@ impl FilterPipelines {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
+        // wgpu zero-initializes a texture that's never written.
+        let empty = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("shader layer input"),
+                size: wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: LAYER_FORMAT,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&wgpu::TextureViewDescriptor::default());
         Self {
             layout,
             pipelines: Mutex::new(pipelines),
             sampler,
+            empty,
             blur: BlurPipelines::new(device),
         }
     }
@@ -261,7 +289,7 @@ impl FilterAudio {
 /// One filter at one frame: a filter layer in a chain, or a `"below"`
 /// filter on the accumulator.
 pub struct FilterEffect {
-    pub def: &'static FilterDef,
+    pub def: Arc<FilterDef>,
     /// The `Params` uniform ([`super::pack`]).
     pub params: Vec<u8>,
     pub clock: FilterClock,
@@ -283,6 +311,22 @@ impl Effect for FilterEffect {
             Kind::Shader => self.shader(ctx, encoder, src, dst),
             Kind::Native => self.native(ctx, encoder, src, dst),
         }
+    }
+}
+
+/// A shader layer's content: its user shader's effect, run on a
+/// transparent input.
+pub struct ShaderLayer(pub FilterEffect);
+
+impl LayerContent for ShaderLayer {
+    fn draw(
+        &mut self,
+        ctx: &DrawContext,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &LayerTarget,
+    ) {
+        let empty = &ctx.filters.empty;
+        self.0.apply(ctx, encoder, empty, target);
     }
 }
 
@@ -317,7 +361,7 @@ impl FilterEffect {
         dst: &LayerTarget,
     ) {
         let filters = ctx.filters;
-        let pipeline = filters.pipeline(ctx.device, self.def);
+        let pipeline = filters.pipeline(ctx.device, &self.def);
         let (c, a) = (&self.clock, &self.audio);
         let center = dst.texel_from_units(0.0, 0.0);
         let globals = GlobalsUniform {

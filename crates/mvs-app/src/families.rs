@@ -7,6 +7,7 @@ use std::sync::mpsc::{Receiver, channel};
 use mvs_core::project::DEFAULT_FAMILY;
 use mvs_render::text::installed_families;
 
+#[derive(Default)]
 pub struct Families {
     scan: Option<Receiver<Vec<String>>>,
     /// Sorted case-insensitively; empty until the scan is done.

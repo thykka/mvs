@@ -18,10 +18,11 @@ use mvs_core::media_path;
 use mvs_core::modulation::{AudioFeatures, NoAudio, Reading};
 use mvs_core::project::{
     AudioRef, Command, Content, Document, FilterContent, FilterScope, Fit, ImageContent, Layer,
-    LayerId, Project, ScriptContent, TextContent, VideoContent, file,
+    LayerId, Project, ScriptContent, ShaderContent, TextContent, VideoContent, file,
 };
 use mvs_core::time::Timing;
 use mvs_core::time::{frame_at, frame_count, frame_time};
+use mvs_render::filter::user::{self, ShaderStatus};
 use mvs_render::scripts::script_reading;
 use mvs_render::{PreviewScale, RenderSize, Scene};
 use mvs_video::probe::ProbeError;
@@ -167,7 +168,11 @@ enum Pick {
     AddImage,
     AddVideo,
     AddScript,
-    /// The new file of this layer's image or script.
+    /// A user shader file, as a filter.
+    AddFilterFile,
+    /// A user shader file, as a shader layer.
+    AddShader,
+    /// The new file of this layer's image, script or shader.
     Replace(LayerId),
     ExportTo,
     Ffmpeg,
@@ -640,6 +645,28 @@ impl App {
             .collect()
     }
 
+    /// Each user shader file's status, for the layer list and the
+    /// inspector: the version running, and why the current one doesn't
+    /// (the file can't be read, or it doesn't compile).
+    fn shader_statuses(&self) -> BTreeMap<String, ShaderStatus> {
+        let pipeline = self.preview.as_ref().map(|p| &p.pipeline);
+        // A file the preview hasn't drawn yet has no status.
+        user::sources(self.doc.project())
+            .into_iter()
+            .filter_map(|path| {
+                let status = pipeline.and_then(|p| p.shader_status(path)).cloned();
+                let status = match self.scripts.read_error(path) {
+                    Some(e) => ShaderStatus {
+                        error: Some(format!("the shader file couldn't be read: {e}")),
+                        ..status.unwrap_or_default()
+                    },
+                    None => status?,
+                };
+                Some((path.to_owned(), status))
+            })
+            .collect()
+    }
+
     fn audio_len(&self) -> f64 {
         self.loaded.as_ref().map_or(0.0, |l| l.audio.duration())
     }
@@ -901,6 +928,8 @@ impl App {
             ListAction::AddImage => self.add_image_dialog(),
             ListAction::AddVideo => self.add_video_dialog(),
             ListAction::AddScript => self.add_script_dialog(),
+            ListAction::AddFilterFile => self.add_shader_dialog(true),
+            ListAction::AddShader => self.add_shader_dialog(false),
             ListAction::AddText => {
                 let id = self.doc.alloc_layer_id();
                 self.inspector.focus_text();
@@ -915,13 +944,7 @@ impl App {
                 let Some(def) = mvs_render::filter::find(&filter) else {
                     return;
                 };
-                // Over the selected layer, or over everything when nothing
-                // is selected (`features/filter-layers.md` → UI).
-                let scope = if self.selected.is_some() {
-                    FilterScope::Layer
-                } else {
-                    FilterScope::Below
-                };
+                let scope = self.new_filter_scope();
                 let id = self.doc.alloc_layer_id();
                 self.add_layer(Layer::new(
                     id,
@@ -1067,6 +1090,8 @@ impl App {
             Pick::Open => self.open(&path),
             Pick::AddImage => self.add_image(path),
             Pick::AddScript => self.add_script(path),
+            Pick::AddFilterFile => self.add_shader(path, true),
+            Pick::AddShader => self.add_shader(path, false),
             Pick::AddVideo => self.probe_video(path, None),
             Pick::Replace(layer)
                 if self
@@ -1079,7 +1104,17 @@ impl App {
             }
             Pick::Replace(layer) => {
                 let value = self.stored_path(path).into();
-                let path = "content.path".into();
+                let user_shader = self
+                    .doc
+                    .project()
+                    .layer(layer)
+                    .is_some_and(|l| user::source(&l.content).is_some());
+                let path = if user_shader {
+                    "content.source"
+                } else {
+                    "content.path"
+                }
+                .into();
                 if let Err(e) = self.doc.apply(Command::SetParam { layer, path, value }) {
                     self.messages = vec![format!("Not changed: {e}")];
                 }
@@ -1171,6 +1206,49 @@ impl App {
         self.dialogs.request(Pick::AddScript, dialog, Mode::Open);
     }
 
+    /// From file… and Shader…: picks a `.wgsl` file, used as a filter or as
+    /// a shader layer.
+    fn add_shader_dialog(&mut self, filter: bool) {
+        let (title, pick) = if filter {
+            ("Add a filter from a shader file", Pick::AddFilterFile)
+        } else {
+            ("Add a shader layer", Pick::AddShader)
+        };
+        let dialog = self.dialog(title).add_filter("WGSL shader", &["wgsl"]);
+        self.dialogs.request(pick, dialog, Mode::Open);
+    }
+
+    /// Adds the shader file at `path` over the whole track: as a filter
+    /// with the scope Add… → Filter gives a built-in, or as a shader layer.
+    fn add_shader(&mut self, path: PathBuf, filter: bool) {
+        let source = self.stored_path(path);
+        let content = if filter {
+            Content::Filter(FilterContent {
+                source: source.clone(),
+                scope: self.new_filter_scope(),
+                ..FilterContent::default()
+            })
+        } else {
+            Content::Shader(ShaderContent {
+                source: source.clone(),
+                ..ShaderContent::default()
+            })
+        };
+        let id = self.doc.alloc_layer_id();
+        let name = media_layer_name(&source);
+        self.add_layer(Layer::new(id, name, new_seed(), content));
+    }
+
+    /// A new filter's scope: over the selected layer, or over everything
+    /// when nothing is selected (`features/filter-layers.md` → UI).
+    fn new_filter_scope(&self) -> FilterScope {
+        if self.selected.is_some() {
+            FilterScope::Layer
+        } else {
+            FilterScope::Below
+        }
+    }
+
     /// Adds the script at `path` over the whole track, with a fresh seed.
     // TODO(script): copy from the library into the project's scripts folder.
     fn add_script(&mut self, path: PathBuf) {
@@ -1188,12 +1266,14 @@ impl App {
     /// draggable split. Without layers, only the list's Add… menu.
     fn layer_panel(&mut self, ui: &mut egui::Ui) {
         let problems = self.script_problems();
+        let shaders = self.shader_statuses();
         let show_list = |app: &mut Self, ui: &mut egui::Ui| {
             let media = MediaState {
                 images: &app.images,
                 videos: &app.videos,
                 families: &app.families,
                 scripts: &problems,
+                shaders: &shaders,
             };
             let actions = app
                 .layer_list
@@ -1236,6 +1316,7 @@ impl App {
                         videos: &self.videos,
                         families: &self.families,
                         scripts: &problems,
+                        shaders: &shaders,
                     },
                 ),
                 readings: &readings,
@@ -1243,6 +1324,7 @@ impl App {
                     .preview
                     .as_ref()
                     .and_then(|p| p.pipeline.script_view(layer.id)),
+                shader: user::source(&layer.content).and_then(|s| shaders.get(s)),
             });
             let edits = self.inspector.show(ui, inspected, &time, &self.families);
             self.inspector_edits(edits);
@@ -1350,6 +1432,12 @@ impl App {
             Content::Video(_) => self
                 .dialog("Replace the video")
                 .add_filter("Video", &VIDEO_TYPES),
+            Content::Filter(f) if f.is_user() => self
+                .dialog("Replace the shader file")
+                .add_filter("WGSL shader", &["wgsl"]),
+            Content::Shader(_) => self
+                .dialog("Replace the shader file")
+                .add_filter("WGSL shader", &["wgsl"]),
             Content::Text(_) | Content::Filter(_) => return,
         };
         self.dialogs

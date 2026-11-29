@@ -94,7 +94,7 @@ pub fn all(content: &Content) -> impl Iterator<Item = &'static Param> {
     let (common, own): (&[Param], &[Param]) = match content {
         Content::Image(_) | Content::Video(_) => (COMMON, IMAGE),
         Content::Text(_) => (COMMON, TEXT),
-        Content::Script(_) => (COMMON, &[]),
+        Content::Script(_) | Content::Shader(_) => (COMMON, &[]),
         Content::Filter(_) => (&COMMON[..1], &[]),
     };
     common.iter().chain(own)
@@ -112,7 +112,11 @@ pub fn script_param<'p>(content: &Content, path: &'p str) -> Option<&'p str> {
         .next()
         .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
-    (matches!(content, Content::Script(_) | Content::Filter(_)) && ident).then_some(name)
+    let declares = matches!(
+        content,
+        Content::Script(_) | Content::Filter(_) | Content::Shader(_)
+    );
+    (declares && ident).then_some(name)
 }
 
 /// The parameter at `path`, if a layer with this content can modulate it.
@@ -161,7 +165,7 @@ pub fn slot<'a>(layer: &'a mut Layer, path: &str) -> Option<&'a mut f64> {
             "content.dim" => Some(&mut v.dim),
             _ => None,
         },
-        Content::Script(_) | Content::Filter(_) => None,
+        Content::Script(_) | Content::Filter(_) | Content::Shader(_) => None,
     }
 }
 

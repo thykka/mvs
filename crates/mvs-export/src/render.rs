@@ -11,6 +11,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use mvs_core::media_path;
 use mvs_core::project::{Content, FontRef, LayerId, Project, TextContent};
 use mvs_core::video::frame_index;
+use mvs_render::filter::user;
 use mvs_render::image::{self, ImageData};
 use mvs_render::image_layer::ImageTexture;
 use mvs_render::readback::{Frame, Readback};
@@ -33,6 +34,8 @@ pub struct LoadedMedia {
     images: BTreeMap<String, Arc<ImageTexture>>,
     fonts: BTreeMap<String, Arc<Vec<u8>>>,
     scripts: BTreeMap<String, Arc<str>>,
+    /// User shader files' text, each checked to compile.
+    shaders: BTreeMap<String, Arc<str>>,
     /// Each script's folder: its workers load its assets from there
     /// themselves, as it runs.
     script_dirs: BTreeMap<String, PathBuf>,
@@ -191,8 +194,10 @@ impl LoadedMedia {
                 _ => {}
             }
         }
+        let shaders = load_shaders(project, &base)?;
         let mut media = Self::from_data(device, queue, images);
         media.videos = Videos::load(device, queue, project, &base, ffmpeg)?;
+        media.shaders = shaders;
         media.fonts = fonts;
         media.scripts = scripts;
         media.script_dirs = script_dirs;
@@ -213,6 +218,7 @@ impl LoadedMedia {
             images,
             fonts: BTreeMap::new(),
             scripts: BTreeMap::new(),
+            shaders: BTreeMap::new(),
             script_dirs: BTreeMap::new(),
             videos: None,
         }
@@ -241,6 +247,10 @@ impl MediaSource for LoadedMedia {
         self.script_dirs.get(stored_path).cloned()
     }
 
+    fn shader(&self, stored_path: &str) -> Option<Arc<str>> {
+        self.shaders.get(stored_path).cloned()
+    }
+
     fn video(&self, layer: LayerId, stored_path: &str, t: f64) -> Option<Arc<ImageTexture>> {
         self.videos.as_ref()?.frame(layer, stored_path, t)
     }
@@ -249,6 +259,40 @@ impl MediaSource for LoadedMedia {
         let videos = self.videos.as_ref()?;
         let error = videos.error.lock().unwrap_or_else(PoisonError::into_inner);
         error.clone()
+    }
+}
+
+/// Reads every user shader file `project` uses and checks that it compiles
+/// (`features/filter-layers.md` → Loading, errors and hot reload). Export
+/// fails up front on any that's missing or doesn't, listing them all.
+pub fn load_shaders(
+    project: &Project,
+    base_dir: &str,
+) -> Result<BTreeMap<String, Arc<str>>, String> {
+    let mut shaders = BTreeMap::new();
+    let mut problems = Vec::new();
+    for stored in user::sources(project) {
+        let file = media_path::resolve(base_dir, stored);
+        let checked = std::fs::read_to_string(&file)
+            .map_err(|e| format!("couldn't read it: {e}"))
+            .and_then(|text| {
+                user::load(&text, &user::stem(stored))?;
+                Ok(text)
+            });
+        match checked {
+            Ok(text) => {
+                shaders.insert(stored.to_owned(), Arc::from(text));
+            }
+            Err(e) => problems.push(format!("{file}: {e}")),
+        }
+    }
+    if problems.is_empty() {
+        Ok(shaders)
+    } else {
+        Err(format!(
+            "shader files that can't be used:\n{}",
+            problems.join("\n")
+        ))
     }
 }
 
@@ -302,4 +346,49 @@ pub fn render_frames(
         sink.write(&frame)?;
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mvs_core::project::{FilterContent, Layer, ShaderContent};
+
+    /// Every missing or broken shader is listed, with its error.
+    #[test]
+    fn shaders_that_cant_be_used_are_all_listed() {
+        let dir = std::env::temp_dir().join(format!("mvs-export-shaders-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let good =
+            "/* mvs-filter */\nfn pixel(uv: vec2f) -> vec4f {\n    return sample_input(uv);\n}\n";
+        std::fs::write(dir.join("good.wgsl"), good).unwrap();
+        std::fs::write(dir.join("bad.wgsl"), good.replace("(uv);", "(uv)")).unwrap();
+        let mut p = Project::default();
+        let sources = [
+            Content::Filter(FilterContent {
+                source: "good.wgsl".into(),
+                ..FilterContent::default()
+            }),
+            Content::Filter(FilterContent {
+                source: "bad.wgsl".into(),
+                ..FilterContent::default()
+            }),
+            Content::Shader(ShaderContent {
+                source: "gone.wgsl".into(),
+                ..ShaderContent::default()
+            }),
+        ];
+        for content in sources {
+            let id = p.alloc_layer_id();
+            p.layers.push(Layer::new(id, "l", 1, content));
+        }
+        let base = dir.to_string_lossy();
+        let err = load_shaders(&p, &base).unwrap_err();
+        assert!(err.contains("bad.wgsl: line 4: expected `;`"), "{err}");
+        assert!(err.contains("gone.wgsl: couldn't read it"), "{err}");
+        assert!(!err.contains("good.wgsl"), "{err}");
+        p.layers.truncate(1);
+        let loaded = load_shaders(&p, &base).unwrap();
+        assert_eq!(loaded.keys().collect::<Vec<_>>(), ["good.wgsl"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

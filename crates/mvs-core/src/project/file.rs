@@ -14,12 +14,12 @@ pub const FORMAT: &str = "mvs-project";
 
 /// The schema version this build writes. Bumping it means adding a migration
 /// to [`MIGRATIONS`] and a fixture (guardrail #15).
-pub const CURRENT_VERSION: u32 = 3;
+pub const CURRENT_VERSION: u32 = 4;
 
 type Migration = fn(&mut Map<String, Value>) -> Result<(), String>;
 
 /// `MIGRATIONS[i]` turns version `i + 1` into version `i + 2`.
-const MIGRATIONS: [Migration; CURRENT_VERSION as usize - 1] = [v1_to_v2, v2_to_v3];
+const MIGRATIONS: [Migration; CURRENT_VERSION as usize - 1] = [v1_to_v2, v2_to_v3, v3_to_v4];
 
 /// v2 splits the transform's uniform `scale` into `scale_x` and `scale_y`,
 /// linked, and a modulator on `scale` moves to `scale_x`, which Y follows.
@@ -59,6 +59,13 @@ fn v2_to_v3(map: &mut Map<String, Value>) -> Result<(), String> {
     for layer in layers.iter_mut().filter_map(Value::as_object_mut) {
         layer.remove("effects");
     }
+    Ok(())
+}
+
+/// v4 adds user shaders (`features/filter-layers.md` → User shaders): a
+/// filter's `source` and the `"shader"` content type. Both are new, so a v3
+/// file needs no change; the bump keeps older builds from dropping them.
+fn v3_to_v4(_map: &mut Map<String, Value>) -> Result<(), String> {
     Ok(())
 }
 
@@ -340,6 +347,39 @@ mod tests {
         let loaded = from_json(&text).unwrap();
         assert_eq!(loaded.project, sample());
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+    }
+
+    #[test]
+    fn a_filter_has_an_id_or_a_source_not_both() {
+        use crate::project::{FilterContent, FilterScope};
+        let mut p = sample();
+        let id = p.alloc_layer_id();
+        let filter = FilterContent {
+            filter: "blur".into(),
+            source: "shaders/warp.wgsl".into(),
+            scope: FilterScope::Below,
+            ..FilterContent::default()
+        };
+        p.layers
+            .push(Layer::new(id, "f", 1, Content::Filter(filter.clone())));
+        let err = from_json(&to_json(&p)).unwrap_err();
+        assert!(err.to_string().contains("not both"), "{err}");
+        // A user filter stores no `filter` key, and a built-in no `source`.
+        let user = FilterContent {
+            filter: String::new(),
+            ..filter.clone()
+        };
+        p.layers[1].content = Content::Filter(user);
+        let text = to_json(&p);
+        assert!(text.contains("\"source\": \"shaders/warp.wgsl\""), "{text}");
+        assert!(!text.contains("\"filter\":"), "{text}");
+        assert_eq!(from_json(&text).unwrap().project, p);
+        let builtin = FilterContent {
+            source: String::new(),
+            ..filter
+        };
+        p.layers[1].content = Content::Filter(builtin);
+        assert!(!to_json(&p).contains("\"source\""));
     }
 
     #[test]

@@ -19,12 +19,13 @@ use mvs_core::modulation::keyframes::{self, Key};
 use mvs_core::modulation::params::Param;
 use mvs_core::modulation::{Modulator, Reading, params};
 use mvs_core::project::{
-    Content, FilterContent, FontRef, ImageContent, Layer, Project, ScriptContent, TextContent,
-    VideoContent,
+    Content, FilterContent, FontRef, ImageContent, Layer, Project, ScriptContent, ShaderContent,
+    TextContent, VideoContent,
 };
 use mvs_core::rng::SeededRng;
 use mvs_core::time::{Timing, frame_count};
 use mvs_render::filter;
+use mvs_render::filter::user::ShaderStatus;
 use mvs_render::scripts::{ScriptView, keyed_param};
 use mvs_script::decl::{OnChange, ParamDecl, ParamKind};
 use serde_json::Value;
@@ -128,10 +129,28 @@ pub fn defaults_for(layer: &Layer) -> Layer {
         // Reset keeps the filter: the type can't change.
         Content::Filter(f) => Content::Filter(FilterContent {
             filter: f.filter.clone(),
+            source: f.source.clone(),
             ..FilterContent::default()
+        }),
+        Content::Shader(s) => Content::Shader(ShaderContent {
+            source: s.source.clone(),
+            ..ShaderContent::default()
         }),
     };
     Layer::new(layer.id, "", 1, content)
+}
+
+/// A filter layer's definition: a built-in's, or the running version of a
+/// user file.
+fn filter_def<'a>(
+    content: &FilterContent,
+    shader: Option<&'a ShaderStatus>,
+) -> Option<&'a std::sync::Arc<filter::FilterDef>> {
+    if content.is_user() {
+        shader?.running.as_ref()
+    } else {
+        filter::find(&content.filter)
+    }
 }
 
 /// Puts every declared script or filter param's value (keyed at frame `n`,
@@ -252,6 +271,8 @@ pub struct Inspected<'a> {
     pub readings: &'a BTreeMap<String, Reading>,
     /// A script layer's runtime state.
     pub script: Option<&'a ScriptView>,
+    /// A user shader file's status, for a user filter or a shader layer.
+    pub shader: Option<&'a ShaderStatus>,
 }
 
 /// The inspector's own UI state.
@@ -311,6 +332,7 @@ impl Inspector {
             media_error,
             readings,
             script,
+            shader,
         }) = inspected
         {
             // The fields show keyed parameters at the playhead.
@@ -327,8 +349,13 @@ impl Inspector {
                     fill_declared_params(&mut json, &mut defaults, at, &s.params, decls);
                 }
                 (Content::Filter(f), _) => {
-                    if let Some(def) = filter::find(&f.filter) {
+                    if let Some(def) = filter_def(f, shader) {
                         fill_declared_params(&mut json, &mut defaults, at, &f.params, &def.params);
+                    }
+                }
+                (Content::Shader(s), _) => {
+                    if let Some(def) = shader.and_then(|s| s.running.as_ref()) {
+                        fill_declared_params(&mut json, &mut defaults, at, &s.params, &def.params);
                     }
                 }
                 _ => {}
@@ -347,6 +374,7 @@ impl Inspector {
                 time,
                 families,
                 script,
+                shader,
             };
             // Both ways: a panel narrower than the fields scrolls sideways
             // instead of growing (`DESIGN.md` → MVP UI).
@@ -411,6 +439,8 @@ struct Fields<'a> {
     families: &'a Families,
     /// The script layer's runtime state, for a script layer.
     script: Option<&'a ScriptView>,
+    /// The user shader file's status, for a user filter or a shader layer.
+    shader: Option<&'a ShaderStatus>,
 }
 
 impl Fields<'_> {
@@ -447,7 +477,9 @@ impl Fields<'_> {
                 f.label_hint = Some("How the filtered result combines with the input");
                 f.choice(ui, "Blend", "compositing.blend", BLEND_MODES);
             });
-            self.section(ui, "Filter", true, |f, ui| f.filter_content(ui, content));
+            self.section(ui, "Filter", true, |f, ui| {
+                f.filter_content(ui, content, media_error);
+            });
             return;
         }
         self.section(ui, "Compositing", false, |f, ui| {
@@ -482,6 +514,10 @@ impl Fields<'_> {
                 f.param(ui, "Dim", "content.dim", PERCENT);
             }
             Content::Script(_) => f.script_content(ui, media_error),
+            Content::Shader(_) => {
+                f.shader_file(ui, media_error);
+                f.shader_params(ui);
+            }
             Content::Text(text) => f.text_content(ui, text),
             Content::Filter(_) => unreachable!("filters have sections of their own"),
         });
@@ -489,7 +525,12 @@ impl Fields<'_> {
 
     /// The scope, then the params the filter declares. An unknown filter
     /// shows its id and stored params, read-only.
-    fn filter_content(&mut self, ui: &mut egui::Ui, content: &FilterContent) {
+    fn filter_content(
+        &mut self,
+        ui: &mut egui::Ui,
+        content: &FilterContent,
+        media_error: Option<String>,
+    ) {
         self.row(ui, "Scope", Some("content.scope"), |f, ui| {
             let current = f
                 .get("content.scope")
@@ -519,6 +560,11 @@ impl Fields<'_> {
                 f.set("content.scope", o.into());
             }
         });
+        if content.is_user() {
+            self.shader_file(ui, media_error);
+            self.shader_params(ui);
+            return;
+        }
         let Some(def) = filter::find(&content.filter) else {
             self.error_row(
                 ui,
@@ -533,6 +579,34 @@ impl Fields<'_> {
                     ui.weak(show_default(value));
                 });
             }
+            return;
+        };
+        for (decl, unit) in def.params.iter().zip(&def.units) {
+            self.filter_param(ui, decl, *unit);
+        }
+    }
+
+    /// A user shader's file with Replace…, and its error with its line.
+    fn shader_file(&mut self, ui: &mut egui::Ui, media_error: Option<String>) {
+        self.media_at(ui, "Shader", "content.source", media_error, true);
+        let running = self.shader.and_then(|s| s.running.as_ref());
+        let failing = self.shader.is_some_and(|s| s.error.is_some());
+        if running.is_some() && failing {
+            ui.label("");
+            ui.vertical(|ui| {
+                ui.set_width(self.field_width);
+                ui.add(egui::Label::new(
+                    egui::RichText::new("The last version that compiled keeps running.").weak(),
+                ));
+            });
+            ui.label("");
+            ui.end_row();
+        }
+    }
+
+    /// The params the running version of a user shader declares.
+    fn shader_params(&mut self, ui: &mut egui::Ui) {
+        let Some(def) = self.shader.and_then(|s| s.running.clone()) else {
             return;
         };
         for (decl, unit) in def.params.iter().zip(&def.units) {
@@ -1455,11 +1529,19 @@ impl Fields<'_> {
     /// The media file's row; with `show_error`, its error in full on a row
     /// below, where it can be selected and copied.
     fn media(&mut self, ui: &mut egui::Ui, label: &str, error: Option<String>, show_error: bool) {
-        let path = self
-            .get("content.path")
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
+        self.media_at(ui, label, "content.path", error, show_error);
+    }
+
+    /// As [`Fields::media`], for a file stored at `key`.
+    fn media_at(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: &str,
+        key: &str,
+        error: Option<String>,
+        show_error: bool,
+    ) {
+        let path = self.get(key).as_str().unwrap_or_default().to_owned();
         self.row(ui, label, None, |f, ui| {
             if ui
                 .button("Replace…")

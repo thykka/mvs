@@ -241,6 +241,11 @@ impl Layer {
                 }
             }
             Content::Text(text) => text.validate().map_err(|e| format!("layer {id}: {e}"))?,
+            Content::Filter(f) if !f.filter.is_empty() && f.is_user() => {
+                return Err(format!(
+                    "layer {id}: a filter has a built-in's id or a source file, not both"
+                ));
+            }
             _ => {}
         }
         for (path, m) in &self.modulation {
@@ -277,7 +282,9 @@ impl Layer {
             },
             Content::Script(s) => vec![s.path.as_str()],
             Content::Video(v) => vec![v.path.as_str()],
+            Content::Filter(f) if !f.source.is_empty() => vec![f.source.as_str()],
             Content::Filter(_) => Vec::new(),
+            Content::Shader(s) => vec![s.source.as_str()],
         }
     }
 
@@ -290,7 +297,9 @@ impl Layer {
             },
             Content::Script(s) => vec![&mut s.path],
             Content::Video(v) => vec![&mut v.path],
+            Content::Filter(f) if !f.source.is_empty() => vec![&mut f.source],
             Content::Filter(_) => Vec::new(),
+            Content::Shader(s) => vec![&mut s.source],
         }
     }
 }
@@ -389,6 +398,9 @@ pub enum Content {
     Video(VideoContent),
     /// A filter layer (`features/filter-layers.md`).
     Filter(FilterContent),
+    /// A user shader drawing a layer of its own (`features/filter-layers.md`
+    /// → User shaders).
+    Shader(ShaderContent),
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -481,11 +493,34 @@ pub enum SeekChoice {
 #[serde(default)]
 pub struct FilterContent {
     /// The filter definition's id, such as `color_adjust`. An id the build
-    /// doesn't know passes its input through.
+    /// doesn't know passes its input through. Empty for a user shader.
+    #[serde(skip_serializing_if = "String::is_empty")]
     pub filter: String,
+    /// A user shader file, project-relative like a script's path. Empty for
+    /// a built-in. A filter has `filter` or `source`, never both.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub source: String,
     pub scope: FilterScope,
     /// As [`ScriptContent::params`]: a missing entry uses the filter's
     /// default.
+    pub params: BTreeMap<String, Value>,
+}
+
+impl FilterContent {
+    /// Whether this filter is a user shader file rather than a built-in.
+    pub fn is_user(&self) -> bool {
+        !self.source.is_empty()
+    }
+}
+
+/// A shader layer's content: a user shader file that draws the layer, with
+/// the values set for its declared params.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ShaderContent {
+    /// The shader file, project-relative like a script's path.
+    pub source: String,
+    /// As [`ScriptContent::params`].
     pub params: BTreeMap<String, Value>,
 }
 

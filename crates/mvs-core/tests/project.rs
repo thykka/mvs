@@ -11,7 +11,7 @@ use mvs_core::modulation::{
 use mvs_core::project::file::{self, CURRENT_VERSION, LoadError, Warning};
 use mvs_core::project::{
     AudioRef, Command, Content, Document, FilterContent, FilterScope, ImageContent, Layer, LayerId,
-    Project, ScriptContent, TextContent, VideoContent,
+    Project, ScriptContent, ShaderContent, TextContent, VideoContent,
 };
 use mvs_core::rng::SeededRng;
 use mvs_core::testkit::{fixtures, roundtrip, undo};
@@ -38,7 +38,7 @@ fn load(text: &str) -> Result<Project, LoadError> {
 
 /// The current-version fixture, as a project with every kind of data in it.
 fn sample() -> Project {
-    load(&std::fs::read_to_string(fixtures_dir().join("project_v3.mvs.json")).unwrap()).unwrap()
+    load(&std::fs::read_to_string(fixtures_dir().join("project_v4.mvs.json")).unwrap()).unwrap()
 }
 
 /// [`sample`] with room for the generator to pick new layer IDs.
@@ -97,7 +97,7 @@ fn param(layer: &Layer, rng: &mut SeededRng) -> (String, Value) {
                 json!(["#00000080", "#ff0080"][pick(rng, 2)]),
             ),
         },
-        (_, Content::Script(_)) => {
+        (_, Content::Script(_) | Content::Shader(_)) => {
             let key = ["count", "speed", "color"][pick(rng, 3)];
             let value = match pick(rng, 3) {
                 0 => Value::Null,
@@ -123,7 +123,7 @@ fn new_layer(p: &Project, rng: &mut SeededRng) -> Layer {
             break id;
         }
     };
-    let content = match pick(rng, 5) {
+    let content = match pick(rng, 6) {
         0 => Content::Image(ImageContent {
             path: "img/new.png".into(),
             ..ImageContent::default()
@@ -136,6 +136,10 @@ fn new_layer(p: &Project, rng: &mut SeededRng) -> Layer {
         3 => Content::Script(ScriptContent {
             path: "scripts/new.lua".into(),
             ..ScriptContent::default()
+        }),
+        4 => Content::Shader(ShaderContent {
+            source: "shaders/new.wgsl".into(),
+            ..ShaderContent::default()
         }),
         _ => Content::Filter(FilterContent {
             filter: "color_adjust".into(),

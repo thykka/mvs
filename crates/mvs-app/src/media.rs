@@ -108,7 +108,8 @@ impl FontFiles {
     }
 }
 
-/// The resolved paths of every script layer's file.
+/// The resolved paths of every script layer's file, and of every user
+/// shader file.
 fn wanted_scripts(project: &Project, base_dir: &str) -> BTreeSet<String> {
     project
         .layers
@@ -117,13 +118,15 @@ fn wanted_scripts(project: &Project, base_dir: &str) -> BTreeSet<String> {
             Content::Script(ScriptContent { path, .. }) if !path.is_empty() => {
                 Some(media_path::resolve(base_dir, path))
             }
-            _ => None,
+            other => mvs_render::filter::user::source(other)
+                .map(|path| media_path::resolve(base_dir, path)),
         })
         .collect()
 }
 
-/// The text of every script file the project uses, kept current by a file
-/// watcher.
+/// The text of every script file and user shader file the project uses,
+/// kept current by a file watcher: a save hot-reloads either
+/// (`features/filter-layers.md` → Loading, errors and hot reload).
 pub struct ScriptFiles {
     /// By resolved path: the text, or why it couldn't be read.
     entries: BTreeMap<String, Result<Arc<str>, String>>,
@@ -244,7 +247,12 @@ impl ScriptFiles {
                 Err(_) if matches!(known, Some(Ok(_))) => {}
                 Err(e) => {
                     if known.is_none() {
-                        errors.push(format!("Couldn't read the script {path}: {e}"));
+                        let what = if path.ends_with(".wgsl") {
+                            "shader file"
+                        } else {
+                            "script"
+                        };
+                        errors.push(format!("Couldn't read the {what} {path}: {e}"));
                     }
                     if !matches!(known, Some(Err(old)) if *old == e) {
                         self.entries.insert(path, Err(e));
@@ -304,10 +312,13 @@ impl ScriptFiles {
 
     /// Why a script file couldn't be read.
     pub fn error(&self, stored: &str) -> Option<String> {
-        match self.entry(stored)? {
-            Ok(_) => None,
-            Err(e) => Some(format!("the script file couldn't be read: {e}")),
-        }
+        self.read_error(stored)
+            .map(|e| format!("the script file couldn't be read: {e}"))
+    }
+
+    /// Why a file couldn't be read, as the OS said it.
+    pub fn read_error(&self, stored: &str) -> Option<String> {
+        self.entry(stored)?.as_ref().err().cloned()
     }
 
     /// Changes whenever a script's text does.
@@ -339,6 +350,10 @@ impl MediaSource for Media<'_> {
 
     fn script_dir(&self, stored_path: &str) -> Option<PathBuf> {
         self.scripts.dir(stored_path)
+    }
+
+    fn shader(&self, stored_path: &str) -> Option<Arc<str>> {
+        self.scripts.script(stored_path)
     }
 
     fn video(&self, layer: LayerId, stored_path: &str, t: f64) -> Option<Arc<ImageTexture>> {
@@ -404,6 +419,46 @@ mod tests {
         s.sync_with(&scripts(&["b.lua"]), dir, false, read);
         assert!(s.script("a.lua").is_none());
         assert_eq!(s.dir("sub/b.lua"), Some(PathBuf::from("/proj/sub")));
+    }
+
+    /// User shader files are read and watched with the scripts.
+    #[test]
+    fn shader_files_are_read_with_the_scripts() {
+        use mvs_core::project::{FilterContent, ShaderContent};
+        let mut p = scripts(&["a.lua"]);
+        let filter = Content::Filter(FilterContent {
+            source: "fx/warp.wgsl".into(),
+            ..FilterContent::default()
+        });
+        let shader = Content::Shader(ShaderContent {
+            source: "fx/plasma.wgsl".into(),
+            ..ShaderContent::default()
+        });
+        p.layers.push(Layer::new(LayerId(8), "f", 0, filter));
+        p.layers.push(Layer::new(LayerId(9), "s", 0, shader));
+        let mut s = ScriptFiles::new(None);
+        let errors = s.sync_with(&p, Path::new("/proj"), false, |path| {
+            if path.ends_with("plasma.wgsl") {
+                Err("gone".into())
+            } else {
+                Ok(path.to_string())
+            }
+        });
+        assert_eq!(
+            errors,
+            ["Couldn't read the shader file /proj/fx/plasma.wgsl: gone"]
+        );
+        let media = Media {
+            images: &ImageCache::default(),
+            fonts: &FontFiles::default(),
+            scripts: &s,
+            videos: &VideoFiles::new(None),
+        };
+        assert_eq!(
+            media.shader("fx/warp.wgsl").as_deref(),
+            Some("/proj/fx/warp.wgsl")
+        );
+        assert_eq!(s.read_error("fx/plasma.wgsl").as_deref(), Some("gone"));
     }
 
     #[test]
