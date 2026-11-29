@@ -23,7 +23,7 @@ use mvs_core::project::{
 use mvs_core::time::Timing;
 use mvs_core::time::{frame_at, frame_count, frame_time};
 use mvs_render::filter::user::{self, ShaderStatus};
-use mvs_render::scripts::script_reading;
+use mvs_render::scripts::{Declared, declared_reading};
 use mvs_render::{PreviewScale, RenderSize, Scene};
 use mvs_video::probe::ProbeError;
 
@@ -762,11 +762,32 @@ impl App {
             .as_ref()
             .map_or_else(|| self.current_frame(), |s| s.frame);
         let audio = audio_features(&self.analysis);
-        let modulation = preview.pipeline.modulation();
-        let info = preview
-            .pipeline
-            .script_view(layer.id)
-            .and_then(|v| v.info.as_ref());
+        let pipeline = &preview.pipeline;
+        let modulation = pipeline.modulation();
+        // The params the layer declares: a script's, a filter's (built-in
+        // or the running version of a user file) or a shader layer's.
+        let decls = match &layer.content {
+            Content::Script(_) => pipeline
+                .script_view(layer.id)
+                .and_then(|v| v.info.as_ref())
+                .map(|i| i.params.clone()),
+            Content::Filter(f) if !f.is_user() => {
+                mvs_render::filter::find(&f.filter).map(|d| d.params.clone())
+            }
+            other => user::source(other)
+                .and_then(|s| pipeline.shader_def(s))
+                .map(|d| d.params.clone()),
+        };
+        let stored = match &layer.content {
+            Content::Script(s) => Some(&s.params),
+            Content::Filter(f) => Some(&f.params),
+            Content::Shader(s) => Some(&s.params),
+            _ => None,
+        };
+        let declared = decls
+            .as_deref()
+            .zip(stored)
+            .map(|(params, stored)| Declared { params, stored });
         layer
             .modulation
             .keys()
@@ -774,7 +795,7 @@ impl App {
                 let r = modulation
                     .reading(project, audio, layer, path, frame)
                     .or_else(|| {
-                        script_reading(project, audio, layer, info?, modulation, path, frame)
+                        declared_reading(project, audio, layer, declared?, modulation, path, frame)
                     })?;
                 Some((path.clone(), r))
             })

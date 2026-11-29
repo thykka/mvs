@@ -771,24 +771,29 @@ pub fn keyed_param(
     }
 }
 
-/// A modulated script parameter's reading at frame `n`, for the
-/// inspector's meter; `None` unless `path` is a declared number param with
-/// a modulator.
-pub fn script_reading(
+/// A layer's declared params (a script's, a filter's or a shader's) and the
+/// values stored for them.
+#[derive(Clone, Copy)]
+pub struct Declared<'a> {
+    pub params: &'a [ParamDecl],
+    pub stored: &'a BTreeMap<String, serde_json::Value>,
+}
+
+/// A modulated declared parameter's reading at frame `n`, for the
+/// inspector's meter, for any layer that declares params; `None` unless
+/// `path` is a declared number param with a modulator.
+pub fn declared_reading(
     project: &Project,
     audio: &dyn AudioFeatures,
     layer: &Layer,
-    info: &Info,
+    declared: Declared,
     modulation: &ModulationState,
     path: &str,
     n: u64,
 ) -> Option<Reading> {
-    let Content::Script(content) = &layer.content else {
-        return None;
-    };
     let m = layer.modulation.get(path)?;
     let name = path.strip_prefix("content.params.")?;
-    let decl = info.params.iter().find(|d| d.name == name)?;
+    let decl = declared.params.iter().find(|d| d.name == name)?;
     let ParamKind::Number {
         min, max, integer, ..
     } = decl.kind
@@ -797,7 +802,7 @@ pub fn script_reading(
     };
     let keyed_base = keyed_param(project, layer, decl, path, n);
     let ParamValue::Number(base) =
-        keyed_base.unwrap_or_else(|| decl.value_for(content.params.get(name)))
+        keyed_base.unwrap_or_else(|| decl.value_for(declared.stored.get(name)))
     else {
         return None;
     };
@@ -853,5 +858,60 @@ fn inputs(
             bar_phase: tempo.bar_phase(audio_t),
         },
         audio: scene.audio.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mvs_core::modulation::{Lfo, Modulator, Source};
+    use mvs_core::project::{FilterContent, ShaderContent};
+    use serde_json::json;
+
+    /// Filters and shader layers get the inspector's reading of a
+    /// modulated param, as scripts do: from their own declarations.
+    #[test]
+    fn declared_params_of_any_layer_have_readings() {
+        let def = crate::filter::user::load(
+            "/* mvs-filter\n[[params]]\nname = \"gain\"\ntype = \"number\"\nmin = 0.0\nmax = 10.0\ndefault = 1.0\n*/\nfn pixel(uv: vec2f) -> vec4f { return vec4f(params.gain); }\n",
+            "gain",
+        )
+        .unwrap();
+        let stored = BTreeMap::from([("gain".to_string(), json!(2.0))]);
+        let contents = [
+            Content::Shader(ShaderContent {
+                source: "gain.wgsl".into(),
+                params: stored.clone(),
+            }),
+            Content::Filter(FilterContent {
+                source: "gain.wgsl".into(),
+                params: stored.clone(),
+                ..FilterContent::default()
+            }),
+        ];
+        let project = Project::default();
+        let audio = AudioData::silent();
+        let path = "content.params.gain";
+        for content in contents {
+            let mut layer = Layer::new(LayerId(1), "l", 1, content);
+            let lfo = Source::Lfo(Lfo::default());
+            layer
+                .modulation
+                .insert(path.into(), Modulator::new(lfo, 3.0));
+            let declared = Declared {
+                params: &def.params,
+                stored: &stored,
+            };
+            let state = ModulationState::default();
+            let r = declared_reading(&project, &audio, &layer, declared, &state, path, 7)
+                .expect("a reading");
+            let m = &layer.modulation[path];
+            let want = apply(m, &Param::script(0.0, 10.0, false), 2.0, r.shaped);
+            assert_eq!(r.value, want, "from the stored 2.0, not the default");
+            let other = "content.params.nope";
+            assert!(
+                declared_reading(&project, &audio, &layer, declared, &state, other, 7).is_none()
+            );
+        }
     }
 }
