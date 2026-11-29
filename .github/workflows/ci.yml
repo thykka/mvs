@@ -3,9 +3,11 @@ name: ci
 
 on:
   push:
-    # main only receives fast-forwards of branches already checked here,
-    # and pushing main runs Tier 1 in the pre-push hook.
-    branches-ignore: [main]
+    # Feature branches are checked by the git hooks, which run the same tiers.
+    # CI is the backstop on what was merged, on a clean machine, and its
+    # cache carries over from one main run to the next. "Run workflow"
+    # (workflow_dispatch) checks any branch by hand.
+    branches: [main]
     # No check reads markdown. Keep in step with the hooks' --skip-if-docs-only.
     paths-ignore: ['**.md']
   workflow_dispatch:
