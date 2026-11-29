@@ -1569,6 +1569,33 @@ mod tests {
         assert_eq!(step_decimals(0.001), 3);
         assert_eq!(step_decimals(1.0 / 3.0), 6);
     }
+
+    /// Every declared number param gets its drag speed and decimals from
+    /// one rule, with or without a unit.
+    #[test]
+    fn declared_numbers_drag_by_their_step_or_range() {
+        use filter::Unit as U;
+        let n = |unit, min, max, step, integer| {
+            let u = number_unit(unit, min, max, step, integer);
+            (u.speed, u.decimals, u.suffix)
+        };
+        assert_eq!(n(U::None, 0.0, 10.0, None, false), (0.05, 3, ""));
+        assert_eq!(n(U::None, 0.0, 10.0, Some(0.0001), false), (0.0001, 4, ""));
+        assert_eq!(n(U::None, 1.0, 5000.0, None, true), (24.995, 0, ""));
+        assert_eq!(
+            n(U::None, 1.0, 32.0, None, true),
+            (0.2, 0, ""),
+            "at least 0.2"
+        );
+        assert_eq!(n(U::None, 0.0, 100.0, Some(4.0), true), (4.0, 0, ""));
+        assert_eq!(n(U::Units, 0.0, 500.0, None, false), (0.5, 1, " u"));
+        assert_eq!(
+            n(U::Degrees, -180.0, 180.0, Some(0.25), false),
+            (0.25, 2, "°")
+        );
+        let f64_inf = f64::INFINITY;
+        assert_eq!(n(U::None, -f64_inf, f64_inf, None, false).0, 0.05);
+    }
     use super::*;
     use mvs_core::project::{BlendMode, Fit, LayerId, TextAlign, TextAnchor};
 
