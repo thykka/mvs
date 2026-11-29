@@ -38,4 +38,5 @@ On a lesson, before doing anything else:
 - A background command returns immediately; wait for its completion notification before acting as if it ran. State how long something took only from `date` or a timestamp.
 - When a tool's output contradicts what you believe, verify the belief before attributing the difference to the tool.
 - In desktop sessions, run `git fetch`, `git rebase` and `git push` as separate plain commands, with no `cd`, chaining or redirects: the sandbox exclusion only matches a bare `git push …`, and the fetch needs `github.com` in `allowed_domains`.
+- When a feature takes on an existing feature's behavior, generalize that feature's code and point the spec at its decisions; don't add a parallel copy or restate them.
 - Never edit this file without the user's explicit approval. Propose additions in chat (see the lessons loop in `docs/dev/LESSONS.md`).
