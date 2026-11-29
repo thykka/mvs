@@ -16,6 +16,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
+- **First: declared params, one path** ([spec](features/declared-params.md), a handoff from the `filters/user-shader-files` session, 2026-11-29). Scripts, filters and shader layers handle their params through parallel copies, which caused two bugs found by the user that day. Ask the user whether to branch from `filters/user-shader-files` or from `main` after merging it.
 - The rest of the user shader items in `ROADMAP.md` (designed 2026-11-29, `filter-layers.md` → User shaders): device-loss recovery, then `SHADERS.md` (the two examples exist already, in `docs/scripting/examples/`). Then Phase 3.
 
 ## Known issues
