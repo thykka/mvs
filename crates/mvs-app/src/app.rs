@@ -764,25 +764,13 @@ impl App {
         let audio = audio_features(&self.analysis);
         let pipeline = &preview.pipeline;
         let modulation = pipeline.modulation();
-        // The params the layer declares: a script's, a filter's (built-in
-        // or the running version of a user file) or a shader layer's.
-        let decls = match &layer.content {
-            Content::Script(_) => pipeline
-                .script_view(layer.id)
-                .and_then(|v| v.info.as_ref())
-                .map(|i| i.params.clone()),
-            Content::Filter(f) if !f.is_user() => {
-                mvs_render::filter::find(&f.filter).map(|d| d.params.clone())
-            }
-            other => user::source(other)
-                .and_then(|s| pipeline.shader_def(s))
-                .map(|d| d.params.clone()),
-        };
-        let stored = layer.content.declared_params();
-        let declared = decls
-            .as_deref()
-            .zip(stored)
-            .map(|(params, stored)| Declared { params, stored });
+        let declared = pipeline
+            .declarations(layer)
+            .zip(layer.content.declared_params())
+            .map(|(d, stored)| Declared {
+                params: d.params,
+                stored,
+            });
         layer
             .modulation
             .keys()
@@ -1341,6 +1329,10 @@ impl App {
                     .as_ref()
                     .and_then(|p| p.pipeline.script_view(layer.id)),
                 shader: user::source(&layer.content).and_then(|s| shaders.get(s)),
+                declared: self
+                    .preview
+                    .as_ref()
+                    .and_then(|p| p.pipeline.declarations(layer)),
             });
             let edits = self.inspector.show(ui, inspected, &time, &self.families);
             self.inspector_edits(edits);
@@ -1665,6 +1657,8 @@ impl App {
 
     /// The timeline strip under the transport, and what its input does.
     fn strip(&mut self, ui: &mut egui::Ui) {
+        let pipeline = self.preview.as_ref().map(|p| &p.pipeline);
+        let declared = |l: &Layer| Some(pipeline?.declarations(l)?.params);
         let cx = StripContext {
             project: self.doc.project(),
             end: self.project_end(),
@@ -1684,6 +1678,7 @@ impl App {
                     _ => None,
                 })
                 .collect(),
+            declared: &declared,
         };
         let playhead = cx.playhead;
         let actions = self.strip.show(ui, &cx);

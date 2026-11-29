@@ -34,6 +34,7 @@ use mvs_audio::peaks::PeakOverview;
 use mvs_core::modulation::keyframes::{Ease, Key, KeyValue, key_frame};
 use mvs_core::project::{Content, Layer, LayerId, Project};
 use mvs_core::time::{Timing, frame_at, frame_time};
+use mvs_script::decl::ParamDecl;
 
 use crate::inspector::option_label;
 use crate::key_edit::{self, KeyRef, Selection};
@@ -80,6 +81,8 @@ pub struct StripContext<'a> {
     pub selected: Option<LayerId>,
     /// Video layers whose proxy is being made, with how far it is (0 to 1).
     pub proxy_progress: BTreeMap<LayerId, f32>,
+    /// The params a layer declares, which its key rows follow.
+    pub declared: &'a dyn Fn(&Layer) -> Option<&'a [ParamDecl]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -317,7 +320,7 @@ impl Strip {
             self.keys = key_edit::pruned(&self.keys, project);
         }
         self.seen_selected = cx.selected;
-        let rows = key_rows::rows(project, &self.expanded);
+        let rows = key_rows::rows(project, &self.expanded, cx.declared);
         let size = egui::vec2(width, WAVE_HEIGHT + rows.len() as f32 * ROW_HEIGHT);
         let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         let wave_rect = egui::Rect::from_min_size(rect.min, egui::vec2(width, WAVE_HEIGHT));

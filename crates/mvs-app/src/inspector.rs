@@ -24,6 +24,7 @@ use mvs_core::project::{
 };
 use mvs_core::rng::SeededRng;
 use mvs_core::time::{Timing, frame_count};
+use mvs_render::declarations::Declarations;
 use mvs_render::filter;
 use mvs_render::filter::user::ShaderStatus;
 use mvs_render::scripts::{ScriptView, keyed_param};
@@ -150,20 +151,7 @@ fn step_decimals(step: f64) -> usize {
         .unwrap_or(6)
 }
 
-/// A filter layer's definition: a built-in's, or the running version of a
-/// user file.
-fn filter_def<'a>(
-    content: &FilterContent,
-    shader: Option<&'a ShaderStatus>,
-) -> Option<&'a std::sync::Arc<filter::FilterDef>> {
-    if content.is_user() {
-        shader?.running.as_ref()
-    } else {
-        filter::find(&content.filter)
-    }
-}
-
-/// Puts every declared script or filter param's value (keyed at frame `n`,
+/// Puts every declared param's value (keyed at frame `n`,
 /// stored in `stored`, or the default) into the inspected layer's JSON, and
 /// its default into the defaults, so the generic fields read them like any
 /// other parameter.
@@ -193,6 +181,33 @@ fn fill_declared_params(
     if let Some(c) = defaults.get_mut("content") {
         c["params"] = Value::Object(default_values);
     }
+}
+
+/// How a declared number param shows: in its unit (`u` or `°`), or plain
+/// with a drag speed from its range. A `step` sets the speed, one step per
+/// pixel, and the decimals the field shows; values aren't snapped to it.
+/// An integer moves at least one per 5 pixels.
+fn number_unit(unit: filter::Unit, min: f64, max: f64, step: Option<f64>, integer: bool) -> Unit {
+    let span = max - min;
+    let mut shown = match unit {
+        filter::Unit::Units => UNITS,
+        filter::Unit::Degrees => DEGREES,
+        filter::Unit::None => Unit {
+            factor: 1.0,
+            suffix: "",
+            decimals: if integer { 0 } else { 3 },
+            speed: if span.is_finite() { span / 200.0 } else { 0.05 },
+            coarse: None,
+        },
+    };
+    if let Some(step) = step {
+        shown.speed = step;
+        shown.decimals = shown.decimals.max(step_decimals(step));
+    }
+    if integer {
+        shown.speed = shown.speed.max(0.2);
+    }
+    shown
 }
 
 /// How a number shows: stored × `factor`, with a suffix.
@@ -279,10 +294,13 @@ pub struct Inspected<'a> {
     pub media_error: Option<String>,
     /// The layer's modulated parameters at the frame on screen.
     pub readings: &'a BTreeMap<String, Reading>,
-    /// A script layer's runtime state.
+    /// A script layer's runtime state: its seek mode, state and log.
     pub script: Option<&'a ScriptView>,
-    /// A user shader file's status, for a user filter or a shader layer.
+    /// A user shader file's status, for a user filter or a shader layer:
+    /// its error rows.
     pub shader: Option<&'a ShaderStatus>,
+    /// The params the layer declares (`FramePipeline::declarations`).
+    pub declared: Option<Declarations<'a>>,
 }
 
 /// The inspector's own UI state.
@@ -343,6 +361,7 @@ impl Inspector {
             readings,
             script,
             shader,
+            declared,
         }) = inspected
         {
             // The fields show keyed parameters at the playhead.
@@ -350,25 +369,9 @@ impl Inspector {
             keyframes::resolve(&mut shown, project, time.frame);
             let mut json = serde_json::to_value(&shown).unwrap_or_default();
             let mut defaults = serde_json::to_value(defaults_for(layer)).unwrap_or_default();
-            let decls = script
-                .and_then(|s| s.info.as_ref())
-                .map(|i| i.params.as_slice());
-            let at = (project, layer, time.frame);
-            match (&layer.content, decls) {
-                (Content::Script(s), Some(decls)) => {
-                    fill_declared_params(&mut json, &mut defaults, at, &s.params, decls);
-                }
-                (Content::Filter(f), _) => {
-                    if let Some(def) = filter_def(f, shader) {
-                        fill_declared_params(&mut json, &mut defaults, at, &f.params, &def.params);
-                    }
-                }
-                (Content::Shader(s), _) => {
-                    if let Some(def) = shader.and_then(|s| s.running.as_ref()) {
-                        fill_declared_params(&mut json, &mut defaults, at, &s.params, &def.params);
-                    }
-                }
-                _ => {}
+            if let (Some(d), Some(stored)) = (declared, layer.content.declared_params()) {
+                let at = (project, layer, time.frame);
+                fill_declared_params(&mut json, &mut defaults, at, stored, d.params);
             }
             let mut f = Fields {
                 state: self,
@@ -385,6 +388,7 @@ impl Inspector {
                 families,
                 script,
                 shader,
+                declared,
             };
             // Both ways: a panel narrower than the fields scrolls sideways
             // instead of growing (`DESIGN.md` → MVP UI).
@@ -451,6 +455,8 @@ struct Fields<'a> {
     script: Option<&'a ScriptView>,
     /// The user shader file's status, for a user filter or a shader layer.
     shader: Option<&'a ShaderStatus>,
+    /// The params the layer declares.
+    declared: Option<Declarations<'a>>,
 }
 
 impl Fields<'_> {
@@ -526,7 +532,7 @@ impl Fields<'_> {
             Content::Script(_) => f.script_content(ui, media_error),
             Content::Shader(_) => {
                 f.shader_file(ui, media_error);
-                f.shader_params(ui);
+                f.declared_params(ui);
             }
             Content::Text(text) => f.text_content(ui, text),
             Content::Filter(_) => unreachable!("filters have sections of their own"),
@@ -572,10 +578,7 @@ impl Fields<'_> {
         });
         if content.is_user() {
             self.shader_file(ui, media_error);
-            self.shader_params(ui);
-            return;
-        }
-        let Some(def) = filter::find(&content.filter) else {
+        } else if self.declared.is_none() {
             self.error_row(
                 ui,
                 &format!(
@@ -589,11 +592,8 @@ impl Fields<'_> {
                     ui.weak(show_default(value));
                 });
             }
-            return;
-        };
-        for (decl, unit) in def.params.iter().zip(&def.units) {
-            self.filter_param(ui, decl, *unit);
         }
+        self.declared_params(ui);
     }
 
     /// A user shader's file with Replace…, and its error with its line.
@@ -614,58 +614,14 @@ impl Fields<'_> {
         }
     }
 
-    /// The params the running version of a user shader declares.
-    fn shader_params(&mut self, ui: &mut egui::Ui) {
-        let Some(def) = self.shader.and_then(|s| s.running.clone()) else {
+    /// The params the layer declares, in their order.
+    fn declared_params(&mut self, ui: &mut egui::Ui) {
+        let Some(declared) = self.declared else {
             return;
         };
-        for (decl, unit) in def.params.iter().zip(&def.units) {
-            self.filter_param(ui, decl, *unit);
+        for (decl, unit) in declared.iter() {
+            self.declared_param(ui, decl, unit);
         }
-    }
-
-    /// One declared filter param, with the unit its manifest gives.
-    fn filter_param(&mut self, ui: &mut egui::Ui, decl: &ParamDecl, unit: filter::Unit) {
-        let ParamKind::Number {
-            min,
-            max,
-            integer,
-            step,
-            ..
-        } = &decl.kind
-        else {
-            return self.declared_param(ui, decl);
-        };
-        let path = format!("content.params.{}", decl.name);
-        let label = decl.name.replace('_', " ");
-        let mut shown = match unit {
-            filter::Unit::Units => UNITS,
-            filter::Unit::Degrees => DEGREES,
-            filter::Unit::None => {
-                let span = max - min;
-                Unit {
-                    factor: 1.0,
-                    suffix: "",
-                    decimals: if *integer { 0 } else { 3 },
-                    speed: if *integer {
-                        0.2
-                    } else if span.is_finite() {
-                        span / 200.0
-                    } else {
-                        0.05
-                    },
-                    coarse: None,
-                }
-            }
-        };
-        if let Some(step) = *step {
-            // The manifest's step: a drag moves one step per pixel (an
-            // integer's, one per 5 pixels), and the field shows its decimals.
-            shown.speed = if *integer { 0.2 * step } else { step };
-            shown.decimals = shown.decimals.max(step_decimals(step));
-        }
-        let param = Param::script(*min, *max, *integer);
-        self.param_with(ui, &label, &path, shown, &param);
     }
 
     /// The script file, its seek mode, Reset, its state, then the params it
@@ -756,13 +712,7 @@ impl Fields<'_> {
             ui.label("");
             ui.end_row();
         }
-        let decls = script
-            .and_then(|s| s.info.as_ref())
-            .map(|i| i.params.clone())
-            .unwrap_or_default();
-        for decl in &decls {
-            self.declared_param(ui, decl);
-        }
+        self.declared_params(ui);
         let log = script.map(|s| &s.log).filter(|l| !l.is_empty());
         if let Some(log) = log {
             ui.label("Log");
@@ -783,9 +733,10 @@ impl Fields<'_> {
         }
     }
 
-    /// One declared script or filter parameter. Reset removes the stored
-    /// value, so the declared default (even a changed one) applies.
-    fn declared_param(&mut self, ui: &mut egui::Ui, decl: &ParamDecl) {
+    /// One declared parameter, a number in its unit (`filter::Unit::None`
+    /// for a script's). Reset removes the stored value, so the declared
+    /// default (even a changed one) applies.
+    fn declared_param(&mut self, ui: &mut egui::Ui, decl: &ParamDecl, unit: filter::Unit) {
         let path = format!("content.params.{}", decl.name);
         let mut label = decl.name.replace('_', " ");
         if decl.on_change == OnChange::Restart {
@@ -801,17 +752,9 @@ impl Fields<'_> {
                 integer,
                 ..
             } => {
-                let span = max - min;
-                let speed = step.unwrap_or(if span.is_finite() { span / 200.0 } else { 0.05 });
-                let unit = Unit {
-                    factor: 1.0,
-                    suffix: "",
-                    decimals: if *integer { 0 } else { 3 },
-                    speed: if *integer { speed.max(0.2) } else { speed },
-                    coarse: None,
-                };
+                let shown = number_unit(unit, *min, *max, *step, *integer);
                 let param = Param::script(*min, *max, *integer);
-                self.param_with(ui, &label, &path, unit, &param);
+                self.param_with(ui, &label, &path, shown, &param);
             }
             ParamKind::Bool { .. } => self.checkbox(ui, &label, &path),
             ParamKind::Color { .. } => self.color(ui, &label, &path),

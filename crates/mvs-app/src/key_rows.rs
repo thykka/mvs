@@ -9,7 +9,8 @@ use eframe::egui::Color32;
 use mvs_core::color;
 use mvs_core::modulation::keyframes::{self, Key, KeyValue, Kind, key_frame, modulator_field};
 use mvs_core::modulation::rate::Clock;
-use mvs_core::project::{Content, Layer, LayerId, Project};
+use mvs_core::project::{Layer, LayerId, Project};
+use mvs_script::decl::ParamDecl;
 
 /// Amber: keys, in the inspector's key button and the strip's diamonds.
 pub const KEY_AMBER: Color32 = Color32::from_rgb(240, 170, 40);
@@ -32,13 +33,19 @@ impl Row {
 }
 
 /// The rows under the waveform: each layer, topmost first like the layer
-/// list, followed by a row per keyed path while it's expanded.
-pub fn rows(project: &Project, expanded: &BTreeSet<LayerId>) -> Vec<Row> {
+/// list, followed by a row per keyed path while it's expanded. `declared`
+/// gives the params a layer declares (`FramePipeline::declarations`).
+pub fn rows<'a>(
+    project: &Project,
+    expanded: &BTreeSet<LayerId>,
+    declared: impl Fn(&Layer) -> Option<&'a [ParamDecl]>,
+) -> Vec<Row> {
     let mut rows = Vec::new();
     for (i, layer) in project.layers.iter().enumerate().rev() {
         rows.push(Row::Layer(i));
         if expanded.contains(&layer.id) {
-            rows.extend(paths(layer).into_iter().map(|p| Row::Path(i, p)));
+            let paths = paths(layer, declared(layer));
+            rows.extend(paths.into_iter().map(|p| Row::Path(i, p)));
         }
     }
     rows
@@ -74,31 +81,31 @@ const LABELS: &[(&str, &str)] = &[
     ("content.shadow.color", "Shadow color"),
 ];
 
-/// Where a path sorts: its parameter in the inspector's order (script
-/// params after the listed ones, by name; a filter's in its manifest's
-/// order), then the parameter itself before its modulator's amount and rate.
-fn order<'a>(layer: &Layer, path: &'a str) -> (usize, &'a str, u8) {
+/// Where a path sorts: its parameter in the inspector's order (declared
+/// params after the listed ones, in their declaration order; then, by
+/// name, any the declarations don't have or all while they aren't known),
+/// then the parameter itself before its modulator's amount and rate.
+fn order<'a>(declared: Option<&[ParamDecl]>, path: &'a str) -> (usize, &'a str, u8) {
     let (param, field) = match modulator_field(path) {
         Some((param, "amount")) => (param, 1),
         Some((param, _)) => (param, 2),
         None => (path, 0),
     };
-    let declared = match (&layer.content, param.strip_prefix("content.params.")) {
-        (Content::Filter(f), Some(name)) => mvs_render::filter::find(&f.filter)
-            .and_then(|d| d.params.iter().position(|p| p.name == name)),
-        _ => None,
-    };
+    let declared = param
+        .strip_prefix("content.params.")
+        .zip(declared)
+        .and_then(|(name, decls)| decls.iter().position(|p| p.name == name));
     let rank = LABELS
         .iter()
         .position(|(p, _)| *p == param)
-        .unwrap_or(LABELS.len() + declared.unwrap_or(0));
+        .unwrap_or(LABELS.len() + declared.unwrap_or(usize::MAX - LABELS.len()));
     (rank, param, field)
 }
 
-/// A layer's keyed paths in row order.
-pub fn paths(layer: &Layer) -> Vec<String> {
+/// A layer's keyed paths in row order, with the params it declares.
+pub fn paths(layer: &Layer, declared: Option<&[ParamDecl]>) -> Vec<String> {
     let mut paths: Vec<&String> = layer.keyframes.keys().collect();
-    paths.sort_by(|a, b| order(layer, a).cmp(&order(layer, b)));
+    paths.sort_by(|a, b| order(declared, a).cmp(&order(declared, b)));
     paths.into_iter().cloned().collect()
 }
 
@@ -292,12 +299,12 @@ mod tests {
         let b = text_layer(2);
         p.layers = vec![a, b];
         assert_eq!(
-            rows(&p, &BTreeSet::new()),
+            rows(&p, &BTreeSet::new(), |_| None),
             vec![Row::Layer(1), Row::Layer(0)]
         );
         let open = BTreeSet::from([LayerId(1)]);
         assert_eq!(
-            rows(&p, &open),
+            rows(&p, &open, |_| None),
             vec![
                 Row::Layer(1),
                 Row::Layer(0),
@@ -325,14 +332,63 @@ mod tests {
         ] {
             l.keyframes.insert(path.into(), vec![]);
         }
+        let manifest = &mvs_render::filter::find("kaleidoscope").unwrap().params;
         assert_eq!(
-            paths(&l),
+            paths(&l, Some(manifest)),
             [
                 "compositing.opacity",
                 "content.params.angle",
                 "content.params.zoom"
             ]
         );
+    }
+
+    /// A user shader's rows follow its manifest too, not its names, and a
+    /// keyed param the file no longer declares comes after the declared.
+    #[test]
+    fn user_shader_params_follow_their_manifest() {
+        let def = mvs_render::filter::parse_user(
+            "/* mvs-filter\n\
+             [[params]]\nname = \"zoom\"\ntype = \"number\"\ndefault = 1\n\
+             [[params]]\nname = \"angle\"\ntype = \"number\"\ndefault = 0\n\
+             */\nfn pixel(uv: vec2f) -> vec4f { return vec4f(0.0); }\n",
+            "warp",
+        )
+        .unwrap();
+        let mut l = Layer::new(
+            LayerId(1),
+            "w",
+            1,
+            Content::Shader(mvs_core::project::ShaderContent {
+                source: "warp.wgsl".into(),
+                ..Default::default()
+            }),
+        );
+        for path in [
+            "content.params.angle",
+            "content.params.gone",
+            "compositing.opacity",
+            "modulation.content.params.zoom.amount",
+            "content.params.zoom",
+        ] {
+            l.keyframes.insert(path.into(), vec![]);
+        }
+        assert_eq!(
+            paths(&l, Some(&def.params)),
+            [
+                "compositing.opacity",
+                "content.params.zoom",
+                "modulation.content.params.zoom.amount",
+                "content.params.angle",
+                "content.params.gone",
+            ]
+        );
+        let mut p = project();
+        p.layers = vec![l];
+        let open = BTreeSet::from([LayerId(1)]);
+        let rows = rows(&p, &open, |_| Some(&def.params));
+        assert_eq!(rows[1], Row::Path(0, "compositing.opacity".into()));
+        assert_eq!(rows[2], Row::Path(0, "content.params.zoom".into()));
     }
 
     #[test]
@@ -349,7 +405,7 @@ mod tests {
             l.keyframes.insert(path.into(), vec![]);
         }
         assert_eq!(
-            paths(&l),
+            paths(&l, None),
             vec![
                 "enabled",
                 "compositing.opacity",
