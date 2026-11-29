@@ -54,7 +54,7 @@ Each phase begins with a short design interview, and its results are written int
 
 ## Phase 2: Effects
 
-- [ ] `script`: live param edits while paused: a changed draw input redraws the frame, persisted canvases redraw from the frame before, and `on_change = "restart"` params start the layer over ([spec](features/script-runtime.md#live-edits-while-paused))
+- [x] `script`: live param edits while paused: a changed draw input redraws the frame, persisted canvases redraw from the frame before, and `on_change = "restart"` params start the layer over ([spec](features/script-runtime.md#live-edits-while-paused))
 - [ ] Shader filter effects in the layer effect stack: color correction, feedback, kaleidoscope, blur, displacement…
 - [ ] User authorable shader filters
 
