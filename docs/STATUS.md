@@ -8,7 +8,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
-- Live script param edits while paused (`script-runtime.md` → Live edits while paused, 2026-11-29): tested headless only. To check on Windows: pause on a script layer, type in a text param and drag a number param, and the preview follows; an `on_change = "restart"` param shows ↻ and restarts the layer (in resimulate mode, with the progress bar when paused, at once when playing); a pixel-mode trail script doesn't smear when a param is dragged while paused.
+- Nothing.
 
 ## In progress
 
