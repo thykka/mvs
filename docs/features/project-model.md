@@ -77,6 +77,7 @@ One plain-data project model that all other features read, saved as human-readab
   - Older versions load through a chain of migration functions, `v1→v2→…`.
   - v2 split the transform's `scale` into linked `scale_x` and `scale_y`; a modulator on `compositing.transform.scale` moves to `scale_x`.
   - v3 drops each layer's `effects` array, an always-empty placeholder; filters are layers instead (`filter-layers.md`).
+  - v4 adds user shaders: a filter's `source` and the `"shader"` content type (`filter-layers.md` → User shaders). A v3 file needs no change; the bump keeps older builds from loading a file whose user shaders they'd drop.
   - Unknown fields produce a **warning** that lists them, and the project still loads. The warning says that saving will drop those fields.
 
 ### Commands and undo
