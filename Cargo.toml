@@ -32,10 +32,3 @@ unimplemented = "warn"
 
 [profile.release]
 strip = true
-
-# Dependencies are optimized in dev builds too: unoptimized, decoding a video
-# proxy frame (the `image` crate's JPEG decoder) took 100 ms instead of 2, so
-# `cargo run` played video at under 10 fps. mvs's own crates stay unoptimized
-# for debugging.
-[profile.dev.package."*"]
-opt-level = 3
