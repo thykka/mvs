@@ -25,6 +25,7 @@ use mvs_script::draw::DrawList;
 
 use crate::compositor::{Compositor, FrameItem, FrameSettings, LayerInput};
 use crate::content::{Effect, LayerContent};
+use crate::declarations::{self, Declarations};
 use crate::filter;
 use crate::filter::FilterDef;
 use crate::filter::gpu::{FilterAudio, FilterClock, FilterEffect, ShaderLayer};
@@ -225,6 +226,15 @@ impl FramePipeline {
     /// The version of a user shader file that runs, as of the last draw.
     pub fn shader_def(&self, stored_path: &str) -> Option<&Arc<FilterDef>> {
         self.shaders.def(stored_path)
+    }
+
+    /// The params a layer declares (`declarations::of`): a script's from
+    /// its running version, a built-in filter's, or the running version of
+    /// a user filter's or shader layer's file, as of the last draw. `None`
+    /// while not loaded, or for content without params.
+    pub fn declarations(&self, layer: &Layer) -> Option<Declarations<'_>> {
+        let script = self.scripts.view(layer.id).and_then(|v| v.info.as_ref());
+        declarations::of(&layer.content, script, |path| self.shaders.def(path))
     }
 
     /// Changes whenever a user shader file's status does: the preview
@@ -436,11 +446,7 @@ fn filter_effect(
     let Content::Filter(content) = &layer.content else {
         return None;
     };
-    let def = if content.is_user() {
-        shaders.def(&content.source)?
-    } else {
-        filter::find(&content.filter)?
-    };
+    let def = declarations::running_def(&layer.content, |path| shaders.def(path))?;
     let effect = effect(
         project,
         scene,
@@ -474,7 +480,7 @@ fn shader_effect(
     let Content::Shader(content) = &layer.content else {
         return None;
     };
-    let def = shaders.def(&content.source)?;
+    let def = declarations::running_def(&layer.content, |path| shaders.def(path))?;
     Some(effect(
         project,
         scene,

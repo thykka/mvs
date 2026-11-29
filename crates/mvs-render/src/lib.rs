@@ -15,6 +15,7 @@
 pub mod color;
 pub mod compositor;
 pub mod content;
+pub mod declarations;
 pub mod filter;
 pub mod fit;
 pub mod frame;
