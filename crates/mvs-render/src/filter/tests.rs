@@ -395,7 +395,8 @@ fn native_filters_read_their_packed_params() {
     assert_eq!(unpack(&def.params, &bytes, "nope"), None);
 }
 
-/// A number's or an integer's `step` is kept; an integer's defaults to 1.
+/// A number's or an integer's `step` is kept; without one there's none, as
+/// for a script param.
 #[test]
 fn steps() {
     let def = with_params(
@@ -413,5 +414,32 @@ fn steps() {
             _ => unreachable!(),
         })
         .collect();
-    assert_eq!(steps, [Some(0.05), Some(4.0), Some(1.0), None]);
+    assert_eq!(steps, [Some(0.05), Some(4.0), None, None]);
+}
+
+/// A manifest's number rules are the script params' own
+/// (`mvs_script::decl::number_param`): the same declaration gives the same
+/// error through either parser.
+#[test]
+fn number_rules_are_the_script_params() {
+    for (toml, lua) in [
+        ("step = 0\ndefault = 0", "{0, step = 0}"),
+        ("min = 3\nmax = 2\ndefault = 2", "{2, min = 3, max = 2}"),
+        ("max = 1\ndefault = 2", "{2, max = 1}"),
+    ] {
+        let manifest = with_params(&format!(
+            "[[params]]\nname = \"a\"\ntype = \"number\"\n{toml}\n"
+        ))
+        .unwrap_err();
+        let script = script_param_error(&format!("params = {{ a = {lua} }}"));
+        let rule = script.strip_prefix("params.a: ").unwrap();
+        assert_eq!(manifest, format!("param a: {rule}"), "{toml:?}");
+    }
+}
+
+/// The error a Lua `params` declaration gives.
+fn script_param_error(source: &str) -> String {
+    let lua = mlua::Lua::new();
+    lua.load(source).exec().unwrap();
+    mvs_script::decl::read(&lua.globals(), source).unwrap_err()
 }

@@ -19,7 +19,10 @@ pub mod user;
 use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
-use mvs_script::decl::{OnChange, ParamDecl, ParamKind, ParamValue, is_color};
+use mvs_script::decl::{
+    NumberDecl, OnChange, ParamDecl, ParamKind, ParamValue, Whole, choice_param, color_param,
+    is_identifier, number_param,
+};
 use toml::{Table, Value};
 
 /// A filter's id, name, params and shader.
@@ -277,36 +280,11 @@ fn param(p: &Table) -> Result<(ParamDecl, Unit), String> {
     }
     let default = p.get("default").ok_or_else(|| what("needs a default"))?;
     let mut unit = Unit::None;
+    // The TOML's shape is checked here; the declaration's rules are the
+    // script params' (`mvs_script::decl`), so each exists once.
     let kind = match ty {
         "number" | "integer" => {
-            let integer = ty == "integer";
-            let bound =
-                |key: &str, none: f64| p.get(key).map_or(Ok(none), |v| number(v, &what(key)));
-            let min = bound("min", f64::NEG_INFINITY)?;
-            let max = bound("max", f64::INFINITY)?;
-            let default = number(default, &what("default"))?;
-            if integer
-                && [min, max, default]
-                    .iter()
-                    .any(|v| v.is_finite() && v.fract() != 0.0)
-            {
-                return Err(what(
-                    "an integer param's min, max and default are whole numbers",
-                ));
-            }
-            if !(min <= default && default <= max) {
-                return Err(what(&format!("default {default} is outside {min}…{max}")));
-            }
-            let step = p
-                .get("step")
-                .map(|v| number(v, &what("step")))
-                .transpose()?;
-            if step.is_some_and(|s| !(s > 0.0 && s.is_finite())) {
-                return Err(what("step must be above 0"));
-            }
-            if integer && step.is_some_and(|s| s.fract() != 0.0) {
-                return Err(what("an integer param's step is a whole number"));
-            }
+            let get = |key: &str| p.get(key).map(|v| number(v, &what(key))).transpose();
             if let Some(u) = p.get("unit") {
                 unit = match u.as_str() {
                     Some("units") => Unit::Units,
@@ -314,26 +292,24 @@ fn param(p: &Table) -> Result<(ParamDecl, Unit), String> {
                     _ => return Err(what("unit must be \"units\" or \"degrees\"")),
                 };
             }
-            ParamKind::Number {
-                default,
-                min,
-                max,
-                step: step.or(integer.then_some(1.0)),
-                integer,
-            }
+            number_param(NumberDecl {
+                default: number(default, &what("default"))?,
+                min: get("min")?,
+                max: get("max")?,
+                step: get("step")?,
+                whole: if ty == "integer" {
+                    Whole::Required
+                } else {
+                    Whole::No
+                },
+            })
         }
-        "bool" => ParamKind::Bool {
+        "bool" => Ok(ParamKind::Bool {
             default: default
                 .as_bool()
                 .ok_or_else(|| what("default must be true or false"))?,
-        },
-        "color" => {
-            let default = string(default, &what("default"))?;
-            if !is_color(&default) {
-                return Err(what("default must be #rrggbb or #rrggbbaa"));
-            }
-            ParamKind::Color { default }
-        }
+        }),
+        "color" => color_param(string(default, &what("default"))?),
         _ => {
             let choices = p
                 .get("choices")
@@ -342,29 +318,16 @@ fn param(p: &Table) -> Result<(ParamDecl, Unit), String> {
                 .iter()
                 .map(|c| string(c, &what("choices")))
                 .collect::<Result<Vec<_>, _>>()?;
-            let default = string(default, &what("default"))?;
-            if !choices.contains(&default) {
-                return Err(what(&format!(
-                    "default {default:?} isn't one of the choices"
-                )));
-            }
-            ParamKind::Choice { default, choices }
+            choice_param(string(default, &what("default"))?, choices)
         }
-    };
+    }
+    .map_err(|e| what(&e))?;
     let decl = ParamDecl {
         name,
         kind,
         on_change: OnChange::Draw,
     };
     Ok((decl, unit))
-}
-
-fn is_identifier(s: &str) -> bool {
-    let mut chars = s.chars();
-    chars
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
-        && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 /// Where a param sits in the `Params` uniform, and its WGSL type.

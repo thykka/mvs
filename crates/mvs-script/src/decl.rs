@@ -224,7 +224,9 @@ pub fn is_color(s: &str) -> bool {
         .is_some_and(|h| matches!(h.len(), 6 | 8) && h.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
-fn is_identifier(s: &str) -> bool {
+/// A name that can be a path segment: letters, digits and `_`, not
+/// starting with a digit.
+pub fn is_identifier(s: &str) -> bool {
     let mut chars = s.chars();
     chars
         .next()
@@ -437,26 +439,25 @@ fn parse_param(value: &Value) -> Result<(ParamKind, OnChange), String> {
         return Err("choices only applies to type = \"choice\"".into());
     }
     let kind = match (ty.as_str(), default) {
-        ("number", Value::Integer(i)) => number_param(i as f64, min, max, step),
-        ("number", Value::Number(n)) => number_param(n, min, max, step),
+        ("number", Value::Integer(i)) => number_param(NumberDecl {
+            default: i as f64,
+            min,
+            max,
+            step,
+            whole: Whole::Infer,
+        }),
+        ("number", Value::Number(default)) => number_param(NumberDecl {
+            default,
+            min,
+            max,
+            step,
+            whole: Whole::Infer,
+        }),
         ("bool", Value::Boolean(default)) => Ok(ParamKind::Bool { default }),
-        ("color", Value::String(s)) => {
-            let default = s.to_string_lossy();
-            if is_color(&default) {
-                Ok(ParamKind::Color { default })
-            } else {
-                Err(format!("\"{default}\" isn't a color like \"#ff0080\""))
-            }
-        }
+        ("color", Value::String(s)) => color_param(s.to_string_lossy()),
         ("choice", Value::String(s)) => {
-            let default = s.to_string_lossy();
             let choices = choices.ok_or("needs choices = {\"a\", \"b\", …}")?;
-            if !choices.contains(&default) {
-                return Err(format!(
-                    "the default \"{default}\" isn't one of the choices"
-                ));
-            }
-            Ok(ParamKind::Choice { default, choices })
+            choice_param(s.to_string_lossy(), choices)
         }
         ("text", Value::String(s)) => Ok(ParamKind::Text {
             default: s.to_string_lossy(),
@@ -472,12 +473,39 @@ fn parse_param(value: &Value) -> Result<(ParamKind, OnChange), String> {
     Ok((kind, on_change))
 }
 
-fn number_param(
-    default: f64,
-    min: Option<f64>,
-    max: Option<f64>,
-    step: Option<f64>,
-) -> Result<ParamKind, String> {
+/// Whether a number param holds whole numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Whole {
+    /// When its default and its step (if given) are: a Lua `params` entry.
+    Infer,
+    /// Always, and its min, max, default and step must be whole: a
+    /// manifest's `type = "integer"`.
+    Required,
+    /// Never: a manifest's `type = "number"`.
+    No,
+}
+
+/// A number param's declaration, from Lua `params` or a filter manifest,
+/// before it's checked.
+#[derive(Clone, Copy, Debug)]
+pub struct NumberDecl {
+    pub default: f64,
+    pub min: Option<f64>,
+    pub max: Option<f64>,
+    pub step: Option<f64>,
+    pub whole: Whole,
+}
+
+/// Checks a number param's declaration. Every declarer goes through this,
+/// so a rule for numbers exists once.
+pub fn number_param(d: NumberDecl) -> Result<ParamKind, String> {
+    let NumberDecl {
+        default,
+        min,
+        max,
+        step,
+        whole,
+    } = d;
     if !default.is_finite() {
         return Err("the default must be a finite number".into());
     }
@@ -485,16 +513,35 @@ fn number_param(
         min.unwrap_or(f64::NEG_INFINITY),
         max.unwrap_or(f64::INFINITY),
     );
+    if min.is_nan() || max.is_nan() {
+        return Err("min and max must be numbers".into());
+    }
     if min > max {
         return Err("min is above max".into());
     }
     if !(min..=max).contains(&default) {
         return Err(format!("the default {default} is outside {min}…{max}"));
     }
-    if step.is_some_and(|s| s <= 0.0) {
+    if step.is_some_and(|s| !(s > 0.0 && s.is_finite())) {
         return Err("step must be above 0".into());
     }
-    let integer = default.fract() == 0.0 && step.is_none_or(|s| s.fract() == 0.0);
+    let is_whole = |v: f64| v.fract() == 0.0;
+    let integer = match whole {
+        Whole::Infer => is_whole(default) && step.is_none_or(is_whole),
+        Whole::Required => {
+            if [min, max, default]
+                .iter()
+                .any(|v| v.is_finite() && !is_whole(*v))
+            {
+                return Err("an integer param's min, max and default are whole numbers".into());
+            }
+            if step.is_some_and(|s| !is_whole(s)) {
+                return Err("an integer param's step is a whole number".into());
+            }
+            true
+        }
+        Whole::No => false,
+    };
     Ok(ParamKind::Number {
         default,
         min,
@@ -502,6 +549,30 @@ fn number_param(
         step,
         integer,
     })
+}
+
+/// Checks a color param's default.
+pub fn color_param(default: String) -> Result<ParamKind, String> {
+    if is_color(&default) {
+        Ok(ParamKind::Color { default })
+    } else {
+        Err(format!(
+            "the default \"{default}\" isn't a color like #rrggbb or #rrggbbaa"
+        ))
+    }
+}
+
+/// Checks a choice param's default against its choices.
+pub fn choice_param(default: String, choices: Vec<String>) -> Result<ParamKind, String> {
+    if choices.is_empty() {
+        return Err("needs at least one choice".into());
+    }
+    if !choices.contains(&default) {
+        return Err(format!(
+            "the default \"{default}\" isn't one of the choices"
+        ));
+    }
+    Ok(ParamKind::Choice { default, choices })
 }
 
 fn string_list(v: &Value) -> Result<Vec<String>, String> {
