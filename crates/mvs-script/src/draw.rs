@@ -663,6 +663,7 @@ pub fn install(lua: &Lua, shared: &Rc<DrawShared>) -> Result<()> {
         ("peek", "peek() reads the pixel buffer"),
         ("poke", "poke() writes the pixel buffer"),
         ("pal", "pal() sets the palette"),
+        ("text_line", "text_line() draws with pixel lines"),
     ] {
         let message = format!("{what}, so it only works in pixel mode");
         register(lua, shared, name, move |_, _: mlua::MultiValue| {

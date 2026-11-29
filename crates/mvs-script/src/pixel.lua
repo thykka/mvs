@@ -14,10 +14,11 @@
 -- than the buffer, never from a coordinate: past 2^53, adding 1 to a float
 -- doesn't change it, so `for y = 1e300, 1e300 + 5` would never end.
 
-local ffi, V, raise, argb, ptext, pimage, reset_palette = ...
+local ffi, V, raise, argb, ptext, pimage, reset_palette, line_font = ...
 local cast, fill = ffi.cast, ffi.fill
 local floor, sqrt, abs = math.floor, math.sqrt, math.abs
 local type, tostring, format = type, tostring, string.format
+local byte, lower, char = string.byte, string.lower, string.char
 local INF = math.huge
 local TAG = 4294967296 -- 2^32: rgb() and hsv() mark alpha-carrying colors with it
 local OPAQUE = 4278190080 -- 0xff000000
@@ -678,6 +679,111 @@ function api.image(img, x, y, w, h)
   num(x, "image", 2)
   num(y, "image", 3)
   return pimage(img, floor(x) + ox, floor(y) + oy, w, h)
+end
+
+-- text_line(): the line font (line_font.lua), drawn with lines, so it
+-- scales smoothly to any size. Each glyph's width (the rightmost x of its
+-- points, in cells) is worked out once here.
+local MAX_TEXT_BYTES = 100000
+local glyph_width = {}
+for ch, glyph in pairs(line_font) do
+  local w = 0
+  for _, pts in ipairs(glyph) do
+    for p = 1, #pts, 2 do
+      if pts[p] > w then
+        w = pts[p]
+      end
+    end
+  end
+  glyph_width[ch] = w
+end
+
+local function opt_num(opts, key)
+  local v = opts[key]
+  if v ~= nil and (type(v) ~= "number" or not finite(v)) then
+    raise(format("text_line(): %s must be a number, got %s", key, tostring(v)))
+  end
+  return v
+end
+
+-- Draws one glyph with its cell's top-left at buffer pixel (gx, gy).
+local function draw_glyph(glyph, gx, gy, size, c)
+  for _, pts in ipairs(glyph) do
+    local x0, y0 = floor(gx + size * pts[1]), floor(gy + size * pts[2])
+    for p = 3, #pts, 2 do
+      local x1, y1 = floor(gx + size * pts[p]), floor(gy + size * pts[p + 1])
+      if all_finite(x0, y0, x1, y1) then
+        draw_line(x0, y0, x1, y1, c)
+      end
+      x0, y0 = x1, y1
+    end
+  end
+end
+
+function api.text_line(s, x, y, size, c, opts)
+  if not pixel then
+    return V.text_line(s, x, y, size, c, opts)
+  end
+  if type(s) == "number" then
+    s = tostring(s)
+  elseif type(s) ~= "string" then
+    raise(format("bad argument #1 to 'text_line' (string expected, got %s)", type(s)))
+  end
+  if #s > MAX_TEXT_BYTES then
+    raise(format("text_line() got %d bytes of text (the limit is %d)", #s, MAX_TEXT_BYTES))
+  end
+  num(x, "text_line", 2)
+  num(y, "text_line", 3)
+  if size == nil then
+    size = 8
+  else
+    num(size, "text_line", 4)
+  end
+  c = col(c)
+  local spacing, leading, wrap_at
+  if opts ~= nil then
+    if type(opts) ~= "table" then
+      raise(format("bad argument #6 to 'text_line' (table expected, got %s)", type(opts)))
+    end
+    spacing = opt_num(opts, "spacing")
+    leading = opt_num(opts, "line_spacing")
+    wrap_at = opt_num(opts, "wrap")
+  end
+  if not (size > 0 and finite(size)) then
+    return 0, 0
+  end
+  if spacing == nil then
+    spacing = size / 8 > 1 and size / 8 or 1
+  end
+  if leading == nil then
+    leading = size / 2 > 2 and size / 2 or 2
+  end
+  local pitch = size + 1 + leading
+  local gap = size / 2 -- a character without a glyph
+  local bx, by = x + ox, y + oy -- the text's top-left in buffer pixels
+  local px, line = 0, 0 -- the pen, from the top-left
+  local w = 0
+  for i = 1, #s do
+    local b = byte(s, i)
+    if b == 10 then
+      px, line = 0, line + 1
+    elseif b < 128 or b >= 192 then -- skip UTF-8 continuation bytes
+      local ch = b < 128 and lower(char(b)) or nil
+      local glyph = ch and line_font[ch]
+      local advance = glyph and size * glyph_width[ch] + 1 or gap
+      if wrap_at and px > 0 and px + advance > wrap_at then
+        px, line = 0, line + 1
+      end
+      if glyph then
+        draw_glyph(glyph, bx + px, by + line * pitch, size, c)
+      end
+      if px + advance > w then
+        w = px + advance
+      end
+      px = px + advance + spacing
+    end
+  end
+  return w, line * pitch + size + 1
 end
 
 -- Vector-only calls raise an error in pixel mode.

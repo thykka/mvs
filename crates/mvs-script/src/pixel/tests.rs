@@ -578,3 +578,117 @@ fn the_default_font_is_inter_at_twelve_and_text_never_shrinks() {
     // word's width (it still draws taller), but never narrows it.
     assert_eq!(log[0], "true\ttrue\ttrue", "{log:?}");
 }
+
+/// A 64 × 32 pixel-mode frame of `body` in `draw()`, and its log.
+fn big(body: &str) -> (Pixels, Vec<String>) {
+    let mut s = Script::new(1, Options::default());
+    let source = format!(
+        "meta = {{ mode = 'pixel', resolution = {{64, 32}} }}\nfunction draw()\n{body}\nend"
+    );
+    s.load("t.lua", &source).unwrap();
+    let list = s.draw(&inputs(0, [64, 32])).unwrap();
+    let p = list.pixels.unwrap().as_ref().clone();
+    (p, s.take_log())
+}
+
+fn numbers(line: &str) -> Vec<f64> {
+    line.split('\t').map(|v| v.parse().unwrap()).collect()
+}
+
+#[test]
+fn text_line_draws_inside_its_box_in_the_sticky_color() {
+    let (p, log) = big("print(text_line('Hi 42!', 3, 2, 8, '#ff0000')) pset(0, 0)");
+    let wh = numbers(&log[0]);
+    // Two letters, a space, two digits and "!", with spacing 1 at size 8.
+    assert!(wh[0] > 30.0 && wh[0] < 50.0, "{wh:?}");
+    assert_eq!(wh[1], 9.0, "one line: the size plus the line's end pixel");
+    let mut count = 0;
+    for y in 0..32 {
+        for x in 0..64 {
+            let v = at(&p, x, y);
+            if (x, y) == (0, 0) {
+                assert_eq!(v, RED, "the color sticks");
+            } else if v != 0 {
+                assert_eq!(v, RED);
+                assert!(x >= 3 && f64::from(x) < 3.0 + wh[0], "{x}");
+                assert!(y >= 2 && f64::from(y) < 2.0 + wh[1], "{y}");
+                count += 1;
+            }
+        }
+    }
+    assert!(count > 40, "{count}");
+}
+
+#[test]
+fn text_line_scales_smoothly_and_capitals_are_the_letters() {
+    let (_, log) = big("print(text_line('ab', 0, 0, 8), text_line('AB', 0, 0, 8))
+         print(text_line('ab', 0, 0, 8.5), text_line('ab', 0, 0, 16))
+         print(text_line('ab', 0, 0, 0), text_line('ab', 0, 0, -3))");
+    // `print(f(), g())` keeps only f's first result: [w, w, h].
+    let a = numbers(&log[0]);
+    assert_eq!(a[0], a[1], "capitals draw as the letters");
+    let b = numbers(&log[1]);
+    assert!(b[0] > a[0], "a half-pixel step is wider: {b:?} vs {a:?}");
+    assert!(b[1] > 1.8 * a[0], "{b:?}");
+    assert_eq!(numbers(&log[2]), [0.0, 0.0, 0.0]);
+    // Nothing drawn at size 0.
+    let (p, _) = big("text_line('ab', 0, 0, 0, '#ff0000')");
+    assert_eq!(lit(&p), 0);
+}
+
+#[test]
+fn text_line_breaks_lines_wraps_only_when_asked_and_takes_spacing() {
+    let (_, log) = big("print(text_line('ab\\ncd', 0, 0, 4))
+         print(text_line('abcdef', 0, 0, 4))
+         print(text_line('abcdef', 0, 0, 4, nil, {wrap = 12}))
+         print(text_line('abcdef', 0, 0, 4, nil, {spacing = 3, line_spacing = 0}))
+         print(text_line('abcdef', 0, 0, 4, nil, {wrap = 12, line_spacing = 0}))
+         print(text_line('a\\195\\169b', 0, 0, 4), text_line('a?b', 0, 0, 4))");
+    let two = numbers(&log[0]);
+    // Two lines: size 4, its end pixel, and the default line spacing 2.
+    assert_eq!(two[1], 4.0 + 1.0 + 2.0 + 4.0 + 1.0, "{two:?}");
+    let one = numbers(&log[1]);
+    assert_eq!(one[1], 5.0, "no wrapping by default");
+    let wrapped = numbers(&log[2]);
+    assert!(wrapped[0] <= 12.0 && wrapped[1] > 10.0, "{wrapped:?}");
+    let spaced = numbers(&log[3]);
+    assert_eq!(spaced[0], one[0] + 5.0 * 2.0, "five gaps, each 2 wider");
+    let tight = numbers(&log[4]);
+    assert!(tight[1] < wrapped[1], "{tight:?}");
+    // A character without a glyph (é, two bytes) leaves one gap.
+    let gap = numbers(&log[5]);
+    // Half the size for the gap, against "?" (3/4 of it, plus a pixel).
+    assert_eq!(gap[1] - gap[0], 2.0, "{gap:?}");
+}
+
+#[test]
+fn text_line_errors() {
+    for (body, want) in [
+        ("text_line({}, 0, 0)", "string expected, got table"),
+        ("text_line('a', 'x', 0)", "bad argument #2 to 'text_line'"),
+        (
+            "text_line('a', 0, 0, 8, nil, 5)",
+            "bad argument #6 to 'text_line'",
+        ),
+        (
+            "text_line('a', 0, 0, 8, nil, {wrap = 'no'})",
+            "wrap must be a number",
+        ),
+        (
+            "text_line(string.rep('a', 100001), 0, 0)",
+            "the limit is 100000",
+        ),
+    ] {
+        let e = error("", body);
+        assert!(e.contains(want), "{body}: {e}");
+    }
+    let mut v = Script::new(1, Options::default());
+    v.load("v.lua", "function draw() text_line('a', 0, 0) end")
+        .unwrap();
+    let e = v.draw(&inputs(0, [W, H])).unwrap_err();
+    assert!(
+        e.message
+            .contains("text_line() draws with pixel lines, so it only works in pixel mode"),
+        "{e:?}"
+    );
+}

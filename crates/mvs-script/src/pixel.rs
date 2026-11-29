@@ -4,7 +4,8 @@
 //! the script's own code. They write a [`PixelBuffer`] that Rust owns, through
 //! the `ffi` module only that chunk holds. Rust adds what Lua can't do
 //! cheaply: color parsing, `text` (glyphs rasterized without smoothing) and
-//! `image` (copying decoded pixels). After a `draw()`, [`PixelState::frame`]
+//! `image` (copying decoded pixels). `text_line`'s font is a Lua table
+//! (`line_font.lua`) that only the pixel chunk holds. After a `draw()`, [`PixelState::frame`]
 //! copies the buffer out as the frame's [`Pixels`].
 //!
 //! Layout: without a palette the buffer is `W·H` words of `0xAARRGGBB`. In
@@ -301,6 +302,7 @@ const SHARED: &[&str] = &[
     "poly",
     "polyfill",
     "text",
+    "text_line",
     "image",
     "stroke",
     "blend",
@@ -347,10 +349,23 @@ pub fn install(lua: &Lua, shared: &Rc<DrawShared>) -> mlua::Result<()> {
         }
         Ok(())
     })?;
+    let line_font: Table = lua
+        .load(include_str!("line_font.lua"))
+        .set_name("=[mvs]")
+        .call(())?;
     let (api, begin, finish): (Table, Function, Function) = lua
         .load(include_str!("pixel.lua"))
         .set_name("=[mvs]")
-        .call((ffi, vector, raise, argb, ptext, pimage, reset_palette))?;
+        .call((
+            ffi,
+            vector,
+            raise,
+            argb,
+            ptext,
+            pimage,
+            reset_palette,
+            line_font,
+        ))?;
     for pair in api.pairs::<String, Function>() {
         let (name, f) = pair?;
         g.set(name, f)?;
