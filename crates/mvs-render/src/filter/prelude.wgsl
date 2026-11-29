@@ -59,8 +59,8 @@ struct MvsInput {
     center: vec2f,
     px_per_unit: f32,
     // The canvas's size in the input's pixels: the same as `size`, except
-    // for a `"layer"` input or a shader layer with clip off, which is
-    // larger.
+    // for a `"layer"` input or a shader layer with clip off, whose margin
+    // makes `size` larger.
     canvas: vec2f,
 }
 
