@@ -39,7 +39,8 @@ fn main() -> ExitCode {
                 "usage: cargo xtask <command>\n\n\
                  check          Tier 0: fmt, clippy, unit tests (pre-commit)\n\
                  ci             Tier 1: integration and determinism tests (pre-push, CI)\n\
-                 dist [TARGET]  release build of the app into dist/\n\
+                 dist [TARGET]  release build of the app into dist/ (mvs.app on macOS;\n\
+                                TARGET universal-apple-darwin builds for both Mac CPUs)\n\
                  notices        regenerate THIRD-PARTY-LICENSES.txt (needs cargo-about)\n\
                  licenses       check dependency licenses and the notices (needs cargo-deny, cargo-about)\n\
                  install-hooks  point git at .githooks/\n\n\
@@ -100,34 +101,156 @@ fn ci() -> Result {
     Ok(())
 }
 
+/// Not a Rust target: `dist` builds both macOS targets and joins them into
+/// one universal binary with `lipo`.
+const UNIVERSAL: &str = "universal-apple-darwin";
+const MAC_TARGETS: [&str; 2] = ["aarch64-apple-darwin", "x86_64-apple-darwin"];
+
+/// A release build into `dist/`: `mvs.exe` or `mvs`, or on macOS an
+/// `mvs.app` bundle, with `LICENSE` and the notices next to it.
 fn dist(target: Option<&str>) -> Result {
-    let mut args = vec!["build", "--release", "-p", "mvs-app"];
-    if let Some(t) = target {
-        args.extend(["--target", t]);
-    }
-    step("release build", &args)?;
-    let exe = if target.is_some_and(|t| t.contains("windows")) || cfg!(windows) {
-        "mvs.exe"
+    let windows = target.map_or(cfg!(windows), |t| t.contains("windows"));
+    let mac = target.map_or(cfg!(target_os = "macos"), |t| t.contains("apple-darwin"));
+    let exe_name = if windows { "mvs.exe" } else { "mvs" };
+    let exe = if target == Some(UNIVERSAL) {
+        let mut slices = Vec::new();
+        for t in MAC_TARGETS {
+            slices.push(release_build(Some(t), exe_name)?);
+        }
+        let out = root().join("target").join(UNIVERSAL).join("release");
+        std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
+        let joined = out.join(exe_name);
+        let mut args = vec![
+            "-create".into(),
+            "-output".into(),
+            joined.clone().into_os_string(),
+        ];
+        args.extend(slices.into_iter().map(PathBuf::into_os_string));
+        run_tool("lipo", &args)?;
+        joined
     } else {
-        "mvs"
+        release_build(target, exe_name)?
     };
-    let mut src = root().join("target");
-    if let Some(t) = target {
-        src.push(t);
-    }
-    src.push("release");
-    src.push(exe);
     let out_dir = root().join("dist");
     std::fs::create_dir_all(&out_dir).map_err(|e| e.to_string())?;
-    std::fs::copy(&src, out_dir.join(exe)).map_err(|e| format!("copy {}: {e}", src.display()))?;
-    // The license and notices ship next to the exe.
+    let built = if mac {
+        bundle_app(&exe, &out_dir)?;
+        "mvs.app"
+    } else {
+        std::fs::copy(&exe, out_dir.join(exe_name))
+            .map_err(|e| format!("copy {}: {e}", exe.display()))?;
+        exe_name
+    };
+    // The license and notices ship next to the app.
     for file in ["LICENSE", NOTICES] {
         let from = root().join(file);
         std::fs::copy(&from, out_dir.join(file))
             .map_err(|e| format!("copy {}: {e}", from.display()))?;
     }
-    println!("xtask: built dist/{exe}");
+    println!("xtask: built dist/{built}");
     Ok(())
+}
+
+/// Builds the app for `target` (the host's when `None`) and returns the
+/// executable's path.
+fn release_build(target: Option<&str>, exe_name: &str) -> Result<PathBuf> {
+    let mut args = vec!["build", "--release", "-p", "mvs-app"];
+    let mut exe = root().join("target");
+    if let Some(t) = target {
+        args.extend(["--target", t]);
+        exe.push(t);
+    }
+    let name = format!(
+        "release build{}",
+        target.map_or(String::new(), |t| format!(" {t}"))
+    );
+    step(&name, &args)?;
+    exe.push("release");
+    exe.push(exe_name);
+    Ok(exe)
+}
+
+/// `out_dir/mvs.app`: the executable, an `Info.plist`, and on macOS an
+/// ad-hoc signature over the bundle (Apple Silicon runs only signed code;
+/// this isn't a Developer ID signature, so Gatekeeper still asks).
+fn bundle_app(exe: &Path, out_dir: &Path) -> Result {
+    let app = out_dir.join("mvs.app");
+    if app.exists() {
+        std::fs::remove_dir_all(&app).map_err(|e| format!("remove {}: {e}", app.display()))?;
+    }
+    let contents = app.join("Contents");
+    let bin_dir = contents.join("MacOS");
+    std::fs::create_dir_all(&bin_dir).map_err(|e| e.to_string())?;
+    std::fs::copy(exe, bin_dir.join("mvs")).map_err(|e| format!("copy {}: {e}", exe.display()))?;
+    std::fs::write(
+        contents.join("Info.plist"),
+        info_plist(env!("CARGO_PKG_VERSION")),
+    )
+    .map_err(|e| e.to_string())?;
+    if cfg!(target_os = "macos") {
+        run_tool(
+            "codesign",
+            &[
+                "--force".into(),
+                "--sign".into(),
+                "-".into(),
+                app.into_os_string(),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+fn info_plist(version: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleDisplayName</key>
+	<string>mvs</string>
+	<key>CFBundleExecutable</key>
+	<string>mvs</string>
+	<key>CFBundleIdentifier</key>
+	<string>io.github.thykka.mvs</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>mvs</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>{version}</string>
+	<key>CFBundleVersion</key>
+	<string>{version}</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.video</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>11.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+</dict>
+</plist>
+"#
+    )
+}
+
+/// Runs a non-cargo tool, failing on a non-zero exit.
+fn run_tool(program: &str, args: &[std::ffi::OsString]) -> Result {
+    println!("xtask: {program}");
+    let ok = Command::new(program)
+        .args(args)
+        .current_dir(root())
+        .status()
+        .map_err(|e| format!("{program}: {e}"))?
+        .success();
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("{program} failed"))
+    }
 }
 
 /// The third-party notices, generated by `cargo xtask notices` and committed.
