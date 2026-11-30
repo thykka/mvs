@@ -50,10 +50,35 @@ impl Settings {
 
     /// The ffmpeg to run: the set path, or `ffmpeg` looked up on PATH.
     pub fn ffmpeg_command(&self) -> PathBuf {
-        self.ffmpeg
-            .clone()
-            .unwrap_or_else(|| PathBuf::from("ffmpeg"))
+        self.ffmpeg.clone().unwrap_or_else(|| {
+            default_ffmpeg(std::env::var_os("PATH").as_deref(), FALLBACK_FFMPEG, |p| {
+                p.is_file()
+            })
+        })
     }
+}
+
+/// Where ffmpeg is looked for when PATH has none. An app opened from the
+/// macOS Finder gets a PATH without Homebrew's folders, so there it's
+/// Homebrew's ffmpeg: Apple Silicon's prefix, then Intel's.
+#[cfg(target_os = "macos")]
+const FALLBACK_FFMPEG: &[&str] = &["/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg"];
+#[cfg(not(target_os = "macos"))]
+const FALLBACK_FFMPEG: &[&str] = &[];
+
+/// `ffmpeg`, to be looked up on PATH, unless `path` has none and one of
+/// `fallbacks` exists.
+fn default_ffmpeg(
+    path: Option<&std::ffi::OsStr>,
+    fallbacks: &[&str],
+    exists: impl Fn(&Path) -> bool,
+) -> PathBuf {
+    let on_path =
+        path.is_some_and(|p| std::env::split_paths(p).any(|dir| exists(&dir.join("ffmpeg"))));
+    if !on_path && let Some(found) = fallbacks.iter().map(Path::new).find(|f| exists(f)) {
+        return found.to_path_buf();
+    }
+    PathBuf::from("ffmpeg")
 }
 
 /// The settings file, if the platform says where config goes.
@@ -203,9 +228,21 @@ mod tests {
 
     #[test]
     fn ffmpeg_defaults_to_path_lookup() {
-        assert_eq!(
-            Settings::default().ffmpeg_command(),
-            PathBuf::from("ffmpeg")
-        );
+        let path = std::ffi::OsString::from("/usr/bin:/opt/homebrew/bin");
+        let brew = ["/opt/homebrew/bin/ffmpeg"];
+        let has = |files: &'static [&'static str]| {
+            move |p: &Path| files.iter().any(|f| p == Path::new(f))
+        };
+        let ffmpeg = PathBuf::from("ffmpeg");
+        // On PATH: looked up there, even with a fallback present.
+        let found = default_ffmpeg(Some(&path), &brew, has(&["/opt/homebrew/bin/ffmpeg"]));
+        assert_eq!(found, ffmpeg);
+        // Not on PATH (Finder's): the first fallback that exists.
+        let finder = std::ffi::OsString::from("/usr/bin:/bin");
+        let found = default_ffmpeg(Some(&finder), &brew, has(&["/opt/homebrew/bin/ffmpeg"]));
+        assert_eq!(found, PathBuf::from("/opt/homebrew/bin/ffmpeg"));
+        // Nowhere, or no PATH at all: the bare name, so the error names it.
+        assert_eq!(default_ffmpeg(Some(&finder), &brew, has(&[])), ffmpeg);
+        assert_eq!(default_ffmpeg(None, &[], has(&[])), ffmpeg);
     }
 }
