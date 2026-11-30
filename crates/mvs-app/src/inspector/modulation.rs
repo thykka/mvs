@@ -127,6 +127,7 @@ fn shape_name(s: Shape) -> &'static str {
         Shape::Sine => "sine",
         Shape::Triangle => "triangle",
         Shape::Saw => "saw",
+        Shape::ReverseSaw => "reverse saw",
         Shape::Square => "square",
         Shape::Pulse => "pulse",
     }

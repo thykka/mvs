@@ -198,16 +198,19 @@ pub enum Shape {
     Sine,
     Triangle,
     Saw,
+    /// A saw that falls: 1 at the period start, down to 0.
+    ReverseSaw,
     Square,
     /// A decaying envelope: 1 at each period start.
     Pulse,
 }
 
 impl Shape {
-    pub const ALL: [Shape; 5] = [
+    pub const ALL: [Shape; 6] = [
         Shape::Sine,
         Shape::Triangle,
         Shape::Saw,
+        Shape::ReverseSaw,
         Shape::Square,
         Shape::Pulse,
     ];

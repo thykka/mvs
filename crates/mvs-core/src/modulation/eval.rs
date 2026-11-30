@@ -55,6 +55,7 @@ fn lfo_at(lfo: &Lfo, x: f64) -> f64 {
         Shape::Sine => 0.5 + 0.5 * (2.0 * PI * p).sin(),
         Shape::Triangle => 1.0 - (2.0 * p - 1.0).abs(),
         Shape::Saw => p,
+        Shape::ReverseSaw => 1.0 - p,
         Shape::Square => {
             if p < lfo.width {
                 1.0
@@ -658,6 +659,8 @@ mod tests {
         assert!((lfo_value(&l(Shape::Sine), 0.25) - 1.0).abs() < 1e-12);
         assert!((lfo_value(&l(Shape::Triangle), 0.5) - 1.0).abs() < 1e-12);
         assert_eq!(lfo_value(&l(Shape::Triangle), 0.0), 0.0);
+        assert_eq!(lfo_value(&l(Shape::ReverseSaw), 0.0), 1.0);
+        assert!((lfo_value(&l(Shape::ReverseSaw), 0.25) - 0.75).abs() < 1e-12);
         assert_eq!(lfo_value(&l(Shape::Square), 0.4), 1.0);
         assert_eq!(lfo_value(&l(Shape::Square), 0.6), 0.0);
         let narrow = Lfo {
