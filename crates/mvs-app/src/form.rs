@@ -54,7 +54,7 @@ pub fn grid<T>(t: &mut T, ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut T
 pub fn row<T>(
     t: &mut T,
     ui: &mut egui::Ui,
-    (label, hint): (&str, Option<&str>),
+    (label, hint): (impl Into<egui::WidgetText>, Option<&str>),
     field_width: f32,
     field: impl FnOnce(&mut T, &mut egui::Ui),
     last: impl FnOnce(&mut T, &mut egui::Ui),

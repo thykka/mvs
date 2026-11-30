@@ -71,7 +71,7 @@ params = {
   - Any other string is **text**.
 - **`type`** forces the type: `"number"`, `"bool"`, `"color"`, `"choice"` or `"text"`.
 - **`step`** (a number above 0) is how far a drag in the inspector moves the value per pixel, and sets how many decimals the field shows. Values aren't snapped to it.
-- **`on_change`** says what an edit does in the preview. With `"draw"` (the default), `draw()` runs again at the frame, so a param only `draw()` reads shows at once, even while paused. With `"restart"`, the layer starts over at the playhead, for a param that `init()` or `update()` reads. Paused, it follows the seek mode; playing, it's always a reset. Keyframes and modulation never restart. The inspector marks such params with ↻.
+- **`on_change`** says what an edit does in the preview. With `"draw"` (the default), `draw()` runs again at the frame, so a param only `draw()` reads shows at once, even while paused. With `"restart"`, the layer starts over at the playhead, for a param that `init()` or `update()` reads. Paused, it follows the seek mode; playing, it's always a reset. Keyframes and modulation never restart. The inspector shows such params' labels in italics.
 - **Reading values:** `params.<name>` holds the effective value. Number params can be modulated, so the value includes modulation, clamped to the declared range and rounded for integers.
 - `params` is read-only, and `pairs(params)` doesn't work on it.
 

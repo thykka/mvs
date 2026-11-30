@@ -382,6 +382,7 @@ impl Inspector {
                 edits: &mut edits,
                 field_width: 0.0,
                 label_hint: None,
+                label_italic: false,
                 time,
                 families,
                 script,
@@ -442,6 +443,8 @@ struct Fields<'a> {
     field_width: f32,
     /// A tooltip for the next row's label.
     label_hint: Option<&'static str>,
+    /// Draws the next row's label in italics.
+    label_italic: bool,
     time: &'a TimeContext,
     families: &'a Families,
     /// The script layer's runtime state, for a script layer.
@@ -729,10 +732,10 @@ impl Fields<'_> {
     /// default (even a changed one) applies.
     fn declared_param(&mut self, ui: &mut egui::Ui, decl: &ParamDecl, unit: filter::Unit) {
         let path = format!("content.params.{}", decl.name);
-        let mut label = decl.name.replace('_', " ");
+        let label = decl.name.replace('_', " ");
         if decl.on_change == OnChange::Restart {
             // `features/script-runtime.md` → Live edits while paused.
-            label.push_str(" ↻");
+            self.label_italic = true;
             self.label_hint = Some("Changing this restarts the layer");
         }
         match &decl.kind {
@@ -758,6 +761,7 @@ impl Fields<'_> {
             }
         }
         self.label_hint = None;
+        self.label_italic = false;
     }
 
     fn text_content(&mut self, ui: &mut egui::Ui, text: &TextContent) {
@@ -825,8 +829,12 @@ impl Fields<'_> {
         last: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
         let hint = self.label_hint.take();
+        let mut text = egui::RichText::new(label);
+        if std::mem::take(&mut self.label_italic) {
+            text = text.italics();
+        }
         let width = self.field_width;
-        form::row(self, ui, (label, hint), width, field, last);
+        form::row(self, ui, (text, hint), width, field, last);
     }
 
     fn id(&self, path: &str) -> egui::Id {
