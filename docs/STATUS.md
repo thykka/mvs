@@ -16,6 +16,8 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Next up
 
+- The first release (`v0.1.0`), with licensing, the license check in CI and the release workflow in place (2026-11-30): tag `main` and push the tag (`WORKFLOW.md` → Releases). The release workflow hasn't run yet, so this is its first test. Then edit the draft's notes and publish it, point the README's Getting started at the releases, delete the `history/email-rewrite` branch, and make the repository public.
+
 - The rest of the user shader items in `ROADMAP.md` (designed 2026-11-29, `filter-layers.md` → User shaders): device-loss recovery, which also updates `SHADERS.md` → GPU hangs (it says a lost device needs a restart today). Then Phase 3.
 
 - Project settings stage 2, Audio Replace… (`project-settings.md`).
