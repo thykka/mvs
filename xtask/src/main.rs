@@ -415,7 +415,13 @@ fn docs_only_skip(args: &[String], changes: Changes) -> bool {
     if files.peek().is_none() || !files.all(|f| f.ends_with(".md")) {
         return false;
     }
-    println!("xtask: only markdown changed, skipping");
+    // Names its tier and hook, so a commit's line isn't read as a push's
+    // (LESSONS.md → "read one command's output as another's").
+    let what = match changes {
+        Changes::Staged => "Tier 0 (pre-commit): only markdown staged",
+        Changes::Branch => "Tier 1 (pre-push): only markdown changed on the branch",
+    };
+    println!("xtask: {what}, skipping");
     true
 }
 
