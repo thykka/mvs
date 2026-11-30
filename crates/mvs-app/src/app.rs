@@ -28,7 +28,7 @@ use mvs_render::scripts::{Declared, declared_reading};
 use mvs_render::{PreviewScale, RenderSize, Scene};
 use mvs_video::probe::ProbeError;
 
-use crate::export_ui::{Action, ExportContext, ExportUi};
+use crate::export_ui::{Action, ExportContext, ExportUi, default_output};
 use crate::families::Families;
 use crate::file_dialog::{FileDialogs, Mode};
 use crate::images::ImageCache;
@@ -176,6 +176,8 @@ enum Pick {
     /// The new file of this layer's image, script or shader.
     Replace(LayerId),
     ExportTo,
+    /// Where to save this frame as a PNG.
+    ExportFrame(u64),
     Ffmpeg,
 }
 
@@ -383,6 +385,30 @@ impl App {
             decoded: self.loaded.as_ref().map(|l| &l.audio),
             render_state: None,
         });
+    }
+
+    /// Ctrl+Shift+E: picks where to save the playhead's frame as a PNG
+    /// (`features/export.md` → Single frame).
+    fn export_frame_dialog(&mut self) {
+        let frame = self.current_frame();
+        let project = self.doc.project();
+        let output = default_output(
+            self.project_path.as_deref(),
+            project.audio.as_ref().map(|a| a.path.as_str()),
+            &self.base_dir,
+            &format!(" frame {frame}.png"),
+        );
+        let mut dialog = rfd::AsyncFileDialog::new()
+            .set_title("Export the frame to")
+            .add_filter("PNG image", &["png"]);
+        if let Some(dir) = output.parent().filter(|d| d.is_dir()) {
+            dialog = dialog.set_directory(dir);
+        }
+        if let Some(name) = output.file_name() {
+            dialog = dialog.set_file_name(name.to_string_lossy());
+        }
+        self.dialogs
+            .request(Pick::ExportFrame(frame), dialog, Mode::Save);
     }
 
     /// Shows the export dialog and progress while they're open.
@@ -889,6 +915,10 @@ impl App {
         if pressed(Modifiers::COMMAND, Key::O) {
             self.open_dialog();
         }
+        // Before Ctrl+E, which would also match with Shift held.
+        if pressed(cmd_shift, Key::E) && is_started(self.doc.project()) {
+            self.export_frame_dialog();
+        }
         if pressed(Modifiers::COMMAND, Key::E) && is_started(self.doc.project()) {
             self.open_export();
         }
@@ -1123,6 +1153,12 @@ impl App {
                 }
             }
             Pick::ExportTo => self.export.set_output(&path),
+            Pick::ExportFrame(frame) => {
+                if self.is_playing() {
+                    self.toggle_play();
+                }
+                self.export.export_frame(path, frame);
+            }
             Pick::Ffmpeg => self.set_ffmpeg(Some(path)),
         }
     }
@@ -1509,6 +1545,14 @@ impl App {
                     .clicked()
             {
                 self.open_export();
+            }
+            if is_started(self.doc.project())
+                && ui
+                    .button("Export frame…")
+                    .on_hover_text("Save the frame at the playhead as a PNG (Ctrl+Shift+E)")
+                    .clicked()
+            {
+                self.export_frame_dialog();
             }
             let current = match (&self.project_path, &self.doc.project().audio) {
                 (Some(p), _) => p.display().to_string(),

@@ -19,17 +19,19 @@ use mvs_audio::data::AudioData;
 use mvs_core::modulation::Source;
 use mvs_core::project::{Encoder, Project, Quality};
 use mvs_export::ffmpeg::{AudioInput, Detected, detect};
-use mvs_export::job::{ExportJob, ExportRequest, Outcome};
+use mvs_export::job::{ExportJob, ExportRequest, Outcome, Target};
 
 use crate::dialog::{self, Escape};
 use crate::position::timecode;
 
-/// `<project name>.mp4` next to the project file. A project not saved yet is
-/// named after its audio file, next to it.
+/// `<project name><suffix>` next to the project file, such as
+/// `My Song.mp4`. A project not saved yet is named after its audio file,
+/// next to it.
 pub fn default_output(
     project_path: Option<&Path>,
     audio: Option<&str>,
     base_dir: &Path,
+    suffix: &str,
 ) -> PathBuf {
     let strip = |name: &str| {
         let lower = name.to_lowercase();
@@ -47,7 +49,10 @@ pub fn default_output(
         (None, None) => None,
     };
     let dir = project_path.and_then(Path::parent).unwrap_or(base_dir);
-    dir.join(format!("{}.mp4", stem.unwrap_or_else(|| "export".into())))
+    dir.join(format!(
+        "{}{suffix}",
+        stem.unwrap_or_else(|| "export".into())
+    ))
 }
 
 /// Whether any modulator, script or user shader reads the audio analysis
@@ -104,6 +109,8 @@ struct Running {
     output: PathBuf,
     fps: u32,
     started: Instant,
+    /// The frame, for a still.
+    still: Option<u64>,
 }
 
 /// What the app should do after showing the export UI.
@@ -122,8 +129,14 @@ pub enum Action {
 }
 
 pub struct ExportUi {
+    /// The ffmpeg setting, used to decode video layers for a still when
+    /// detection didn't find ffmpeg.
+    ffmpeg: PathBuf,
     detection: Detection,
     dialog: Option<Dialog>,
+    /// A still asked for (output, frame), waiting for the audio and its
+    /// analysis before it starts.
+    still: Option<(PathBuf, u64)>,
     running: Option<Running>,
     /// The last export's outcome, shown until dismissed.
     result: Option<String>,
@@ -134,8 +147,10 @@ impl ExportUi {
     /// in the background.
     pub fn new(ffmpeg: &Path) -> Self {
         Self {
+            ffmpeg: ffmpeg.to_path_buf(),
             detection: Detection::start(ffmpeg),
             dialog: None,
+            still: None,
             running: None,
             result: None,
         }
@@ -143,6 +158,7 @@ impl ExportUi {
 
     /// Looks for ffmpeg again, after its path changed in the settings.
     pub fn redetect(&mut self, ffmpeg: &Path) {
+        self.ffmpeg = ffmpeg.to_path_buf();
         self.detection = Detection::start(ffmpeg);
     }
 
@@ -154,7 +170,10 @@ impl ExportUi {
 
     /// Whether the export UI is open, so the rest of the app takes no input.
     pub fn is_modal(&self) -> bool {
-        self.dialog.is_some() || self.running.is_some() || self.result.is_some()
+        self.dialog.is_some()
+            || self.still.is_some()
+            || self.running.is_some()
+            || self.result.is_some()
     }
 
     /// Sets the open dialog's output path (from Browse…).
@@ -191,6 +210,7 @@ impl ExportUi {
             ctx.project_path,
             ctx.project.audio.as_ref().map(|a| a.path.as_str()),
             ctx.base_dir,
+            ".mp4",
         );
         self.dialog = Some(Dialog {
             output: output.display().to_string(),
@@ -208,14 +228,21 @@ impl ExportUi {
             return;
         };
         let secs = run.started.elapsed().as_secs_f64();
-        self.result = Some(match result {
-            Ok(Outcome::Done) => format!(
+        self.result = Some(match (result, run.still) {
+            (Ok(Outcome::Done), Some(frame)) => {
+                format!("Exported frame {frame} to {}.", run.output.display())
+            }
+            (Ok(Outcome::Cancelled), Some(_)) => "Frame export cancelled.".into(),
+            (Err(e), Some(_)) => format!("Frame export failed.\n\n{e}"),
+            (Ok(Outcome::Done), None) => format!(
                 "Exported {} in {}.",
                 run.output.display(),
                 duration_text(secs)
             ),
-            Ok(Outcome::Cancelled) => "Export cancelled. The partial file was deleted.".into(),
-            Err(e) => format!("Export failed.\n\n{e}"),
+            (Ok(Outcome::Cancelled), None) => {
+                "Export cancelled. The partial file was deleted.".into()
+            }
+            (Err(e), None) => format!("Export failed.\n\n{e}"),
         });
         self.running = None;
     }
@@ -239,11 +266,19 @@ impl ExportUi {
         if self.dialog.is_some() {
             action = self.dialog_ui(egui_ctx, ctx);
         }
+        if self.still.is_some() {
+            self.still_ui(egui_ctx, ctx);
+        }
         if let Some(run) = &self.running {
+            let title = if run.still.is_some() {
+                "Exporting a frame"
+            } else {
+                "Exporting"
+            };
             let (cancel, close) = dialog::show(
                 egui_ctx,
                 "export progress",
-                "Exporting",
+                title,
                 400.0,
                 Escape::Ignored,
                 |ui| progress_ui(ui, run),
@@ -361,11 +396,9 @@ impl ExportUi {
                     }
                 }
                 ui.label(audio_text(ctx.project));
-                let waiting = needs_analysis(ctx.project) && ctx.analysis.is_none();
+                let waiting = waiting_for_analysis(ctx);
                 if waiting {
-                    ui.label(
-                        "Waiting for the audio analysis (audio modulators and scripts read it)…",
-                    );
+                    ui.label(ANALYSIS_WAIT);
                 }
                 ui.separator();
                 let ready = matches!(&ffmpeg, Some(Ok(_)))
@@ -402,8 +435,7 @@ impl ExportUi {
             },
             output: output.clone(),
             ffmpeg: ffmpeg.path,
-            encoder,
-            quality,
+            target: Target::Video { encoder, quality },
         };
         self.dialog = None;
         self.running = Some(Running {
@@ -411,12 +443,87 @@ impl ExportUi {
             output,
             fps,
             started: Instant::now(),
+            still: None,
         });
         Action::Started {
             encoder: chosen,
             quality,
         }
     }
+}
+
+impl ExportUi {
+    /// Exports `frame` to the PNG `output` (`features/export.md` → Single
+    /// frame). It starts once the audio and its analysis are ready.
+    pub fn export_frame(&mut self, output: PathBuf, frame: u64) {
+        if !self.is_modal() {
+            self.still = Some((output, frame));
+        }
+    }
+
+    /// Starts the asked-for still when it can, or shows what it waits for.
+    fn still_ui(&mut self, egui_ctx: &egui::Context, ctx: &ExportContext) {
+        let Some((output, frame)) = &self.still else {
+            return;
+        };
+        let waiting = waiting_for_analysis(ctx);
+        if let (false, Some(audio_len), Some(rs)) = (waiting, ctx.audio_len, ctx.render_state) {
+            // Video layers need ffmpeg; without them the path isn't used.
+            let ffmpeg = match self.ffmpeg() {
+                Some(Ok(d)) => d.path.clone(),
+                _ => self.ffmpeg.clone(),
+            };
+            let request = ExportRequest {
+                project: ctx.project.clone(),
+                base_dir: ctx.base_dir.to_path_buf(),
+                audio_len,
+                audio: AudioData {
+                    track: ctx.analysis.cloned(),
+                    decoded: ctx.decoded.cloned(),
+                },
+                output: output.clone(),
+                ffmpeg,
+                target: Target::Still { frame: *frame },
+            };
+            let frame = request.frames().start;
+            self.running = Some(Running {
+                job: ExportJob::spawn(rs.device.clone(), rs.queue.clone(), request),
+                output: output.clone(),
+                fps: ctx.project.output.fps.max(1),
+                started: Instant::now(),
+                still: Some(frame),
+            });
+            self.still = None;
+            return;
+        }
+        let (cancel, close) = dialog::show(
+            egui_ctx,
+            "export frame wait",
+            "Exporting a frame",
+            400.0,
+            Escape::Closes,
+            |ui| {
+                ui.label(if waiting {
+                    ANALYSIS_WAIT
+                } else {
+                    "Waiting for the audio to decode…"
+                });
+                ui.button("Cancel").clicked()
+            },
+        );
+        if cancel || close {
+            self.still = None;
+        }
+        egui_ctx.request_repaint_after(std::time::Duration::from_millis(100));
+    }
+}
+
+const ANALYSIS_WAIT: &str =
+    "Waiting for the audio analysis (audio modulators and scripts read it)…";
+
+/// Whether the export has to wait for the audio analysis.
+fn waiting_for_analysis(ctx: &ExportContext) -> bool {
+    needs_analysis(ctx.project) && ctx.analysis.is_none()
 }
 
 /// The planned audio handling, for the dialog.
@@ -463,9 +570,14 @@ fn duration_text(secs: f64) -> String {
 fn progress_ui(ui: &mut egui::Ui, run: &Running) -> bool {
     let (done, total) = (run.job.written(), run.job.frames().max(1));
     let secs = run.started.elapsed().as_secs_f64();
+    let text = match run.still {
+        Some(frame) if done < frame => format!("simulating frame {done} / {frame}"),
+        Some(frame) => format!("rendering frame {frame}"),
+        None => format!("frame {done} / {total}"),
+    };
     ui.add(
         egui::ProgressBar::new(done as f32 / total as f32)
-            .text(format!("frame {done} / {total}"))
+            .text(text)
             .desired_width(400.0),
     );
     if done > 0 && secs > 0.0 {
@@ -492,17 +604,25 @@ mod tests {
             Some(Path::new("/music/My Song.mvs.json")),
             Some("track.mp3"),
             Path::new("/music"),
+            ".mp4",
         );
         assert_eq!(p, Path::new("/music/My Song.mp4"));
-        let p = default_output(Some(Path::new("/a/b/x.JSON")), None, Path::new("/z"));
+        let p = default_output(
+            Some(Path::new("/a/b/x.JSON")),
+            None,
+            Path::new("/z"),
+            ".mp4",
+        );
         assert_eq!(p, Path::new("/a/b/x.mp4"));
+        let p = default_output(None, Some("a.mp3"), Path::new("/m"), " frame 42.png");
+        assert_eq!(p, Path::new("/m/a frame 42.png"));
     }
 
     #[test]
     fn unsaved_projects_are_named_after_the_audio() {
-        let p = default_output(None, Some("Track 01.flac"), Path::new("/music"));
+        let p = default_output(None, Some("Track 01.flac"), Path::new("/music"), ".mp4");
         assert_eq!(p, Path::new("/music/Track 01.mp4"));
-        let p = default_output(None, None, Path::new("/tmp"));
+        let p = default_output(None, None, Path::new("/tmp"), ".mp4");
         assert_eq!(p, Path::new("/tmp/export.mp4"));
     }
 

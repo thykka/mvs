@@ -18,7 +18,7 @@ use mvs_audio::decode::decode_file;
 use mvs_core::media_path;
 use mvs_core::project::{Encoder, file};
 use mvs_export::ffmpeg::detect;
-use mvs_export::job::{ExportJob, ExportRequest, Outcome};
+use mvs_export::job::{ExportJob, ExportRequest, Outcome, Target};
 use mvs_render::gpu::Gpu;
 
 fn main() -> Result<(), String> {
@@ -79,8 +79,10 @@ fn main() -> Result<(), String> {
         audio,
         output: PathBuf::from(output),
         ffmpeg: ffmpeg.path,
-        encoder,
-        quality: request_quality,
+        target: Target::Video {
+            encoder,
+            quality: request_quality,
+        },
     };
     let gpu = Gpu::headless()?;
     let start = Instant::now();

@@ -296,9 +296,12 @@ pub fn load_shaders(
     }
 }
 
-/// Renders `frames` in order into `sink`, from a fresh pipeline. `keep_going`
-/// is asked before each frame with the number of frames written so far;
-/// `false` stops the loop (cancel) and returns `Ok(false)`. A script error,
+/// Renders `frames` in order into `sink`, from a fresh pipeline. A range that
+/// starts after frame 0 is first simulated from frame 0 without drawing, so
+/// stateful content (scripts, modulation filters) is where the full export
+/// has it. `keep_going` is asked before each frame, drawn or not, with the
+/// number of frames stepped so far; `false` stops the loop (cancel) and
+/// returns `Ok(false)`. A script error,
 /// hang or unreadable script stops the export with an error naming the
 /// layer, file and line.
 pub fn render_frames(
@@ -318,14 +321,16 @@ pub fn render_frames(
         }
     };
     let mut readback = Readback::new();
-    let mut written = 0;
-    for n in frames {
-        if !keep_going(written) {
+    for n in 0..frames.end {
+        if !keep_going(n) {
             readback.finish(device)?;
             return Ok(false);
         }
         pipeline.step(scene, n);
         script_problem(&pipeline)?;
+        if n < frames.start {
+            continue;
+        }
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("export frame"),
         });
@@ -339,7 +344,6 @@ pub fn render_frames(
         readback.submitted(queue.submit([encoder.finish()]));
         if let Some(frame) = done {
             sink.write(&frame)?;
-            written += 1;
         }
     }
     for frame in readback.finish(device)? {

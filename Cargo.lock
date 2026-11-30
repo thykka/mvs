@@ -1646,6 +1646,7 @@ dependencies = [
 name = "mvs-export"
 version = "0.1.0"
 dependencies = [
+ "image",
  "mvs-audio",
  "mvs-core",
  "mvs-render",

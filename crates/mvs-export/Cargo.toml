@@ -11,6 +11,7 @@ mvs-audio.workspace = true
 mvs-script.workspace = true
 mvs-video.workspace = true
 wgpu.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
 
 [lints]
 workspace = true

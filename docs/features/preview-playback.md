@@ -59,6 +59,7 @@ Stateful content (script `update` calls and modulation filters) always advances 
 | Ctrl+S | Save |
 | Ctrl+O | Open (file dialog) |
 | Ctrl+E | Export (dialog) |
+| Ctrl+Shift+E | Export the frame at the playhead (`export.md` → Single frame) |
 
 Until there's a Save As dialog, Ctrl+S on a project opened from an audio file saves `<audio name>.mvs.json` next to the audio, and refuses if that file exists.
 

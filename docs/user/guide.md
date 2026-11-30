@@ -9,7 +9,7 @@ How to make a video with mvs. This page moves to the repository's wiki once the 
 3. **Add layers** with **Add…** above the layer list. A new layer goes above the selected one.
 4. **Edit the selected layer** in the inspector, below the list. Most values can be keyframed with the key button next to a field, and numbers can be **modulated** with `mod`.
 5. **Save** with Ctrl+S. A new project is saved next to its song as `<song name>.mvs.json`. The window title shows `*` while there are unsaved changes, and closing or opening another project asks first.
-6. **Export** (Ctrl+E) renders the project to MP4 with ffmpeg, using NVENC on an NVIDIA GPU or x264 otherwise.
+6. **Export** (Ctrl+E) renders the project to MP4 with ffmpeg, using NVENC on an NVIDIA GPU or x264 otherwise. **Export frame…** (Ctrl+Shift+E) saves the frame at the playhead as a PNG, for a thumbnail.
 
 mvs finds ffmpeg on PATH. If it's installed somewhere else, set its path in **Settings…** (top right).
 

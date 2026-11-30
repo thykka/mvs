@@ -13,6 +13,7 @@ Shortcuts are off while a text field has focus or a dialog is open.
 | Ctrl+O | Open a project or a song |
 | Ctrl+S | Save |
 | Ctrl+E | Export |
+| Ctrl+Shift+E | Export the frame at the playhead as a PNG |
 | Ctrl+Z | Undo |
 | Ctrl+Shift+Z | Redo |
 | Escape | Close the open dialog (not the export progress) |

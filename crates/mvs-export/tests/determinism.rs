@@ -318,3 +318,125 @@ fn a_script_error_stops_the_export_with_its_layer_file_and_line() {
     );
     assert!(sink.0.len() <= 4);
 }
+
+/// A range that starts later (a still) simulates from frame 0 first, so a
+/// stateful script's frame matches the full run's rather than restarting.
+#[test]
+fn a_later_range_simulates_stateful_scripts_from_frame_zero() {
+    let gpu = gpu();
+    let mut project = project();
+    let id = project.alloc_layer_id();
+    let script = mvs_core::project::ScriptContent {
+        path: "scripts/count.lua".into(),
+        ..Default::default()
+    };
+    project
+        .layers
+        .push(Layer::new(id, "count", 1, Content::Script(script)));
+    let mut media = LoadedMedia::default();
+    media.insert_script(
+        "scripts/count.lua",
+        "local n = 0\nfunction update() n = n + 1 end\n\
+         function draw() cls() rectfill(0, 0, n * 20, 100, \"#ffffff\") end",
+    );
+    let audio = kicks();
+    let scene = Scene {
+        project: &project,
+        end: project.duration(0.0),
+        media: &media,
+        audio: &audio,
+    };
+    let render = |frames: std::ops::Range<u64>| {
+        let mut sink = Hashes::default();
+        let finished = render_frames(
+            &gpu.device,
+            &gpu.queue,
+            &scene,
+            frames,
+            &mut sink,
+            &mut |_| true,
+        )
+        .expect("render");
+        assert!(finished);
+        sink.0
+    };
+    let all = render(0..12);
+    let n = 9;
+    assert_ne!(all[n as usize].1, all[1].1, "the script's state shows");
+    assert_eq!(render(n..n + 1), vec![all[n as usize]]);
+}
+
+/// A still export writes the frame as an RGB PNG at the output size, the
+/// same pixels the video export renders for that frame.
+#[test]
+fn a_still_export_writes_the_frame_as_a_png() {
+    use mvs_export::job::{ExportJob, ExportRequest, Outcome, Target};
+    let gpu = gpu();
+    let mut project = project();
+    project
+        .layers
+        .retain(|l| !matches!(l.content, Content::Image(_)));
+    let dir = std::env::temp_dir().join(format!("mvs-still-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let output = dir.join("still.png");
+    let request = ExportRequest {
+        project: project.clone(),
+        base_dir: dir.clone(),
+        audio_len: 0.0,
+        audio: kicks(),
+        output: output.clone(),
+        ffmpeg: "ffmpeg".into(),
+        target: Target::Still { frame: 7 },
+    };
+    assert_eq!(request.frames(), 7..8);
+    let job = ExportJob::spawn(gpu.device.clone(), gpu.queue.clone(), request);
+    let result = loop {
+        if let Some(result) = job.poll() {
+            break result;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    };
+    assert_eq!(result, Ok(Outcome::Done));
+    let png = image::open(&output).expect("a PNG").to_rgb8();
+    assert_eq!(
+        (png.width(), png.height()),
+        (project.output.width, project.output.height)
+    );
+    let media = LoadedMedia::default();
+    let audio = kicks();
+    let scene = Scene {
+        project: &project,
+        end: project.duration(0.0),
+        media: &media,
+        audio: &audio,
+    };
+    let mut sink = Frames::default();
+    render_frames(
+        &gpu.device,
+        &gpu.queue,
+        &scene,
+        0..8,
+        &mut sink,
+        &mut |_| true,
+    )
+    .unwrap();
+    let rgb: Vec<u8> = sink.0[7]
+        .pixels
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|&[r, g, b, _]| [r, g, b])
+        .collect();
+    assert_eq!(png.into_raw(), rgb);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[derive(Default)]
+struct Frames(Vec<Frame>);
+
+impl FrameSink for Frames {
+    fn write(&mut self, frame: &Frame) -> Result<(), String> {
+        self.0.push(frame.clone());
+        Ok(())
+    }
+}

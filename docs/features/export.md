@@ -30,6 +30,16 @@ Render the whole project, frame by frame, into an MP4 ready for YouTube. The res
 - **The result dialog** closes with OK, its × or Escape.
 - **Script errors** abort the export and show the layer, file and line. **ffmpeg failures** show the last 20 lines of its stderr.
 
+### Single frame
+
+**Export frame…** (Ctrl+Shift+E), next to Export…, saves the frame at the playhead as a PNG, for a thumbnail (added 2026-11-30, from Future ideas).
+
+- A save dialog picks the file; it suggests `<project name> frame <n>.png` next to the project. There are no other settings.
+- It goes through the same render as a video (`render::render_frames` with the range `n..n+1`, `job::Target::Still`): fresh state, full resolution, and frames `0 … n−1` stepped without drawing first, so stateful scripts and modulation filters show what the video shows at that frame rather than a fresh start. A frame past the end exports the last frame.
+- The PNG is RGB: alpha is dropped, as ffmpeg drops it for the video.
+- It waits for the audio and its analysis like the video export, with a Cancel. Progress counts the simulated frames. ffmpeg is needed only to decode video layers.
+- **Cancel** or a failure leaves an existing file there unchanged; the file is written only once the frame is rendered.
+
 ### ffmpeg command
 
 Built by a pure function, `ffmpeg_args(settings) -> Vec<String>`:
