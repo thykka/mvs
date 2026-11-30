@@ -1,0 +1,38 @@
+# cargo-deny: which dependency licenses mvs (GPL-3.0-or-later) can ship with.
+# Run `cargo deny check licenses`. Every license here is GPL-3.0 compatible.
+# GPL-2.0-only is deliberately absent: Apache-2.0 code can't go under it.
+
+[graph]
+all-features = false
+
+[licenses]
+confidence-threshold = 0.9
+allow = [
+    "0BSD",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "ISC",
+    "LGPL-2.1-or-later",
+    "MIT",
+    "MPL-2.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]
+
+[licenses.private]
+# The workspace's own crates aren't published (`publish = false`).
+ignore = true
+
+[bans]
+multiple-versions = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

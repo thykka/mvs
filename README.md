@@ -33,3 +33,7 @@ Install the git hooks with `cargo xtask install-hooks`, and run the app with `ca
 The hooks run the checks: `cargo xtask check` before each commit and `cargo xtask ci` before each push.
 
 How work is done here is in [`docs/dev/WORKFLOW.md`](docs/dev/WORKFLOW.md), and the design in [`docs/DESIGN.md`](docs/DESIGN.md).
+
+## License
+
+mvs is licensed under the [GNU General Public License v3.0 or later](LICENSE). The third-party software and fonts it includes are listed, with their licenses, in [`THIRD-PARTY-LICENSES.txt`](THIRD-PARTY-LICENSES.txt).
