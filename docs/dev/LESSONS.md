@@ -274,3 +274,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Cause (asked by the user, 2026-11-29): not the guards themselves. When filters became the second layer type with declared params, the script code was copied per site (a branch in each `match`, a second parser, a second inspector widget) instead of generalized, and the filter spec restated the script decisions instead of referring to them, dropping `step`. Each new declarer then needs every copy updated by hand. The user: parallel copies are a common cause of missed bugs; copy only on purpose.
 - Status: resolved → the refactor (`features/declared-params.md`, branch `filters/declared-params`, 2026-11-29), and the CLAUDE.md rule, approved by the user (2026-11-29): "When a feature takes on an existing feature's behavior, generalize that feature's code and point the spec at its decisions; don't add a parallel copy or restate them." (This replaces an earlier proposal to ban `_` arms on `Content`, which only guarded a symptom.)
 
+
+### workflow: called a deferred tool without loading its schema
+- Count: 1
+- Seen: 2026-11-30 (`ui/project-settings-spec`)
+- What happened: to wait for a background push, the agent called Monitor directly. It's a deferred tool in cloud sessions, so the call was refused until its schema is loaded with ToolSearch. It was also unneeded: a background command notifies on completion, so ending the turn was enough.
+- Status: open
