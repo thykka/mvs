@@ -618,6 +618,36 @@ impl Project {
         self.padding.head + audio_len + self.padding.tail
     }
 
+    /// Sets `padding.head` to `head` and keeps every layer on the song: one
+    /// command that moves each layer's timing ([`Timing::follow_song`]) by
+    /// the change, and a video's `source_in` by what that cut from its
+    /// start. Built from the project before a drag, so a drag that passes 0
+    /// and comes back doesn't lose what it cut.
+    pub fn head_padding_change(&self, head: f64) -> Command {
+        let delta = head - self.padding.head;
+        let mut cmds = vec![Command::SetProjectSetting {
+            path: "padding.head".into(),
+            value: head.into(),
+        }];
+        for layer in &self.layers {
+            let (timing, cut) = layer.timing.follow_song(delta);
+            // Every layer, changed or not, so each step of a drag has the
+            // same shape and the history coalesces them.
+            if let Content::Video(v) = &layer.content {
+                cmds.push(Command::SetParam {
+                    layer: layer.id,
+                    path: "content.source_in".into(),
+                    value: (v.source_in + cut).into(),
+                });
+            }
+            cmds.push(Command::SetTiming {
+                id: layer.id,
+                timing,
+            });
+        }
+        Command::Batch(cmds)
+    }
+
     /// Audio time at project time `t`.
     pub fn audio_time(&self, t: f64) -> f64 {
         t - self.padding.head
@@ -687,9 +717,10 @@ impl Project {
         }
         self.tempo.validate()?;
         let a = &self.analysis;
-        if !(a.bass_mid_hz > 0.0 && a.bass_mid_hz < a.mid_treble_hz && a.mid_treble_hz.is_finite())
-        {
-            return Err("analysis: need 0 < bass_mid_hz < mid_treble_hz".into());
+        // They may cross: the user decides (`features/project-settings.md`).
+        let hz = |v: f64| v > 0.0 && v.is_finite();
+        if !(hz(a.bass_mid_hz) && hz(a.mid_treble_hz)) {
+            return Err("analysis: the crossovers must be positive frequencies".into());
         }
         let mut ids = std::collections::BTreeSet::new();
         for layer in &self.layers {
@@ -768,6 +799,92 @@ mod tests {
         assert_eq!(p.beat_at(3.0), 2.0);
         assert_eq!(p.bar_at(4.0), 1.0);
         assert_eq!(p.time_at_beat(2.0), 3.0);
+    }
+
+    /// A project with head padding 2 and these layers' timings (a video
+    /// layer when `source_in` is given).
+    fn padded(layers: &[(f64, Option<f64>, Option<f64>)]) -> Project {
+        let mut p = Project {
+            padding: Padding {
+                head: 2.0,
+                tail: 0.0,
+            },
+            ..Project::default()
+        };
+        for &(in_, out, source_in) in layers {
+            let id = p.alloc_layer_id();
+            let content = match source_in {
+                Some(source_in) => Content::Video(VideoContent {
+                    source_in,
+                    ..VideoContent::default()
+                }),
+                None => Content::Image(ImageContent::default()),
+            };
+            let mut layer = Layer::new(id, "l", 1, content);
+            layer.timing.in_ = in_;
+            layer.timing.out = out;
+            p.layers.push(layer);
+        }
+        p
+    }
+
+    fn timings(p: &Project) -> Vec<(f64, Option<f64>)> {
+        p.layers
+            .iter()
+            .map(|l| (l.timing.in_, l.timing.out))
+            .collect()
+    }
+
+    #[test]
+    fn head_padding_moves_layers_with_the_song() {
+        let mut p = padded(&[
+            (3.0, Some(5.0), None),
+            (0.0, Some(4.0), None),
+            (1.0, None, None),
+        ]);
+        let before = p.clone();
+        let undo = p.apply(before.head_padding_change(3.5)).unwrap();
+        assert_eq!(p.padding.head, 3.5);
+        assert_eq!(
+            timings(&p),
+            vec![(4.5, Some(6.5)), (0.0, Some(5.5)), (2.5, None)],
+            "shifted by 1.5; an in at 0 and a null out stay"
+        );
+        p.apply(undo).unwrap();
+        assert_eq!(p, before, "one command undoes it all");
+    }
+
+    #[test]
+    fn head_padding_stops_layers_at_zero() {
+        let mut p = padded(&[(1.0, Some(3.0), None), (0.5, Some(1.0), None)]);
+        p.apply(p.head_padding_change(0.0)).unwrap();
+        assert_eq!(timings(&p), vec![(0.0, Some(1.0)), (0.0, Some(0.0))]);
+    }
+
+    #[test]
+    fn head_padding_keeps_a_clipped_video_on_the_song() {
+        let mut p = padded(&[(1.0, Some(5.0), Some(2.0))]);
+        p.apply(p.head_padding_change(0.5)).unwrap();
+        let layer = &p.layers[0];
+        assert_eq!((layer.timing.in_, layer.timing.out), (0.0, Some(3.5)));
+        let Content::Video(v) = &layer.content else {
+            unreachable!()
+        };
+        assert_eq!(
+            v.source_in, 2.5,
+            "the half second cut from the start skips that much source"
+        );
+    }
+
+    #[test]
+    fn crossovers_may_cross() {
+        let mut p = Project::default();
+        p.analysis.bass_mid_hz = 5000.0;
+        assert!(p.validate().is_ok());
+        p.analysis.mid_treble_hz = 0.0;
+        assert!(p.validate().is_err());
+        p.analysis.mid_treble_hz = f64::INFINITY;
+        assert!(p.validate().is_err());
     }
 
     #[test]

@@ -70,6 +70,28 @@ impl Timing {
         self.out.unwrap_or(project_end)
     }
 
+    /// The timing after the song moves by `delta` seconds of project time
+    /// (a head padding change, `features/project-settings.md` → Sections),
+    /// and how many seconds were cut from its start.
+    ///
+    /// `in` and `out` move by `delta`, except that an `in` of 0 stays (a
+    /// background still covers the padding) and a null `out` stays null.
+    /// Nothing goes below 0: what would is cut, and `out` stops at `in`.
+    pub fn follow_song(&self, delta: f64) -> (Timing, f64) {
+        let (in_, cut) = if self.in_ == 0.0 {
+            (0.0, 0.0)
+        } else {
+            let moved = self.in_ + delta;
+            (moved.max(0.0), (-moved).max(0.0))
+        };
+        let timing = Timing {
+            in_,
+            out: self.out.map(|o| (o + delta).max(in_)),
+            ..self.clone()
+        };
+        (timing, cut)
+    }
+
     /// Whether the layer shows at time `t`: `in <= t < out`.
     pub fn is_visible(&self, t: f64, project_end: f64) -> bool {
         self.in_ <= t && t < self.out_at(project_end)

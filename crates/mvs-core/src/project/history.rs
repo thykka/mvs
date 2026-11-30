@@ -48,37 +48,9 @@ impl Document {
             Some(inverses) => {
                 // A drag sends many updates to one parameter. The first
                 // inverse already restores the value from before the drag.
-                let repeat = matches!(
-                    (inverses.last(), &inverse),
-                    (
-                        Some(Command::SetParam { layer: a, path: p, .. }),
-                        Command::SetParam { layer: b, path: q, .. },
-                    ) if a == b && p == q
-                ) || matches!(
-                    (inverses.last(), &inverse),
-                    (
-                        Some(Command::SetTiming { id: a, .. }),
-                        Command::SetTiming { id: b, .. },
-                    ) if a == b
-                ) || matches!(
-                    (inverses.last(), &inverse),
-                    (
-                        Some(Command::SetModulation { layer: a, path: p, .. }),
-                        Command::SetModulation { layer: b, path: q, .. },
-                    ) if a == b && p == q
-                ) || matches!(
-                    (inverses.last(), &inverse),
-                    (
-                        Some(Command::RestoreKeyframes { layer: a, path: p, .. }),
-                        Command::RestoreKeyframes { layer: b, path: q, .. },
-                    ) if a == b && p == q
-                ) || matches!(
-                    (inverses.last(), &inverse),
-                    (
-                        Some(Command::SetProjectSetting { path: p, .. }),
-                        Command::SetProjectSetting { path: q, .. },
-                    ) if p == q
-                );
+                let repeat = inverses
+                    .last()
+                    .is_some_and(|last| same_target(last, &inverse));
                 if !repeat {
                     inverses.push(inverse);
                 }
@@ -183,6 +155,45 @@ impl Document {
     }
 }
 
+/// Whether two commands set the same thing, so that within a gesture the
+/// later one's inverse adds nothing: the same parameter, timing, modulator,
+/// keys or setting, or batches of such, in the same order.
+fn same_target(a: &Command, b: &Command) -> bool {
+    use Command::*;
+    match (a, b) {
+        (
+            SetParam {
+                layer: a, path: p, ..
+            },
+            SetParam {
+                layer: b, path: q, ..
+            },
+        )
+        | (
+            SetModulation {
+                layer: a, path: p, ..
+            },
+            SetModulation {
+                layer: b, path: q, ..
+            },
+        )
+        | (
+            RestoreKeyframes {
+                layer: a, path: p, ..
+            },
+            RestoreKeyframes {
+                layer: b, path: q, ..
+            },
+        ) => a == b && p == q,
+        (SetTiming { id: a, .. }, SetTiming { id: b, .. }) => a == b,
+        (SetProjectSetting { path: p, .. }, SetProjectSetting { path: q, .. }) => p == q,
+        (Batch(a), Batch(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same_target(a, b))
+        }
+        _ => false,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -281,6 +292,26 @@ mod tests {
         assert_eq!(d.undo.len(), 1);
         assert!(d.undo());
         assert_eq!(d.project().layers[0].timing.in_, 0.0);
+    }
+
+    #[test]
+    fn batch_drag_keeps_one_inverse() {
+        let (mut d, _) = doc();
+        let before = d.project().clone();
+        d.begin_gesture();
+        for i in 1..=30 {
+            let cmd = before.head_padding_change(f64::from(i) / 10.0);
+            d.apply(cmd).unwrap();
+        }
+        d.end_gesture();
+        assert_eq!(d.project().padding.head, 3.0);
+        assert!(
+            matches!(&d.undo[0], Command::Batch(cmds) if cmds.len() == 2),
+            "the first step's inverse only, not one per step: {:?}",
+            d.undo
+        );
+        assert!(d.undo());
+        assert_eq!(*d.project(), before);
     }
 
     #[test]
