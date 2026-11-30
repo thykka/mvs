@@ -88,7 +88,7 @@ Each phase begins with a short design interview, and its results are written int
   - [ ] `audio`: Audio Replace…, with undo and redo reloading the song
   - [ ] `timeline`: negative padding as a trim of the song's start or end
 - Optional nearest-neighbour filtering per layer (for pixel art)
-- Publish the project: GPL-3.0-or-later, `LICENSE`, `deny.toml` and the third-party notices are in place (2026-11-30). Left: a tag-triggered Windows release workflow putting pre-built binaries in the repository's releases, the README's Getting started pointing to them instead of building from source, and a check of the git history before the repository goes public (decided by the user, 2026-11-28)
+- Publish the project: GPL-3.0-or-later, `LICENSE`, `deny.toml` and the third-party notices are in place (2026-11-30). The tag-triggered release workflow, the license check in CI and the history rewrite to the noreply address came next (2026-11-30). Left: the first release, then the README's Getting started pointing to the releases instead of building from source, and making the repository public (decided by the user, 2026-11-28)
 - Report export progress to the OS, so Windows shows it on the taskbar button
 - A global option for the format of timing values (bars, timecode, seconds)
 - Picking font files for text layers in the UI (the model and renderer already support them)

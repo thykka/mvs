@@ -157,6 +157,12 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - What happened: fetching the GPL text from `www.gnu.org` failed with "CONNECT tunnel failed, response 403" (the cloud environment's allowlist doesn't include it). `curl -s` hid the error at first, so `LICENSE` simply wasn't written. The same text came from SPDX's repository on `raw.githubusercontent.com`, which is allowed. Use `curl -sS` so a refusal shows, and look for a GitHub-hosted copy of a document first.
 - Status: open
 
+### environment: auto mode refused force-pushing a rewritten `main`
+- Count: 1
+- Seen: 2026-11-30 (`history/email-rewrite`)
+- What happened: the user asked to rewrite the commits carrying their personal email address. The rewrite (`git filter-branch --env-filter`, author and committer emails to the GitHub noreply address) worked, but `git push --force-with-lease origin history/email-rewrite:main` was refused by the auto mode classifier as destructive, though the user had asked for the rewrite. Push the rewritten history as a new branch and give the user the one force-push command to run.
+- Status: open
+
 ## Resolved
 
 The full entries are in [`LESSONS-archive.md`](LESSONS-archive.md). Match a new mistake against these too (step 5).
