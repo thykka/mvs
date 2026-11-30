@@ -15,7 +15,7 @@ Build a project in the app instead of by hand: add, arrange, hide and remove lay
   - A text field (name, text content, hex color) is one undo step per focus: the gesture starts when it gains focus and ends when it loses focus or on Enter. The preview updates live while typing. In the multi-line text content, Enter adds a newline and Ctrl+Enter commits.
 - **Selection** is a single layer, held by the app, not the document: not undoable, not saved.
   - Opening a project selects the topmost layer. A project with no layers has no selection.
-  - There is no way to clear the selection by hand in the MVP (that comes with project settings).
+  - There is no way to clear the selection by hand. With project settings, no selection becomes the Project row (`project-settings.md`), and there's still no deselect gesture.
   - If undo removes the selected layer, the selection is cleared, or moves as for Remove when other layers remain. Undoing the removal of the selected layer selects it again.
 - **Shortcuts** are off while a text field has focus or a modal is open (as the app shell's are today).
 - Multi-select, batch editing of the selected layers, and picking layers on the canvas are future ideas.
@@ -145,11 +145,4 @@ The #7 undo property test already covers the commands the UI issues. The impleme
 
 ## Later: project settings
 
-Not in the MVP (`ROADMAP.md` → Future ideas). Decided so far:
-- A **Project** view in the inspector, shown when no layer is selected. Esc and a click on empty list space clear the selection to show it.
-- **Output:** width and height (presets 1080p, 1440p, 4K, vertical 1080×1920, plus number fields; even values only, dragging by 2 and rounding odd typed values up, since H.264 4:2:0 needs them), fps (presets 24, 25, 30, 50, 60, plus a number field) and linear blending.
-- **Padding:** head and tail, in the bar format as durations, stored in seconds.
-- **Tempo:** BPM, first beat and `beats_per_bar`. BPM and first beat stay in the transport too.
-- **Analysis:** the bass/mid and mid/treble crossovers in Hz.
-- **Audio:** the path with Replace…, one undo step; the app re-decodes and re-analyses.
-- Encoder and quality stay in the export dialog only.
+Moved to its own spec, `project-settings.md` (2026-11-30). It replaces the earlier plan here: the project is selected through a Project row at the top of the list instead of by clearing the selection, and padding is in seconds instead of the bar format.

@@ -1,0 +1,80 @@
+# Project settings
+
+_Roadmap: Future ideas / project settings, in three stages. Designed with the user on 2026-11-30; this replaces `layer-list-inspector.md` → Later: project settings._
+
+## Goal
+
+Edit the settings saved with the project (output, padding, tempo, analysis, audio) in the app instead of by hand, in a **Project** view of the inspector. App settings stay in the Settings window (`project-model.md` → App settings); encoder and quality stay in the export dialog.
+
+## Stages
+
+1. **The Project view**: selection, info block, and the Output, Padding, Tempo and Analysis sections. Almost all UI work: every one of these settings is already read live (below).
+2. **Audio Replace…**: swapping the song inside a project.
+3. **Negative padding** as a trim of the song's start or end. Designed when it comes up.
+
+## Behavior
+
+### Selecting the project (stage 1)
+
+- The layer list starts with a **Project** row, above the layers, scrolling with them. Selecting it shows the Project view in the inspector.
+- Selection stays `Option<LayerId>`: `None` *is* the Project row. So an empty project, removing the last layer, and an undo that removes the last layer all land on the Project view with no extra rule.
+- The row is styled like a layer row, with no hide toggle, drag handle or buttons. Its label follows the window title's name: the project file name, or `<song> (unsaved)` before the first save.
+- **Keys:** Up/Down move between the Project row and the layers (Up from the topmost layer reaches it). Delete, Ctrl+D and S do nothing while it's selected.
+- **No deselect gesture.** Esc and a click on empty list space don't change the selection (this drops the earlier plan for them).
+- Opening a project still selects the topmost layer (`layer-list-inspector.md` → Shared rules).
+
+### Info block (stage 1)
+
+Read-only, at the top of the Project view, always shown:
+- duration, in the bar format and as m:ss
+- audio length
+- sample rate and channels
+- frame count
+- the project file's full path, selectable for copying (`layer-list-inspector.md` → Copy and paste)
+
+The top bar's path label (and its `No song loaded` text) is removed; the window title still names the file.
+
+### Sections (stage 1)
+
+The inspector's collapsible section headers, all open at first; whether each is open is kept for the session, not saved.
+
+- **Output**
+  - Size: a preset picker (1080p, 1440p, 4K, vertical 1080×1920) showing **Custom** when the size matches none, plus width and height fields. Even values only: drags step by 2, and odd typed values round up (H.264 4:2:0 needs them).
+  - fps: a preset picker (24, 25, 30, 50, 60), **Custom** when none matches, plus a number field.
+  - Linear blending: a checkbox.
+  - Changing the aspect does nothing to layers: units follow the short side, so content stays centered and the frame crops or extends around it.
+- **Padding**
+  - Head and tail, in **seconds with millisecond precision** (`1.250 s`), not the bar format, so steps can be finer than a frame. Drag: 10 ms per pixel, Shift 1 ms, Ctrl one beat. Typing takes a plain number of seconds. Minimum 0 (negative is stage 3).
+  - A head-padding change also shifts every layer's `in` and `out` by the same amount, in the same undo step (`Batch`), so layers stay on the song. A layer whose `in` is 0 keeps it, so a background still covers the padding; an `out` of `null` (project end) stays `null`; nothing goes below 0. The grid and keyframes need nothing: `first_beat` is in audio time and keys are in beats, so they already follow the song.
+  - Tail padding never shifts layers. A layer whose `out` lands past the new end is cut off by the end, as today.
+- **Tempo**
+  - BPM (the same widget as the transport's field), first beat in seconds of audio time with the same millisecond steps as padding, and `beats_per_bar`: an integer drag field, 1 to 16, default 4.
+  - No Beat 1 here button: the transport has it, and the view doesn't duplicate actions.
+  - Changing `beats_per_bar` moves bar lines and script `bar` phases; that's expected and needs no warning.
+- **Analysis**
+  - The bass/mid and mid/treble crossovers: Hz drag fields on a log scale (about 1 % per pixel), each with a reset to 250 Hz and 4 kHz. They **may cross**: if the user wants them crossed, so be it, so `validate()`'s `bass_mid < mid_treble` rule is relaxed to both being positive.
+
+### Side effects
+
+- **Re-analysis waits for the gesture.** fps, head padding and the crossovers start a full re-analysis when they change. While a gesture is open (`History::in_gesture`), `sync_audio` doesn't restart it; the value still applies live, and analysis runs once when the drag ends.
+- **Scripts restart** when an output size or fps edit ends (all script layers, once): their simulated state was built at the old values, and a Pixel-mode buffer keeps its old size otherwise.
+- Every other setting is already read each frame (render targets, frame count, audio padding, tempo, linear blending), so nothing else needs plumbing.
+
+### Audio Replace… (stage 2)
+
+- An **Audio** section with the song's path and a **Replace…** button. One undo step.
+- Only `audio.path` changes: tempo, padding and layers stay. If the new song is shorter, layers past the new end are cut off by it; `out = null` layers follow the new end.
+- The app reloads the song whenever `audio.path` differs from the one loaded, as `sync_audio` already does for padding. So Replace…, undo and redo share one path. This generalizes the decode step of `App::open`, rather than adding a second loader. Decoding shows progress in the transport, as on open.
+
+## Acceptance criteria
+
+- Stage 1: every field edits the project through `SetProjectSetting` (or a `Batch` with layer timings, for head padding), one undo step per gesture, and the preview follows live.
+- A drag on fps, head padding or a crossover starts one re-analysis, when it ends.
+- After a head-padding change, each layer starts at the same point of the song as before, except layers starting at 0.
+- After an output size or fps change, script layers have restarted.
+- Stage 2: Replace…, undo and redo each leave the loaded song matching `audio.path`.
+
+## Guardrails and tests
+
+- Unit tests: the head-padding batch (shift, `in = 0` kept, `null` kept, clamp at 0, undo in one step); the even-size rounding; the relaxed crossover validation.
+- Stage 2: a test that undo of a replace restores the old path (the reload itself is app code, untested like other UI).

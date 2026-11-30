@@ -23,6 +23,8 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 - The rest of the user shader items in `ROADMAP.md` (designed 2026-11-29, `filter-layers.md` → User shaders): device-loss recovery, which also updates `SHADERS.md` → GPU hangs (it says a lost device needs a restart today). Then Phase 3.
 
+- Project settings, designed 2026-11-30 (`project-settings.md`): stage 1 is the Project view. Not scheduled ahead of the items above unless the user says so.
+
 ## Known issues
 
 - Top bar: in a narrow window, the preview controls at the right end (stats, preview scale, preview size, Settings…) draw over the buttons at the left (Open…, Export…, Export frame…). The user would rather the left buttons win and the right-hand controls give way (2026-11-30). Related: Open questions → minimum window width.

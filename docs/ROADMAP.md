@@ -82,7 +82,10 @@ Each phase begins with a short design interview, and its results are written int
 
 ## Future ideas
 
-- UI for project-wide settings (decided so far: [spec](features/layer-list-inspector.md#later-project-settings))
+- UI for project-wide settings ([spec](features/project-settings.md)), in three stages:
+  - `ui`: the Project view: a Project row in the layer list, the info block, and the Output, Padding, Tempo and Analysis sections
+  - `audio`: Audio Replace…, with undo and redo reloading the song
+  - `timeline`: negative padding as a trim of the song's start or end
 - A vector line font for scripts, from the user's PICO-8 line font (gist.github.com/thykka/6fba27b1eafa36c8ecda9cd529a0bf37): glyphs drawn as strokes, neat at many sizes but without every glyph. It would get its own calls rather than `load_font`, `font` and `text`
 - Optional nearest-neighbour filtering per layer (for pixel art)
 - Publish the project under a copyleft license (GPL-3.0 or similar): check what that needs, such as dependency license compatibility (e.g. via `cargo deny`), a LICENSE file, headers and attribution for bundled assets. With the MVP release, pre-built binaries go in the repository's releases, and the README's Getting started points to them instead of building from source (decided by the user, 2026-11-28)

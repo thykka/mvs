@@ -13,6 +13,7 @@ One plain-data project model that all other features read, saved as human-readab
 - **Project time** `t` is in seconds, as `f64`. `t = 0` is the start of the head padding.
 - **Audio time** is `t - padding.head`. The audio plays on audio time `[0, audio_len)`.
 - **Project duration** is `padding.head + audio_len + padding.tail`.
+- **Changing head padding** moves the song in project time. The beat grid and keyframes follow it on their own (`first_beat` is in audio time, keys are in beats); layer `in`/`out` are in project time, so the Project view shifts them in the same undo step (`project-settings.md` → Sections).
 - **Frames:** frame `n` has time `t_n = n / fps`. There are `ceil(duration * fps)` frames. Rendering only ever samples time at `t_n`.
 - **Stored times are seconds, not frames,** so changing fps keeps every timing.
 - **Layer visibility:** a layer is visible on frame `n` if `in <= t_n < out`.
@@ -109,7 +110,7 @@ One plain-data project model that all other features read, saved as human-readab
 Decided with the user on 2026-11-28:
 - **Later, not in the MVP:** recent projects, and window layout (what it would hold isn't defined yet).
 - **Out with the script library** (moved out of the MVP on 2026-11-12): the script library folder.
-- **The ffmpeg path is set in a Settings window.** The export window alone wouldn't do, since video layers in the preview also probe, decode and make proxies with ffmpeg. App settings stay out of the inspector's planned Project view, so they don't mix with settings that save with the project (`layer-list-inspector.md` → Later: project settings). One window for a single field is a lot, but more settings will get fields there later.
+- **The ffmpeg path is set in a Settings window.** The export window alone wouldn't do, since video layers in the preview also probe, decode and make proxies with ffmpeg. App settings stay out of the inspector's planned Project view, so they don't mix with settings that save with the project (`project-settings.md`). One window for a single field is a lot, but more settings will get fields there later.
 
 The file is written when a setting changes (not during a drag) and on exit. It goes to a temporary file first, so a failed write leaves the old one whole. A missing file gives the defaults. An unreadable one gives the defaults and a message. Unknown fields are ignored, missing ones take their defaults, and hand-edited values out of range are brought back in range.
 
