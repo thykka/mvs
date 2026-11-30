@@ -280,3 +280,9 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Seen: 2026-11-30 (`ui/project-settings-spec`)
 - What happened: to wait for a background push, the agent called Monitor directly. It's a deferred tool in cloud sessions, so the call was refused until its schema is loaded with ToolSearch. It was also unneeded: a background command notifies on completion, so ending the turn was enough.
 - Status: open
+
+### environment: gnu.org refused by the cloud session's network proxy
+- Count: 1
+- Seen: 2026-11-30 (`build/release-prep`)
+- What happened: fetching the GPL text from `www.gnu.org` failed with "CONNECT tunnel failed, response 403" (the cloud environment's allowlist doesn't include it). `curl -s` hid the error at first, so `LICENSE` simply wasn't written. The same text came from SPDX's repository on `raw.githubusercontent.com`, which is allowed. Use `curl -sS` so a refusal shows, and look for a GitHub-hosted copy of a document first.
+- Status: open

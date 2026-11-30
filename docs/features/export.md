@@ -32,7 +32,7 @@ Render the whole project, frame by frame, into an MP4 ready for YouTube. The res
 
 ### Single frame
 
-**Export frame…** (Ctrl+Shift+E), next to Export…, saves the frame at the playhead as a PNG, for a thumbnail (added 2026-11-30, from Future ideas).
+**Export frame…** (Ctrl+Shift+E), next to Export…, saves the frame at the playhead as a PNG, for a thumbnail (added 2026-11-30, from Future ideas; checked by the user on Windows the same day).
 
 - A save dialog picks the file; it suggests `<project name> frame <n>.png` next to the project. There are no other settings.
 - It goes through the same render as a video (`render::render_frames` with the range `n..n+1`, `job::Target::Still`): fresh state, full resolution, and frames `0 … n−1` stepped without drawing first, so stateful scripts and modulation filters show what the video shows at that frame rather than a fresh start. A frame past the end exports the last frame.

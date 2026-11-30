@@ -54,6 +54,7 @@ Each phase begins with a short design interview, and its results are written int
 
 ## Phase 2: Effects
 
+- [x] `script`: `text_line`, a built-in vector line font for scripts, from the user's PICO-8 line font: glyphs drawn as strokes, neat at any size, with its own call rather than `load_font`, `font` and `text` ([spec](features/script-drawing.md#text-and-images))
 - [x] `script`: live param edits while paused: a changed draw input redraws the frame, persisted canvases redraw from the frame before, and `on_change = "restart"` params start the layer over ([spec](features/script-runtime.md#live-edits-while-paused))
 - [x] `filters`: filter layers core: `content.type = "filter"`, the v3 migration dropping `effects`, `"below"` and `"layer"` scope with chains, pass-through and mix, the definition format with its prelude, and the **color adjust** filter. No UI ([spec](features/filter-layers.md))
 - [x] `filters`: **kaleidoscope** and the `edge` modes of `sample_edge` ([spec](features/filter-layers.md#built-in-filters))
@@ -86,9 +87,8 @@ Each phase begins with a short design interview, and its results are written int
   - [x] `ui`: the Project view: a Project row in the layer list, the info block, and the Output, Padding, Tempo and Analysis sections
   - [ ] `audio`: Audio Replace…, with undo and redo reloading the song
   - [ ] `timeline`: negative padding as a trim of the song's start or end
-- A vector line font for scripts, from the user's PICO-8 line font (gist.github.com/thykka/6fba27b1eafa36c8ecda9cd529a0bf37): glyphs drawn as strokes, neat at many sizes but without every glyph. It would get its own calls rather than `load_font`, `font` and `text`
 - Optional nearest-neighbour filtering per layer (for pixel art)
-- Publish the project under a copyleft license (GPL-3.0 or similar): check what that needs, such as dependency license compatibility (e.g. via `cargo deny`), a LICENSE file, headers and attribution for bundled assets. With the MVP release, pre-built binaries go in the repository's releases, and the README's Getting started points to them instead of building from source (decided by the user, 2026-11-28)
+- Publish the project: GPL-3.0-or-later, `LICENSE`, `deny.toml` and the third-party notices are in place (2026-11-30). Left: a tag-triggered Windows release workflow putting pre-built binaries in the repository's releases, the README's Getting started pointing to them instead of building from source, and a check of the git history before the repository goes public (decided by the user, 2026-11-28)
 - Report export progress to the OS, so Windows shows it on the taskbar button
 - A global option for the format of timing values (bars, timecode, seconds)
 - Picking font files for text layers in the UI (the model and renderer already support them)

@@ -23,7 +23,7 @@ Play the project in real time, as well as the machine allows, in sync with the a
 
 ### Preview size
 
-**Preview size** (Fit, 1:1, ½), in the top bar before Settings…, is an app setting (added 2026-11-30, from Future ideas).
+**Preview size** (Fit, 1:1, ½), in the top bar before Settings…, is an app setting (added 2026-11-30, from Future ideas; checked by the user on Windows the same day).
 
 - **Fit** (the default) letterboxes the frame into the canvas, as before.
 - **1:1** shows one output pixel per screen pixel, and **½** one per half a screen pixel. The size counts screen pixels, not egui points, so display scaling doesn't change it. The frame's corner sits on a whole screen pixel, so at 1:1 a Full-scale render isn't resampled.
