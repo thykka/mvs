@@ -91,8 +91,10 @@ Add a line here to introduce a new scope.
 - **Releases** are built only from `main`, by `.github/workflows/release.yml`, triggered by a version tag, never on feature branches. To release:
   1. Raise `version` in the workspace `Cargo.toml` on a branch, and merge it.
   2. Tag that commit on `main` with the same version (`v0.1.0` for `0.1.0`) and push the tag.
-  3. The workflow checks that the tag is on `main` and matches the version, builds with `cargo xtask dist` on Windows, zips `dist/` (`mvs.exe`, `LICENSE`, `THIRD-PARTY-LICENSES.txt`), and creates a **draft** GitHub Release with generated notes.
-  4. Edit the notes (mention that ffmpeg is a prerequisite, and that the exe is unsigned, so SmartScreen warns) and publish the draft.
+  3. The workflow checks that the tag is on `main` and matches the version, then builds in parallel and zips each `dist/` with `LICENSE` and `THIRD-PARTY-LICENSES.txt`: on Windows `mvs.exe` (`cargo xtask dist`), on macOS a universal `mvs.app` for Apple Silicon and Intel (`cargo xtask dist universal-apple-darwin`). A last job creates a **draft** GitHub Release with both zips and generated notes.
+  4. Edit the notes and publish the draft. Mention that ffmpeg is a prerequisite (`winget install ffmpeg`, `brew install ffmpeg`), and that neither build is signed by a developer certificate: Windows SmartScreen warns, and macOS blocks the first launch until **System Settings → Privacy & Security → Open Anyway** (or `xattr -dr com.apple.quarantine mvs.app`). The Mac app is only ad-hoc signed, which Apple Silicon needs to run it at all; notarizing it needs a paid Apple Developer account.
+- **Trying a release change:** "Run workflow" on the release workflow builds both platforms on any branch without releasing; the zips are the run's artifacts.
+- **Mac builds locally:** `cargo xtask dist` on a Mac makes `dist/mvs.app` for that Mac's CPU; `cargo xtask dist universal-apple-darwin` needs both targets (`rustup target add aarch64-apple-darwin x86_64-apple-darwin`).
 - **The Rust version is pinned** in `rust-toolchain.toml` (guardrail #19), and rustup installs it everywhere on first use. To move to a newer Rust, raise the pin and fix any new clippy lints in the same branch.
 - **Linux needs the ALSA headers** for cpal (`apt-get install libasound2-dev`). The workflow and the cloud environment's setup script install them.
 - **The render tests need a GPU adapter.** CI uses lavapipe, Mesa's software Vulkan driver (`apt-get install mesa-vulkan-drivers`).

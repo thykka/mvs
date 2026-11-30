@@ -8,6 +8,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
+- The macOS release (`build/macos-release`, 2026-11-30): the release workflow's macOS job and `cargo xtask dist` making `mvs.app` only ran in CI, not on a Mac. To try: download the zip from a release (or a "Run workflow" run's artifacts), unzip, open `mvs.app` from the Finder (Privacy & Security → Open Anyway the first time), and check that it finds Homebrew's ffmpeg with Settings' ffmpeg path empty, and that a video layer and an export work.
 - Project settings, stage 1 (`ui/project-settings`, 2026-11-30): checked under Xvfb, not yet on Windows. To try: click **Project settings** at the bottom of the layer list. Drag head padding with a layer placed on a bar (the layer stays on its bar, and one Ctrl+Z undoes the drag). Pick the vertical size preset, change fps with a stateful script in the project (it restarts once the edit ends), and drag a crossover (analysis reruns once, on release). The top bar no longer shows the project path; it's in the view's info block.
 
 ## In progress

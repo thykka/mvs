@@ -12,7 +12,7 @@ How to make a video with mvs. This page moves to the repository's wiki once the 
 5. **Save** with Ctrl+S. A new project is saved next to its song as `<song name>.mvs.json`. The window title shows `*` while there are unsaved changes, and closing or opening another project asks first.
 6. **Export** (Ctrl+E) renders the project to MP4 with ffmpeg, using NVENC on an NVIDIA GPU or x264 otherwise. **Export frame…** (Ctrl+Shift+E) saves the frame at the playhead as a PNG, for a thumbnail.
 
-mvs finds ffmpeg on PATH. If it's installed somewhere else, set its path in **Settings…** (top right).
+mvs finds ffmpeg on PATH, and on a Mac also where Homebrew installs it. If it's installed somewhere else, set its path in **Settings…** (top right).
 
 ## Layers
 
