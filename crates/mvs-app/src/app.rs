@@ -1559,8 +1559,8 @@ impl App {
                 (None, Some(a)) => self.base_dir.join(&a.path).display().to_string(),
                 (None, None) => "No song loaded".into(),
             };
-            // Settings… and the preview size at the right end; the path
-            // fills the space before them.
+            // Settings… and the preview's controls at the right end; the
+            // path fills the space before them.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .button("Settings…")
@@ -1569,22 +1569,10 @@ impl App {
                 {
                     self.settings_window.open();
                 }
-                ui.separator();
-                let size = &mut self.settings.preview_size;
-                egui::ComboBox::from_id_salt("preview_size")
-                    .selected_text(size.label())
-                    .width(48.0)
-                    .show_ui(ui, |ui| {
-                        for s in PreviewSize::ALL {
-                            ui.selectable_value(size, s, s.label());
-                        }
-                    })
-                    .response
-                    .on_hover_text(
-                        "Preview size: fit to the space, or 1:1 or ½ of the output's pixels \
-                         (scroll or drag to pan)",
-                    );
-                ui.label("Preview size:");
+                if is_started(self.doc.project()) {
+                    ui.separator();
+                    self.preview_controls(ui);
+                }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.add(egui::Label::new(current).truncate());
                 });
@@ -1598,6 +1586,57 @@ impl App {
         }
     }
 
+    /// The preview size, the preview scale and the stats readout, laid out
+    /// right to left in the top bar.
+    fn preview_controls(&mut self, ui: &mut egui::Ui) {
+        {
+            let size = &mut self.settings.preview_size;
+            egui::ComboBox::from_id_salt("preview_size")
+                .selected_text(size.label())
+                .width(48.0)
+                .show_ui(ui, |ui| {
+                    for s in PreviewSize::ALL {
+                        ui.selectable_value(size, s, s.label());
+                    }
+                })
+                .response
+                .on_hover_text(
+                    "Preview size: fit to the space, or 1:1 or ½ of the output's pixels \
+                         (scroll or drag to pan)",
+                );
+            ui.label("Preview size:");
+        }
+        ui.separator();
+        for (scale, label) in [
+            (PreviewScale::Quarter, "¼"),
+            (PreviewScale::Half, "½"),
+            (PreviewScale::Full, "1"),
+        ] {
+            ui.selectable_value(&mut self.scale, scale, label)
+                .on_hover_text("Preview scale: the resolution the preview renders at");
+        }
+        ui.label("Preview scale:");
+        ui.separator();
+        let fps_now = self.stats.fps();
+        let readout = egui::Label::new(
+            egui::RichText::new(format!(
+                "{fps_now} fps  {:.1} ms  skipped {} ({} drift)",
+                self.stats.frame_ms(),
+                self.stats.skipped,
+                self.stats.drift_events,
+            ))
+            .monospace(),
+        )
+        .sense(egui::Sense::click());
+        if ui
+            .add(readout)
+            .on_hover_text("Click for the profile: where each frame's time goes")
+            .clicked()
+        {
+            self.show_profile = !self.show_profile;
+        }
+    }
+
     fn transport(&mut self, ui: &mut egui::Ui) {
         let fps = self.fps();
         let frame = self.current_frame();
@@ -1606,7 +1645,6 @@ impl App {
         let position = bar_beat(project.beat_at(t), project.tempo.beats_per_bar);
         let playing = self.is_playing();
         let mut toggle = false;
-        let mut scale = self.scale;
         ui.horizontal(|ui| {
             let can_play = self.loaded.is_some() && self.output.is_some();
             toggle = ui
@@ -1619,11 +1657,6 @@ impl App {
             ui.separator();
             ui.heading(position);
             ui.monospace(format!("{}  frame {frame}", timecode(frame, fps),));
-            ui.separator();
-            ui.label("Preview scale:");
-            ui.selectable_value(&mut scale, PreviewScale::Full, "1");
-            ui.selectable_value(&mut scale, PreviewScale::Half, "½");
-            ui.selectable_value(&mut scale, PreviewScale::Quarter, "¼");
             ui.separator();
             ui.checkbox(&mut self.settings.loop_scrub, "Loop scrub").on_hover_text(
                 "While the mouse button is held on the timeline, repeat the audio at the playhead",
@@ -1638,31 +1671,11 @@ impl App {
             }
             ui.separator();
             self.tempo_controls(ui, t);
-            ui.separator();
-            let fps_now = self.stats.fps();
-            let readout = egui::Label::new(
-                egui::RichText::new(format!(
-                    "{fps_now} fps  {:.1} ms  skipped {} ({} drift)",
-                    self.stats.frame_ms(),
-                    self.stats.skipped,
-                    self.stats.drift_events,
-                ))
-                .monospace(),
-            )
-            .sense(egui::Sense::click());
-            if ui
-                .add(readout)
-                .on_hover_text("Click for the profile: where each frame's time goes")
-                .clicked()
-            {
-                self.show_profile = !self.show_profile;
-            }
             if let Some(job) = &self.analysis_job {
                 ui.separator();
                 ui.label(format!("Analyzing… {:.0}%", job.progress() * 100.0));
             }
         });
-        self.scale = scale;
         if toggle {
             self.toggle_play();
         }
