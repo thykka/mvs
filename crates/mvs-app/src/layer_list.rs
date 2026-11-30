@@ -259,6 +259,38 @@ fn chain_marker(ui: &mut egui::Ui) -> egui::Response {
     resp
 }
 
+/// The Project row above the layers, selected while no layer is. Returns
+/// whether it was clicked.
+fn project_row(ui: &mut egui::Ui, label: &str, is_selected: bool) -> bool {
+    let height = ui.spacing().interact_size.y + 4.0;
+    let (rect, resp) = ui.allocate_exact_size(
+        egui::vec2(ui.available_width(), height),
+        egui::Sense::click(),
+    );
+    if is_selected {
+        ui.painter().rect_filled(
+            rect,
+            2.0,
+            ui.visuals().selection.bg_fill.gamma_multiply(0.5),
+        );
+    } else if resp.hovered() {
+        ui.painter()
+            .rect_filled(rect, 2.0, ui.visuals().widgets.hovered.weak_bg_fill);
+    }
+    let builder = egui::UiBuilder::new()
+        .max_rect(rect.shrink2(egui::vec2(4.0, 0.0)))
+        .layout(egui::Layout::left_to_right(egui::Align::Center));
+    ui.scope_builder(builder, |ui| {
+        ui.add(
+            egui::Label::new(egui::RichText::new(label).strong())
+                .selectable(false)
+                .truncate(),
+        );
+    });
+    resp.on_hover_text("Project settings: output, padding, tempo, analysis")
+        .clicked()
+}
+
 /// Something the user did in the list.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ListAction {
@@ -273,6 +305,8 @@ pub enum ListAction {
     /// A shader layer (a file dialog).
     AddShader,
     Select(LayerId),
+    /// The Project row: shows the Project view (`features/project-settings.md`).
+    SelectProject,
     SetEnabled(LayerId, bool),
     Rename(LayerId, String),
     Remove(LayerId),
@@ -322,6 +356,7 @@ impl LayerList {
         project: &Project,
         selected: Option<LayerId>,
         media: MediaState,
+        project_label: &str,
     ) -> Vec<ListAction> {
         let mut actions = Vec::new();
         let now = ui.input(|i| i.time);
@@ -402,15 +437,15 @@ impl LayerList {
         })
         .response
         .on_hover_text("Add a layer above the selected layer");
-        if project.layers.is_empty() {
-            return actions;
-        }
         ui.separator();
         let len = project.layers.len();
         let mut row_rects = Vec::with_capacity(len);
         egui::ScrollArea::both()
             .auto_shrink([false, true])
             .show(ui, |ui| {
+                if project_row(ui, project_label, selected.is_none()) {
+                    actions.push(ListAction::SelectProject);
+                }
                 for row in 0..len {
                     let layer = &project.layers[row_to_index(len, row)];
                     let error = layer_error(layer, media);

@@ -41,6 +41,7 @@ use crate::layer_list::{
 use crate::media::{FontFiles, Media, ScriptFiles};
 use crate::position::{bar_beat, beat_step, timecode};
 use crate::preview::{Preview, PreviewSize, fixed_size, letterbox};
+use crate::project_view::{self, ProjectEdit, ProjectInfo, RESTART_PATHS};
 use crate::settings::{self, Settings};
 use crate::settings_ui::{SettingsAction, SettingsWindow};
 use crate::stats::{Profile, Stats, Stopwatch};
@@ -132,8 +133,15 @@ pub struct App {
     last_pass_ms: Option<f64>,
     /// How long after submission the GPU finished preview frames, in ms.
     gpu_done: Arc<std::sync::Mutex<Vec<f64>>>,
-    /// The selected layer: app state, not undoable, not saved.
+    /// The selected layer: app state, not undoable, not saved. `None` is the
+    /// Project row (`features/project-settings.md`).
     selected: Option<LayerId>,
+    /// The project when a Project view gesture began: a head padding drag
+    /// moves the layers from where they were then.
+    gesture_base: Option<Project>,
+    /// The open Project view gesture changed the output size or fps, so
+    /// the script layers restart when it ends.
+    restart_after_gesture: bool,
     layer_list: LayerList,
     inspector: Inspector,
     families: Families,
@@ -221,6 +229,8 @@ impl App {
             last_pass_ms: None,
             gpu_done: Arc::default(),
             selected: None,
+            gesture_base: None,
+            restart_after_gesture: false,
             layer_list: LayerList::default(),
             inspector: Inspector::default(),
             families: Families::scan(),
@@ -641,7 +651,9 @@ impl App {
             self.padding_sent = Some(padding);
         }
         let params = AnalysisParams::for_project(project, loaded.audio.duration());
-        if self.analysis_params.as_ref() != Some(&params) {
+        // A drag of fps, head padding or a crossover analyses once, when
+        // it ends (`features/project-settings.md` → Side effects).
+        if self.analysis_params.as_ref() != Some(&params) && !self.doc.in_gesture() {
             self.analysis_job = Some(AnalysisJob::spawn(loaded.audio.clone(), params.clone()));
             self.analysis_params = Some(params);
             if self.analysis.take().is_some() {
@@ -993,6 +1005,7 @@ impl App {
                 ));
             }
             ListAction::Select(id) => self.selected = Some(id),
+            ListAction::SelectProject => self.selected = None,
             ListAction::SetEnabled(id, on) => self.apply_layers(set(id, "enabled", on.into())),
             ListAction::Rename(id, name) => {
                 if self.doc.project().layer(id).is_some_and(|l| l.name != name) {
@@ -1302,10 +1315,12 @@ impl App {
     }
 
     /// The right-hand panel: the layer list above the inspector, with a
-    /// draggable split. Without layers, only the list's Add… menu.
+    /// draggable split. The inspector shows the selected layer, or the
+    /// Project view.
     fn layer_panel(&mut self, ui: &mut egui::Ui) {
         let problems = self.script_problems();
         let shaders = self.shader_statuses();
+        let label = self.display_name().unwrap_or_else(|| "Project".into());
         let show_list = |app: &mut Self, ui: &mut egui::Ui| {
             let media = MediaState {
                 images: &app.images,
@@ -1316,19 +1331,11 @@ impl App {
             };
             let actions = app
                 .layer_list
-                .show(ui, app.doc.project(), app.selected, media);
+                .show(ui, app.doc.project(), app.selected, media, &label);
             for action in actions {
                 app.list_action(action);
             }
         };
-        if self.doc.project().layers.is_empty() {
-            show_list(self, ui);
-            // Ends a text field's gesture if its layer just went away.
-            let time = self.time_context();
-            let edits = self.inspector.show(ui, None, &time, &self.families);
-            self.inspector_edits(edits);
-            return;
-        }
         let max = (ui.available_height() - 120.0).max(80.0);
         let list = egui::Panel::top("layer_list")
             .resizable(true)
@@ -1345,6 +1352,24 @@ impl App {
         egui::CentralPanel::default().show(ui, |ui| {
             let project = self.doc.project();
             let layer = self.selected.and_then(|id| project.layer(id));
+            if layer.is_none() {
+                // Ends a text field's gesture if its layer just went away.
+                let edits = self.inspector.show(ui, None, &time, &self.families);
+                self.inspector_edits(edits);
+                let info = ProjectInfo {
+                    project: self.doc.project(),
+                    path: self.project_path.as_ref().map(|p| p.display().to_string()),
+                    audio: self
+                        .loaded
+                        .as_ref()
+                        .map(|l| (l.audio.duration(), l.audio.sample_rate)),
+                    end: self.project_end(),
+                    frames: frame_count(self.project_end(), self.fps()),
+                };
+                let edits = project_view::show(ui, &info);
+                self.project_edits(edits);
+                return;
+            }
             let inspected = layer.map(|layer| Inspected {
                 project,
                 layer,
@@ -1372,6 +1397,56 @@ impl App {
             let edits = self.inspector.show(ui, inspected, &time, &self.families);
             self.inspector_edits(edits);
         });
+    }
+
+    /// Turns the Project view's edits into commands
+    /// (`features/project-settings.md`).
+    fn project_edits(&mut self, edits: Vec<ProjectEdit>) {
+        for edit in edits {
+            let cmd = match edit {
+                ProjectEdit::Begin => {
+                    self.doc.begin_gesture();
+                    self.gesture_base = Some(self.doc.project().clone());
+                    continue;
+                }
+                ProjectEdit::End => {
+                    self.doc.end_gesture();
+                    self.gesture_base = None;
+                    if std::mem::take(&mut self.restart_after_gesture) {
+                        self.restart_scripts();
+                    }
+                    continue;
+                }
+                ProjectEdit::Set(path, value) => {
+                    if RESTART_PATHS.contains(&path.as_str()) {
+                        self.restart_after_gesture = true;
+                    }
+                    Command::SetProjectSetting { path, value }
+                }
+                ProjectEdit::HeadPadding(head) => {
+                    let base = self.gesture_base.as_ref().unwrap_or(self.doc.project());
+                    base.head_padding_change(head)
+                }
+            };
+            if let Err(e) = self.doc.apply(cmd) {
+                self.messages = vec![format!("Project not changed: {e}")];
+            }
+            if !self.doc.in_gesture() && std::mem::take(&mut self.restart_after_gesture) {
+                self.restart_scripts();
+            }
+        }
+    }
+
+    /// Starts every script layer fresh at the playhead, as its Reset does.
+    fn restart_scripts(&mut self) {
+        let Some(preview) = &mut self.preview else {
+            return;
+        };
+        for layer in &self.doc.project().layers {
+            if matches!(layer.content, Content::Script(_)) {
+                preview.pipeline.restart_script(layer.id);
+            }
+        }
     }
 
     /// What the inspector's time fields count on.
@@ -1491,12 +1566,18 @@ impl App {
         path.file_name().map(|n| n.to_string_lossy().into_owned())
     }
 
-    fn update_title(&mut self, ctx: &egui::Context) {
-        let name = match (self.project_name(), &self.doc.project().audio) {
+    /// What the window title and the Project row call the project: its
+    /// file name, or its song's before the first save.
+    fn display_name(&self) -> Option<String> {
+        match (self.project_name(), &self.doc.project().audio) {
             (Some(n), _) => Some(n),
             (None, Some(a)) => Some(format!("{} (unsaved)", a.path)),
             (None, None) => None,
-        };
+        }
+    }
+
+    fn update_title(&mut self, ctx: &egui::Context) {
+        let name = self.display_name();
         let dirty = if self.doc.is_dirty() { "*" } else { "" };
         let title = match name {
             Some(n) => format!("{n}{dirty} — mvs"),
@@ -1554,13 +1635,8 @@ impl App {
             {
                 self.export_frame_dialog();
             }
-            let current = match (&self.project_path, &self.doc.project().audio) {
-                (Some(p), _) => p.display().to_string(),
-                (None, Some(a)) => self.base_dir.join(&a.path).display().to_string(),
-                (None, None) => "No song loaded".into(),
-            };
-            // Settings… and the preview's controls at the right end; the
-            // path fills the space before them.
+            // Settings… and the preview's controls at the right end. The
+            // project's path is in the Project view.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .button("Settings…")
@@ -1573,9 +1649,6 @@ impl App {
                     ui.separator();
                     self.preview_controls(ui);
                 }
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(current).truncate());
-                });
             });
         });
         if let Some(job) = &self.decode {
@@ -1690,13 +1763,7 @@ impl App {
         let first_beat = project.audio_time(t);
         let mut bpm = old_bpm;
         let resp = ui
-            .add(
-                egui::DragValue::new(&mut bpm)
-                    .range(10.0..=999.0)
-                    .speed(0.05)
-                    .max_decimals(3)
-                    .suffix(" BPM"),
-            )
+            .add(project_view::bpm_drag(&mut bpm))
             .on_hover_text("Drag, or double-click to type");
         let downbeat = ui
             .button("Beat 1 here")

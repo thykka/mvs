@@ -32,6 +32,7 @@ use mvs_script::decl::{OnChange, ParamDecl, ParamKind};
 use serde_json::Value;
 
 use crate::families::{Families, matching};
+use crate::form;
 use crate::time_field::{self, Field, Grid, Step};
 
 /// Something the user did in the inspector.
@@ -222,7 +223,7 @@ struct Unit {
 }
 
 /// A Ctrl-drag moves this many coarse steps per pixel.
-const COARSE_STEPS_PER_PX: f64 = 0.25;
+pub const COARSE_STEPS_PER_PX: f64 = 0.25;
 
 /// A Ctrl-dragged value: the nearest multiple of `step`, kept in `range`.
 pub fn coarse_value(v: f64, step: f64, range: Option<&RangeInclusive<f64>>) -> f64 {
@@ -418,11 +419,6 @@ impl Inspector {
     }
 }
 
-/// The width of the label column.
-const LABEL_WIDTH: f32 = 76.0;
-/// The width of the reset column.
-const RESET_WIDTH: f32 = 40.0;
-const COLUMN_GAP: f32 = 8.0;
 /// The font dropdown's smallest width and its list's largest height.
 const FONT_POPUP_WIDTH: f32 = 220.0;
 const FONT_LIST_HEIGHT: f32 = 300.0;
@@ -461,10 +457,8 @@ struct Fields<'a> {
 
 impl Fields<'_> {
     fn sections(&mut self, ui: &mut egui::Ui, layer: &Layer, media_error: Option<String>) {
-        // Every grid is indented once. A margin below the available width
-        // keeps the grids from pushing the resizable panel wider.
-        let fixed = ui.spacing().indent + LABEL_WIDTH + RESET_WIDTH + 2.0 * COLUMN_GAP + 16.0;
-        self.field_width = (ui.available_width() - fixed).max(100.0);
+        // Every grid is indented once.
+        self.field_width = form::field_width(ui);
         ui.indent("layer", |ui| {
             ui.strong("Layer");
             self.grid(ui, "layer", |f, ui| {
@@ -801,19 +795,12 @@ impl Fields<'_> {
         open: bool,
         add: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
-        ui.add_space(4.0);
-        egui::CollapsingHeader::new(egui::RichText::new(title).strong())
-            .id_salt(title)
-            .default_open(open)
-            .show(ui, |ui| self.grid(ui, title, add));
+        form::section(self, ui, title, open, add);
     }
 
     /// The label, field and reset columns.
     fn grid(&mut self, ui: &mut egui::Ui, name: &str, add: impl FnOnce(&mut Self, &mut egui::Ui)) {
-        egui::Grid::new(("inspector", name))
-            .num_columns(3)
-            .spacing([COLUMN_GAP, 4.0])
-            .show(ui, |ui| add(self, ui));
+        form::grid(self, ui, name, add);
     }
 
     /// One grid row: the label, the field in a column of fixed width, and
@@ -840,21 +827,9 @@ impl Fields<'_> {
         field: impl FnOnce(&mut Self, &mut egui::Ui),
         last: impl FnOnce(&mut Self, &mut egui::Ui),
     ) {
-        let height = ui.spacing().interact_size.y;
-        let left = egui::Layout::left_to_right(egui::Align::Center);
-        ui.allocate_ui_with_layout(egui::vec2(LABEL_WIDTH, height), left, |ui| {
-            ui.set_min_width(LABEL_WIDTH);
-            let label = ui.add(egui::Label::new(label).truncate());
-            if let Some(hint) = self.label_hint.take() {
-                label.on_hover_text(hint);
-            }
-        });
-        ui.vertical(|ui| {
-            ui.set_width(self.field_width);
-            ui.horizontal(|ui| field(self, ui));
-        });
-        last(self, ui);
-        ui.end_row();
+        let hint = self.label_hint.take();
+        let width = self.field_width;
+        form::row(self, ui, (label, hint), width, field, last);
     }
 
     fn id(&self, path: &str) -> egui::Id {
