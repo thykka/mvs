@@ -39,6 +39,7 @@ Status values: `planned`, `partial`, `active`.
 | 17 | Contained unsafe: `unsafe_code` may appear (outside comments) only in files on `UNSAFE_ALLOWLIST` in xtask: the pixel-buffer module (`crates/mvs-script/src/pixel_buffer.rs`). Also fails if a crate opts out of the workspace lints, the workspace drops `unsafe_code = "deny"`, or an allowlist entry is stale. | Memory safety outside one audited spot | xtask | 0 | active |
 | 18 | One GPU device per test process: clippy `disallowed_methods` forbids `Gpu::headless`; tests call `Gpu::shared_for_tests()`, which hands out one device behind a lock. Only that helper and the headless tools (examples) `#[allow]` it. | GPU tests don't crash software drivers (lavapipe in CI) | Clippy | 0 | active |
 | 19 | One pinned Rust toolchain: `rust-toolchain.toml` names the version, clippy and rustfmt. rustup installs it for the hooks, CI (`rustup toolchain install` in `ci.yml`) and local builds alike, so a new clippy lint arrives everywhere at once, when the pin is raised on purpose. From [LESSONS](LESSONS.md#guardrails-local-clippy-older-than-cis). | Local checks and CI agree | rustup, CI | 0 | active |
+| 20 | Dependency licenses: `cargo xtask licenses` runs `cargo deny check licenses bans sources` against `deny.toml` (GPL-3.0-compatible licenses only, crates.io only) and fails if `THIRD-PARTY-LICENSES.txt` differs from a fresh `cargo xtask notices`. CI only, with prebuilt tools (`taiki-e/install-action`). | License compliance of releases | CI | 1 | active |
 
 ## Adding a guardrail
 

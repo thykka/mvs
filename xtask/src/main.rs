@@ -32,6 +32,7 @@ fn main() -> ExitCode {
         Some("ci") => ci(),
         Some("dist") => dist(args.get(1).map(String::as_str)),
         Some("notices") => notices(),
+        Some("licenses") => licenses(),
         Some("install-hooks") => install_hooks(),
         _ => {
             eprintln!(
@@ -40,6 +41,7 @@ fn main() -> ExitCode {
                  ci             Tier 1: integration and determinism tests (pre-push, CI)\n\
                  dist [TARGET]  release build of the app into dist/\n\
                  notices        regenerate THIRD-PARTY-LICENSES.txt (needs cargo-about)\n\
+                 licenses       check dependency licenses and the notices (needs cargo-deny, cargo-about)\n\
                  install-hooks  point git at .githooks/\n\n\
                  check and ci take --skip-if-docs-only (the hooks pass it)"
             );
@@ -134,14 +136,43 @@ const NOTICES: &str = "THIRD-PARTY-LICENSES.txt";
 /// Regenerates the third-party notices from `about.toml` and `about.hbs`.
 /// Run after dependencies change.
 fn notices() -> Result {
+    generate_notices(NOTICES)?;
+    println!("xtask: wrote {NOTICES}");
+    Ok(())
+}
+
+fn generate_notices(out: &str) -> Result {
     step(
         "cargo about",
-        &["about", "generate", "about.hbs", "--output-file", NOTICES],
+        &["about", "generate", "about.hbs", "--output-file", out],
     )
-    .map_err(|e| {
-        format!("{e} (install with `cargo install --locked cargo-about --features cli`)")
-    })?;
-    println!("xtask: wrote {NOTICES}");
+    .map_err(|e| format!("{e} (install with `cargo install --locked cargo-about --features cli`)"))
+}
+
+/// Dependency licenses: `cargo deny` against `deny.toml`, and the committed
+/// notices matching a fresh `cargo xtask notices`. Runs in CI, not the hooks,
+/// since both tools are installed separately.
+fn licenses() -> Result {
+    step(
+        "cargo deny",
+        &["deny", "check", "licenses", "bans", "sources"],
+    )
+    .map_err(|e| format!("{e} (install with `cargo install --locked cargo-deny`)"))?;
+    let fresh = root().join("target").join("xtask").join(NOTICES);
+    std::fs::create_dir_all(fresh.parent().expect("has a parent")).map_err(|e| e.to_string())?;
+    generate_notices(fresh.to_str().ok_or("non-UTF-8 target path")?)?;
+    // Some license texts have CRLF endings, which git may normalize.
+    let read = |path: &Path| {
+        std::fs::read_to_string(path)
+            .map(|s| s.replace("\r\n", "\n"))
+            .map_err(|e| format!("read {}: {e}", path.display()))
+    };
+    if read(&fresh)? != read(&root().join(NOTICES))? {
+        return Err(format!(
+            "{NOTICES} is out of date: run `cargo xtask notices` and commit it"
+        ));
+    }
+    println!("xtask: {NOTICES} is up to date");
     Ok(())
 }
 

@@ -28,3 +28,9 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libasound2-dev mesa-vulkan-drivers ffmpeg
       - run: cargo xtask check
       - run: cargo xtask ci
+      # Prebuilt binaries; the hooks don't run this check, since the tools
+      # aren't installed everywhere.
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny,cargo-about
+      - run: cargo xtask licenses
