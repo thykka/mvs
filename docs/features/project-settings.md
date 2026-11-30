@@ -27,7 +27,7 @@ Edit the settings saved with the project (output, padding, tempo, analysis, audi
 
 Read-only, at the top of the Project view, always shown:
 - duration, in the bar format and as m:ss
-- audio length and sample rate (not channels: decoding always downmixes to stereo, and the source's count isn't kept)
+- audio length, sample rate and the file's channel count (`6 channels, mixed to stereo`: decoding always downmixes)
 - frame count
 - the project file's full path, selectable for copying (`layer-list-inspector.md` → Copy and paste)
 
@@ -77,8 +77,9 @@ The inspector's collapsible section headers, all open at first; whether each is 
 
 Stage 1 (`ui/project-settings`, 2026-11-30):
 - **Core** (`mvs-core`): `Timing::follow_song` and `Project::head_padding_change` build the head padding command from the project as it was when the drag began (`App::gesture_base`), so a drag past 0 and back restores what it cut. Each step has the same shape (every layer, changed or not), and `Document` now coalesces repeated batches of the same targets in a gesture (`history::same_target`), so the drag keeps one inverse. That also slims the history of earlier batch drags, such as a video's trim. `validate` takes crossed crossovers; analysis handles them (the mid band collapses to a point).
-- **App:** `project_view.rs` draws the view and reports `ProjectEdit`s, which `App::project_edits` turns into commands. The inspector's row layout moved to `form.rs`, which both use. `bpm_drag` is the transport's BPM field too. `sync_audio` skips starting a re-analysis while a gesture is open. Script layers restart through `FramePipeline::restart_script`, after an edit of `RESTART_PATHS` ends.
-- **Checked under Xvfb** (2026-11-30): the Project row and view, a head padding drag (the layer stays on its bar; one Ctrl+Z restores both), the vertical preset (the canvas follows), and a crossover drag. Not checked: the script restart (no script layer in the test project), and anything on Windows.
+- **App:** `project_view.rs` draws the view and reports `ProjectEdit`s, which `App::project_edits` turns into commands. What the view shares with the inspector moved to `form.rs`: the row layout, a drag's gesture (`drag_edits`), Ctrl-drag steps (`CoarseDrag`), the reset button, and the BPM field the transport also uses. Resets look defaults up by path in `Project::default()`'s JSON, as the inspector's do. Number fields apply a typed value on commit (`update_while_editing(false)`), so a half-typed width or fps never reaches the project, and a typed head padding moves the layers once, from where they were. The decoder now keeps the file's channel count (`DecodedAudio::source_channels`).
+- **Beyond the spec, agreed by the user (2026-11-30):** reset buttons on every field; a clipped video's `source_in` moving with head padding; batches coalescing in every gesture; crossovers held to 20 Hz–20 kHz; Ctrl-drag on seconds snapping to whole beats from 0, as the inspector's Ctrl-drags snap to multiples. `sync_audio` skips starting a re-analysis while a gesture is open. Script layers restart through `FramePipeline::restart_script`, after an edit of `RESTART_PATHS` ends.
+- **Checked under Xvfb** (2026-11-30): the Project row and view, a head padding drag (the layer stays on its bar; one Ctrl+Z restores both), typed head padding (3, then 0.5: the layer stays on its bar), a typed odd width (1081 becomes 1082), the vertical and 1440p presets (the canvas follows, and a script layer restarts: its `init` saw the new `W`), and a crossover drag. Not checked on Windows.
 
 ## Guardrails and tests
 

@@ -29,6 +29,8 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Known issues
 
+- Inspector number fields apply a typed value on every keystroke (egui's default), so typing `150` into a field makes three undo steps and passes through 1 and 15. The Project view's fields apply on commit instead (`project-settings.md` → Implementation notes); the inspector could do the same (found 2026-11-30).
+
 - Top bar: in a narrow window, the preview controls at the right end (stats, preview scale, preview size, Settings…) draw over the buttons at the left (Open…, Export…, Export frame…). The user would rather the left buttons win and the right-hand controls give way (2026-11-30). Related: Open questions → minimum window width.
 - Script params: the ↻ after the label of an `on_change = "restart"` param draws as a box, since egui's built-in fonts lack the glyph (`crates/mvs-app/src/inspector.rs`, `script-runtime.md` → Live edits while paused). The user would rather mark it with a different label color or italics, keeping the tooltip (2026-11-29).
 - Video layers: rotated sources (phone videos) show unrotated (`-noautorotate`). Video frames have no mipmaps, so a source shown much smaller than its size can alias.
