@@ -1,0 +1,42 @@
+# Builds a Windows release from a version tag on main and attaches it to a
+# draft GitHub Release. See "Releases" in docs/dev/WORKFLOW.md.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      # Releases come only from main, and the tag names the workspace version.
+      - name: Check the tag
+        shell: bash
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          [ "v$version" = "$GITHUB_REF_NAME" ] \
+            || { echo "::error::tag $GITHUB_REF_NAME doesn't match version $version in Cargo.toml"; exit 1; }
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      # mvs.exe, LICENSE and THIRD-PARTY-LICENSES.txt
+      - run: cargo xtask dist
+      - name: Package
+        shell: pwsh
+        run: Compress-Archive -Path dist/* -DestinationPath "mvs-$env:GITHUB_REF_NAME-windows-x64.zip"
+      # A draft, so the notes can be edited before it's published.
+      - name: Create the draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" "mvs-$GITHUB_REF_NAME-windows-x64.zip"
+          --draft --title "mvs $GITHUB_REF_NAME" --generate-notes
