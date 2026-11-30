@@ -1325,7 +1325,6 @@ impl App {
     fn layer_panel(&mut self, ui: &mut egui::Ui) {
         let problems = self.script_problems();
         let shaders = self.shader_statuses();
-        let label = self.display_name().unwrap_or_else(|| "Project".into());
         let show_list = |app: &mut Self, ui: &mut egui::Ui| {
             let media = MediaState {
                 images: &app.images,
@@ -1336,7 +1335,7 @@ impl App {
             };
             let actions = app
                 .layer_list
-                .show(ui, app.doc.project(), app.selected, media, &label);
+                .show(ui, app.doc.project(), app.selected, media);
             for action in actions {
                 app.list_action(action);
             }
@@ -1585,8 +1584,8 @@ impl App {
         path.file_name().map(|n| n.to_string_lossy().into_owned())
     }
 
-    /// What the window title and the Project row call the project: its
-    /// file name, or its song's before the first save.
+    /// What the window title calls the project: its file name, or its
+    /// song's before the first save.
     fn display_name(&self) -> Option<String> {
         match (self.project_name(), &self.doc.project().audio) {
             (Some(n), _) => Some(n),

@@ -259,9 +259,9 @@ fn chain_marker(ui: &mut egui::Ui) -> egui::Response {
     resp
 }
 
-/// The Project row above the layers, selected while no layer is. Returns
-/// whether it was clicked.
-fn project_row(ui: &mut egui::Ui, label: &str, is_selected: bool) -> bool {
+/// The Project settings row below the layers, selected while no layer is.
+/// Returns whether it was clicked.
+fn project_row(ui: &mut egui::Ui, is_selected: bool) -> bool {
     let height = ui.spacing().interact_size.y + 4.0;
     let (rect, resp) = ui.allocate_exact_size(
         egui::vec2(ui.available_width(), height),
@@ -282,7 +282,7 @@ fn project_row(ui: &mut egui::Ui, label: &str, is_selected: bool) -> bool {
         .layout(egui::Layout::left_to_right(egui::Align::Center));
     ui.scope_builder(builder, |ui| {
         ui.add(
-            egui::Label::new(egui::RichText::new(label).strong())
+            egui::Label::new(egui::RichText::new("Project settings").strong())
                 .selectable(false)
                 .truncate(),
         );
@@ -356,7 +356,6 @@ impl LayerList {
         project: &Project,
         selected: Option<LayerId>,
         media: MediaState,
-        project_label: &str,
     ) -> Vec<ListAction> {
         let mut actions = Vec::new();
         let now = ui.input(|i| i.time);
@@ -443,9 +442,6 @@ impl LayerList {
         egui::ScrollArea::both()
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                if project_row(ui, project_label, selected.is_none()) {
-                    actions.push(ListAction::SelectProject);
-                }
                 for row in 0..len {
                     let layer = &project.layers[row_to_index(len, row)];
                     let error = layer_error(layer, media);
@@ -464,6 +460,10 @@ impl LayerList {
                     };
                     let rect = self.row(ui, layer, selected, tags, &mut actions);
                     row_rects.push(rect);
+                }
+                // Below the layers: everything is built on it.
+                if project_row(ui, selected.is_none()) {
+                    actions.push(ListAction::SelectProject);
                 }
                 self.drop_marker(ui, project, &row_rects, &mut actions);
             });
