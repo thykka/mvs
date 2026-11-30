@@ -1,6 +1,6 @@
 # Status
 
-_Last updated: 2026-11-29_
+_Last updated: 2026-11-30_
 
 ## Done
 
@@ -8,6 +8,10 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
+- Three small Future ideas (`ui/small-ideas`, 2026-11-30): unit and render tests pass and the preview size was checked under Xvfb; nothing yet on Windows. To try:
+  - **Reverse saw:** a `mod` → LFO → shape `reverse saw` falls from 1 to 0 each period.
+  - **Preview size** (top bar, left of Settings…): 1:1 shows the 1080p output pixel for pixel and scrolls (wheel, scrollbars, drag); ½ fits at half size; the choice is kept across restarts. Worth a look at 150 % display scaling, where 1:1 should still be one output pixel per screen pixel.
+  - **Export frame…** (Ctrl+Shift+E): with a stateful script, export a frame well into the song and compare it with the same frame of an exported video. The save dialog's suggested name and folder weren't seen under Xvfb.
 - Declared params through one path (`filters/declared-params`, on top of `filters/user-shader-files`): checked under Xvfb, not yet on Windows. To try: in a project with a script, a built-in filter, a user filter and a shader layer, open a modulated param's mod editor on each (the "now" row shows a value), change an unkeyed param (reset enables), and expand each layer's key rows in the strip (they follow the declaration order). Two small changes to check: a manifest integer with a `step` drags one step per pixel, like a script's, and a script's keyed rows follow its `params` order instead of names.
 - User shader files in the app (`filters/user-shader-files`): checked under Xvfb, not yet on Windows. To try: put `docs/scripting/examples/plasma.wgsl` and `spectrum_warp.wgsl` next to a project, add them with Add… → Shader… and Add… → Filter ▸ From file…, then edit and save one with a mistake (the error and its line show; the last good version keeps running) and fix it.
 
