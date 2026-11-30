@@ -5,6 +5,7 @@
 use eframe::egui;
 use eframe::egui_wgpu::RenderState;
 use mvs_render::{FramePipeline, PreviewScale, RenderSize, Scene};
+use serde::{Deserialize, Serialize};
 
 pub struct Preview {
     /// Steps and draws frames; `App::tick` drives it with a tick plan.
@@ -63,6 +64,47 @@ impl Preview {
     }
 }
 
+/// How big the preview is shown: fitted to the space, or at a fixed size
+/// against the output's pixels (`preview-playback.md` → Preview size).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewSize {
+    #[default]
+    Fit,
+    /// One output pixel per screen pixel.
+    Actual,
+    /// One output pixel per half a screen pixel.
+    Half,
+}
+
+impl PreviewSize {
+    pub const ALL: [PreviewSize; 3] = [PreviewSize::Fit, PreviewSize::Actual, PreviewSize::Half];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            PreviewSize::Fit => "Fit",
+            PreviewSize::Actual => "1:1",
+            PreviewSize::Half => "½",
+        }
+    }
+
+    /// Screen pixels per output pixel, `None` when fitted.
+    pub fn factor(self) -> Option<f32> {
+        match self {
+            PreviewSize::Fit => None,
+            PreviewSize::Actual => Some(1.0),
+            PreviewSize::Half => Some(0.5),
+        }
+    }
+}
+
+/// The size in points of an output of `width × height` pixels shown at
+/// `factor` screen pixels per output pixel.
+pub fn fixed_size(width: u32, height: u32, factor: f32, pixels_per_point: f32) -> egui::Vec2 {
+    let s = factor / pixels_per_point.max(f32::MIN_POSITIVE);
+    egui::vec2(width as f32 * s, height as f32 * s)
+}
+
 /// The largest rectangle with `aspect` (width / height) centered in `avail`.
 pub fn letterbox(avail: egui::Rect, aspect: f32) -> egui::Rect {
     let aspect = if aspect.is_finite() && aspect > 0.0 {
@@ -97,6 +139,13 @@ mod tests {
     fn tall_space_gets_letterboxed() {
         let r = letterbox(rect(640.0, 1000.0), 16.0 / 9.0);
         assert_eq!(r.size(), egui::vec2(640.0, 360.0));
+    }
+
+    #[test]
+    fn fixed_size_counts_screen_pixels_not_points() {
+        // At 150 % display scaling, 1:1 of 1920 px is 1280 points.
+        assert_eq!(fixed_size(1920, 1080, 1.0, 1.5), egui::vec2(1280.0, 720.0));
+        assert_eq!(fixed_size(1920, 1080, 0.5, 1.0), egui::vec2(960.0, 540.0));
     }
 
     #[test]

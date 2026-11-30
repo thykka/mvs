@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::preview::PreviewSize;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -22,6 +24,8 @@ pub struct Settings {
     pub loop_frames: u32,
     /// The proxy cache's soft cap, in GB (`video-layer.md` → Proxies).
     pub proxy_cap_gb: u32,
+    /// How big the preview is shown.
+    pub preview_size: PreviewSize,
 }
 
 impl Default for Settings {
@@ -33,6 +37,7 @@ impl Default for Settings {
             loop_scrub: true,
             loop_frames: 2,
             proxy_cap_gb: 20,
+            preview_size: PreviewSize::Fit,
         }
     }
 }
@@ -145,6 +150,7 @@ mod tests {
             loop_scrub: false,
             loop_frames: 4,
             proxy_cap_gb: 50,
+            preview_size: PreviewSize::Half,
         };
         save(&path, &s).unwrap();
         assert_eq!(load(&path), (s, None));
@@ -185,6 +191,7 @@ mod tests {
             loop_scrub: true,
             loop_frames: 0,
             proxy_cap_gb: 0,
+            preview_size: PreviewSize::Fit,
         });
         let d = Settings::default();
         assert_eq!(s.ffmpeg, None, "an empty path means PATH");

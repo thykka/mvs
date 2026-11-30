@@ -21,6 +21,15 @@ Play the project in real time, as well as the machine allows, in sync with the a
 - **Until a song is loaded** (a new window, or a project with neither a song nor layers), only Open shows: the top bar says `No song loaded`, and the transport and timeline, Export and the layer panel are hidden.
 - The layer list, inspector and timeline strip have their own ROADMAP lines and dock around the canvas.
 
+### Preview size
+
+**Preview size** (Fit, 1:1, ½), right of the top bar before Settings…, is an app setting (added 2026-11-30, from Future ideas).
+
+- **Fit** (the default) letterboxes the frame into the canvas, as before.
+- **1:1** shows one output pixel per screen pixel, and **½** one per half a screen pixel. The size counts screen pixels, not egui points, so display scaling doesn't change it. The frame's corner sits on a whole screen pixel, so at 1:1 a Full-scale render isn't resampled.
+- A fixed size smaller than the canvas is centered. A larger one scrolls: the scrollbars, the mouse wheel or a drag pan it. The pixel-size readout and script errors stay in the visible part.
+- The size is independent of the preview scale: at 1:1 with scale ½, the half-size render is stretched to the output's size.
+
 ### Fixed-step simulation
 
 Stateful content (script `update` calls and modulation filters) always advances in fixed steps of `1/fps`, frame by frame, exactly as in export.

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use eframe::egui;
+use eframe::egui::emath::GuiRounding as _;
 use eframe::egui_wgpu::RenderState;
 use mvs_audio::analysis::{AnalysisJob, AnalysisParams, AnalysisTrack};
 use mvs_audio::data::AudioData;
@@ -39,7 +40,7 @@ use crate::layer_list::{
 };
 use crate::media::{FontFiles, Media, ScriptFiles};
 use crate::position::{bar_beat, beat_step, timecode};
-use crate::preview::{Preview, letterbox};
+use crate::preview::{Preview, PreviewSize, fixed_size, letterbox};
 use crate::settings::{self, Settings};
 use crate::settings_ui::{SettingsAction, SettingsWindow};
 use crate::stats::{Profile, Stats, Stopwatch};
@@ -1514,7 +1515,8 @@ impl App {
                 (None, Some(a)) => self.base_dir.join(&a.path).display().to_string(),
                 (None, None) => "No song loaded".into(),
             };
-            // Settings… at the right end; the path fills the space before it.
+            // Settings… and the preview size at the right end; the path
+            // fills the space before them.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui
                     .button("Settings…")
@@ -1523,6 +1525,22 @@ impl App {
                 {
                     self.settings_window.open();
                 }
+                ui.separator();
+                let size = &mut self.settings.preview_size;
+                egui::ComboBox::from_id_salt("preview_size")
+                    .selected_text(size.label())
+                    .width(48.0)
+                    .show_ui(ui, |ui| {
+                        for s in PreviewSize::ALL {
+                            ui.selectable_value(size, s, s.label());
+                        }
+                    })
+                    .response
+                    .on_hover_text(
+                        "Preview size: fit to the space, or 1:1 or ½ of the output's pixels \
+                         (scroll or drag to pan)",
+                    );
+                ui.label("Preview size:");
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     ui.add(egui::Label::new(current).truncate());
                 });
@@ -1957,27 +1975,58 @@ impl App {
         self.show_profile = open;
     }
 
+    /// The preview: fitted to the space, or at a fixed size in a scroll
+    /// area that pans by its scrollbars or by dragging
+    /// (`preview-playback.md` → Preview size).
     fn canvas(&mut self, ui: &mut egui::Ui) {
         let avail = ui.available_rect_before_wrap();
         let out = &self.doc.project().output;
-        let rect = letterbox(avail, out.width as f32 / out.height.max(1) as f32);
+        let (width, height) = (out.width, out.height);
         ui.painter()
             .rect_filled(avail, 0.0, egui::Color32::from_gray(16));
+        let visible = match self.settings.preview_size.factor() {
+            None => {
+                let rect = letterbox(avail, width as f32 / height.max(1) as f32);
+                self.paint_frame(ui, rect, rect);
+                ui.allocate_rect(avail, egui::Sense::hover());
+                rect
+            }
+            Some(factor) => {
+                let ppp = ui.ctx().pixels_per_point();
+                let size = fixed_size(width, height, factor, ppp);
+                let mut visible = avail;
+                egui::ScrollArea::both().auto_shrink(false).show(ui, |ui| {
+                    // Smaller than the space: centered, like Fit.
+                    let space = size.max(ui.available_size());
+                    let (area, _) = ui.allocate_exact_size(space, egui::Sense::hover());
+                    // On whole screen pixels, so 1:1 samples texel centers.
+                    let min = (area.center() - size / 2.0).round_to_pixels(ppp);
+                    let rect = egui::Rect::from_min_size(min, size);
+                    visible = rect.intersect(ui.clip_rect());
+                    self.paint_frame(ui, rect, visible);
+                });
+                visible
+            }
+        };
+        self.script_overlay(ui, visible);
+    }
+
+    /// The frame at `rect`, with its pixel size at the corner of the part
+    /// in view.
+    fn paint_frame(&self, ui: &egui::Ui, rect: egui::Rect, visible: egui::Rect) {
         ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
         if let Some(shown) = &self.shown {
             let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             ui.painter()
                 .image(shown.texture, rect, uv, egui::Color32::WHITE);
             ui.painter().text(
-                rect.right_bottom() + egui::vec2(-4.0, -4.0),
+                visible.right_bottom() + egui::vec2(-4.0, -4.0),
                 egui::Align2::RIGHT_BOTTOM,
                 format!("{}×{}", shown.size.width, shown.size.height),
                 egui::FontId::monospace(10.0),
                 egui::Color32::from_gray(96),
             );
         }
-        self.script_overlay(ui, rect);
-        ui.allocate_rect(avail, egui::Sense::hover());
     }
 
     /// Over the preview: each visible script layer's error or hang, and the
