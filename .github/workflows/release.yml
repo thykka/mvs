@@ -1,42 +1,92 @@
-# Builds a Windows release from a version tag on main and attaches it to a
-# draft GitHub Release. See "Releases" in docs/dev/WORKFLOW.md.
+# Builds Windows and macOS releases from a version tag on main and attaches
+# them to a draft GitHub Release. See "Releases" in docs/dev/WORKFLOW.md.
+# "Run workflow" (workflow_dispatch) builds both on any branch without
+# releasing, to try a change to this file.
 name: release
 
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+env:
+  # The zip names' stem: the tag, or "test" for a manual run on a branch.
+  ARCHIVE: mvs-${{ github.ref_type == 'tag' && github.ref_name || 'test' }}
+
 jobs:
-  windows:
-    runs-on: windows-latest
+  # Releases come only from main, and the tag names the workspace version.
+  check:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      # Releases come only from main, and the tag names the workspace version.
       - name: Check the tag
-        shell: bash
+        if: startsWith(github.ref, 'refs/tags/')
         run: |
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
             || { echo "::error::$GITHUB_REF_NAME is not on main"; exit 1; }
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           [ "v$version" = "$GITHUB_REF_NAME" ] \
             || { echo "::error::tag $GITHUB_REF_NAME doesn't match version $version in Cargo.toml"; exit 1; }
+
+  windows:
+    needs: check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       # mvs.exe, LICENSE and THIRD-PARTY-LICENSES.txt
       - run: cargo xtask dist
       - name: Package
         shell: pwsh
-        run: Compress-Archive -Path dist/* -DestinationPath "mvs-$env:GITHUB_REF_NAME-windows-x64.zip"
-      # A draft, so the notes can be edited before it's published.
+        run: Compress-Archive -Path dist/* -DestinationPath "$env:ARCHIVE-windows-x64.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: mvs-*.zip
+
+  # One universal mvs.app (Apple Silicon and Intel), ad-hoc signed only:
+  # not notarized, so Gatekeeper asks before the first launch.
+  macos:
+    needs: check
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      # mvs.app, LICENSE and THIRD-PARTY-LICENSES.txt
+      - run: cargo xtask dist universal-apple-darwin
+      - name: Check the binary
+        run: |
+          lipo -info dist/mvs.app/Contents/MacOS/mvs
+          codesign --verify --verbose dist/mvs.app
+      # ditto keeps the bundle's permissions and signature.
+      - name: Package
+        run: ditto -c -k dist "$ARCHIVE-macos-universal.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: mvs-*.zip
+
+  # A draft, so the notes can be edited before it's published.
+  release:
+    needs: [windows, macos]
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
       - name: Create the draft release
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: >
-          gh release create "$GITHUB_REF_NAME" "mvs-$GITHUB_REF_NAME-windows-x64.zip"
-          --draft --title "mvs $GITHUB_REF_NAME" --generate-notes
+          gh release create "$GITHUB_REF_NAME" mvs-*.zip
+          --repo "$GITHUB_REPOSITORY" --draft --title "mvs $GITHUB_REF_NAME"
+          --generate-notes
