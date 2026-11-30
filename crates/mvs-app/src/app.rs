@@ -2031,7 +2031,7 @@ impl App {
         let visible = match self.settings.preview_size.factor() {
             None => {
                 let rect = letterbox(avail, width as f32 / height.max(1) as f32);
-                self.paint_frame(ui, rect, rect);
+                self.paint_frame(ui, rect, rect, 0.0);
                 ui.allocate_rect(avail, egui::Sense::hover());
                 rect
             }
@@ -2047,7 +2047,10 @@ impl App {
                     let min = (area.center() - size / 2.0).round_to_pixels(ppp);
                     let rect = egui::Rect::from_min_size(min, size);
                     visible = rect.intersect(ui.clip_rect());
-                    self.paint_frame(ui, rect, visible);
+                    // Clear of the floating scrollbars.
+                    let s = ui.spacing().scroll;
+                    let bar = s.bar_inner_margin + s.bar_width + s.bar_outer_margin;
+                    self.paint_frame(ui, rect, visible, bar);
                 });
                 visible
             }
@@ -2056,15 +2059,15 @@ impl App {
     }
 
     /// The frame at `rect`, with its pixel size at the corner of the part
-    /// in view.
-    fn paint_frame(&self, ui: &egui::Ui, rect: egui::Rect, visible: egui::Rect) {
+    /// in view, `inset` further in.
+    fn paint_frame(&self, ui: &egui::Ui, rect: egui::Rect, visible: egui::Rect, inset: f32) {
         ui.painter().rect_filled(rect, 0.0, egui::Color32::BLACK);
         if let Some(shown) = &self.shown {
             let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             ui.painter()
                 .image(shown.texture, rect, uv, egui::Color32::WHITE);
             ui.painter().text(
-                visible.right_bottom() + egui::vec2(-4.0, -4.0),
+                visible.right_bottom() - egui::Vec2::splat(4.0 + inset),
                 egui::Align2::RIGHT_BOTTOM,
                 format!("{}×{}", shown.size.width, shown.size.height),
                 egui::FontId::monospace(10.0),
