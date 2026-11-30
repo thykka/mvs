@@ -47,10 +47,11 @@ A log of mistakes made during development, so that recurring ones can be prevent
 - Status: proposed (2026-11-29): fold the focus into the Xvfb helper script proposed below ("the app started before Xvfb was listening"), so it focuses the window once the app is up.
 
 ### workflow: read one command's output as another's
-- Count: 1
+- Count: 2
 - Seen: 2026-11-10 (`ui/inspector-core`)
 - What happened: `git commit … && git push … | tail -6` printed "xtask: only markdown changed, skipping", and the agent took it for the pre-push hook skipping Tier 1 on a branch with code changes. It came from the docs commit's pre-commit hook (only `.md` staged); `tail` had cut off the pre-push's own output. Reading `branch_changes` in `xtask` and the hook scripts showed it. Run commits and pushes as separate commands, and don't `tail` a hook's output. (The container's `origin/main` was also stale until `git fetch origin main`. That was harmless here: a stale base only adds files to the diff.)
-- Status: open
+- Second time: 2026-11-30 (`build/release-prep-2`): the same chain, `git commit … && git push 2>&1 | tail -1`, and the same misreading. The agent then ran Tier 1 by hand (it passed), a needless second run.
+- Status: proposed (2026-11-30): the skip message names its tier, e.g. "xtask: Tier 0 (pre-commit): only markdown staged, skipping" and "xtask: Tier 1 (pre-push): only markdown changed on the branch, skipping", so the line can't be mistaken for the other hook's.
 
 ### environment: long-running session's container predates the setup script
 - Count: 1
