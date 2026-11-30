@@ -47,7 +47,7 @@ jobs:
         run: Compress-Archive -Path dist/* -DestinationPath "$env:ARCHIVE-windows-x64.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: windows
+          name: ${{ env.ARCHIVE }}-windows-x64
           path: mvs-*.zip
 
   # One universal mvs.app (Apple Silicon and Intel), ad-hoc signed only:
@@ -71,7 +71,7 @@ jobs:
         run: ditto -c -k dist "$ARCHIVE-macos-universal.zip"
       - uses: actions/upload-artifact@v4
         with:
-          name: macos
+          name: ${{ env.ARCHIVE }}-macos-universal
           path: mvs-*.zip
 
   # A draft, so the notes can be edited before it's published.
@@ -80,6 +80,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     runs-on: ubuntu-latest
     steps:
+      # Unpacks every artifact's zip into the working directory.
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
