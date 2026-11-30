@@ -64,6 +64,15 @@ pub enum Edit {
     Seek(u64),
 }
 
+impl From<form::Gesture> for Edit {
+    fn from(g: form::Gesture) -> Self {
+        match g {
+            form::Gesture::Begin => Edit::Begin,
+            form::Gesture::End => Edit::End,
+        }
+    }
+}
+
 /// What the time fields count on.
 #[derive(Clone, Copy, Debug)]
 pub struct TimeContext {
@@ -220,18 +229,6 @@ struct Unit {
     speed: f64,
     /// Ctrl-drag moves in steps of this size (in display units), faster.
     coarse: Option<f64>,
-}
-
-/// A Ctrl-drag moves this many coarse steps per pixel.
-pub const COARSE_STEPS_PER_PX: f64 = 0.25;
-
-/// A Ctrl-dragged value: the nearest multiple of `step`, kept in `range`.
-pub fn coarse_value(v: f64, step: f64, range: Option<&RangeInclusive<f64>>) -> f64 {
-    let snapped = (v / step).round() * step;
-    match range {
-        Some(r) => snapped.clamp(*r.start(), *r.end()),
-        None => snapped,
-    }
 }
 
 const PERCENT: Unit = Unit {
@@ -863,14 +860,8 @@ impl Fields<'_> {
             if self.keys(path).is_some() {
                 // Keyed: reset keys the default at the playhead.
                 let differs = *self.get(path) != default;
-                if ui
-                    .add_enabled(differs, egui::Button::new("reset").small())
-                    .on_hover_text(format!(
-                        "Key {whose} at the playhead, {}",
-                        show_default(&default)
-                    ))
-                    .clicked()
-                {
+                let tip = format!("Key {whose} at the playhead, {}", show_default(&default));
+                if form::reset_button(ui, differs, tip) {
                     self.set(path, default);
                 }
                 return;
@@ -880,11 +871,8 @@ impl Fields<'_> {
                 .content
                 .declared_params()
                 .is_some_and(|p| p.contains_key(name));
-            if ui
-                .add_enabled(stored, egui::Button::new("reset").small())
-                .on_hover_text(format!("Back to {whose}, {}", show_default(&default)))
-                .clicked()
-            {
+            let tip = format!("Back to {whose}, {}", show_default(&default));
+            if form::reset_button(ui, stored, tip) {
                 self.edits.push(Edit::Set(path.into(), Value::Null));
             }
             return;
@@ -895,26 +883,19 @@ impl Fields<'_> {
         } else {
             "Back to the default"
         };
-        if ui
-            .add_enabled(differs, egui::Button::new("reset").small())
-            .on_hover_text(format!("{tip}, {}", show_default(&default)))
-            .clicked()
-        {
+        if form::reset_button(ui, differs, format!("{tip}, {}", show_default(&default))) {
             self.set(path, default);
         }
     }
 
     /// A drag field's edits: one undo step per drag.
     fn drag_edits(&mut self, resp: &egui::Response, path: &str, value: Option<Value>) {
-        if resp.drag_started() {
-            self.edits.push(Edit::Begin);
-        }
-        if let Some(value) = value.filter(|_| resp.changed()) {
-            self.set(path, value);
-        }
-        if resp.drag_stopped() {
-            self.edits.push(Edit::End);
-        }
+        let mark = |f: &mut Self, g: form::Gesture| f.edits.push(g.into());
+        form::drag_edits(self, resp, mark, |f| {
+            if let Some(value) = value {
+                f.set(path, value);
+            }
+        });
     }
 
     /// A number field of a modulatable parameter: a drag field in display
@@ -940,10 +921,9 @@ impl Fields<'_> {
         self.row(ui, label, Some(path), |f, ui| {
             let stored = f.get(path).as_f64().unwrap_or_default();
             let mut shown = stored * unit.factor;
-            let coarse = unit.coarse.filter(|_| ui.input(|i| i.modifiers.command));
-            let speed = coarse.map_or(unit.speed, |step| step * COARSE_STEPS_PER_PX);
+            let coarse = form::CoarseDrag::new(ui, unit.coarse);
             let mut drag = egui::DragValue::new(&mut shown)
-                .speed(speed)
+                .speed(coarse.speed(unit.speed))
                 .max_decimals(unit.decimals)
                 .suffix(unit.suffix)
                 .clamp_existing_to_range(false);
@@ -958,9 +938,7 @@ impl Fields<'_> {
                 None => "Drag, or double-click to type".to_owned(),
             };
             let resp = ui.add(drag).on_hover_text(hint);
-            if let Some(step) = coarse.filter(|_| resp.dragged() && resp.changed()) {
-                shown = coarse_value(shown, step, shown_range.as_ref());
-            }
+            let shown = coarse.snap(&resp, shown, shown_range.as_ref());
             let value = shown / unit.factor;
             f.drag_edits(&resp, path, value.is_finite().then(|| value.into()));
             // At the column's right edge, so the buttons line up.
@@ -1050,13 +1028,11 @@ impl Fields<'_> {
             },
             |_, ui| {
                 if let Some(default) = default
-                    && ui
-                        .add_enabled(linked != default, egui::Button::new("reset").small())
-                        .on_hover_text(format!(
-                            "Back to the default, {}",
-                            show_default(&default.into())
-                        ))
-                        .clicked()
+                    && form::reset_button(
+                        ui,
+                        linked != default,
+                        format!("Back to the default, {}", show_default(&default.into())),
+                    )
                 {
                     reset = Some(default);
                 }
@@ -1641,16 +1617,6 @@ mod tests {
             panic!("not an image");
         };
         assert_eq!(img.fit, Fit::Contain);
-    }
-
-    #[test]
-    fn coarse_drags_snap_to_steps_in_range() {
-        assert_eq!(coarse_value(13.7, 10.0, None), 10.0);
-        assert_eq!(coarse_value(15.0, 10.0, None), 20.0);
-        assert_eq!(coarse_value(-26.0, 10.0, None), -30.0);
-        // A text size can't reach 0: the range's end wins.
-        assert_eq!(coarse_value(3.0, 10.0, Some(&(1.0..=2000.0))), 1.0);
-        assert_eq!(coarse_value(2004.0, 10.0, Some(&(1.0..=2000.0))), 2000.0);
     }
 
     #[test]

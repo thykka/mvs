@@ -41,7 +41,7 @@ use crate::layer_list::{
 use crate::media::{FontFiles, Media, ScriptFiles};
 use crate::position::{bar_beat, beat_step, timecode};
 use crate::preview::{Preview, PreviewSize, fixed_size, letterbox};
-use crate::project_view::{self, ProjectEdit, ProjectInfo, RESTART_PATHS};
+use crate::project_view::{self, ProjectEdit, ProjectInfo, RESTART_PATHS, SongInfo};
 use crate::settings::{self, Settings};
 use crate::settings_ui::{SettingsAction, SettingsWindow};
 use crate::stats::{Profile, Stats, Stopwatch};
@@ -136,12 +136,8 @@ pub struct App {
     /// The selected layer: app state, not undoable, not saved. `None` is the
     /// Project row (`features/project-settings.md`).
     selected: Option<LayerId>,
-    /// The project when a Project view gesture began: a head padding drag
-    /// moves the layers from where they were then.
-    gesture_base: Option<Project>,
-    /// The open Project view gesture changed the output size or fps, so
-    /// the script layers restart when it ends.
-    restart_after_gesture: bool,
+    /// The open Project view gesture, if any.
+    project_gesture: Option<ProjectGesture>,
     layer_list: LayerList,
     inspector: Inspector,
     families: Families,
@@ -160,6 +156,16 @@ pub struct App {
 
     messages: Vec<String>,
     title: String,
+}
+
+/// A Project view gesture (a drag, a preset) while it's open.
+struct ProjectGesture {
+    /// The project when it began: a head padding drag moves the layers
+    /// from where they were then.
+    base: Project,
+    /// It changed the output size or fps, so the script layers restart
+    /// when it ends.
+    restart: bool,
 }
 
 /// A video file chosen for a layer, waiting for its probe: its length
@@ -229,8 +235,7 @@ impl App {
             last_pass_ms: None,
             gpu_done: Arc::default(),
             selected: None,
-            gesture_base: None,
-            restart_after_gesture: false,
+            project_gesture: None,
             layer_list: LayerList::default(),
             inspector: Inspector::default(),
             families: Families::scan(),
@@ -1359,10 +1364,11 @@ impl App {
                 let info = ProjectInfo {
                     project: self.doc.project(),
                     path: self.project_path.as_ref().map(|p| p.display().to_string()),
-                    audio: self
-                        .loaded
-                        .as_ref()
-                        .map(|l| (l.audio.duration(), l.audio.sample_rate)),
+                    song: self.loaded.as_ref().map(|l| SongInfo {
+                        len: l.audio.duration(),
+                        sample_rate: l.audio.sample_rate,
+                        channels: l.audio.source_channels,
+                    }),
                     end: self.project_end(),
                     frames: frame_count(self.project_end(), self.fps()),
                 };
@@ -1403,35 +1409,48 @@ impl App {
     /// (`features/project-settings.md`).
     fn project_edits(&mut self, edits: Vec<ProjectEdit>) {
         for edit in edits {
+            // Whether the script layers restart now: after an edit of the
+            // output size or fps, or after a gesture that made one.
+            let mut restart = false;
+            if !self.doc.in_gesture()
+                && let Some(g) = self.project_gesture.take()
+            {
+                // Something else ended it (an undo mid-drag).
+                restart = g.restart;
+            }
             let cmd = match edit {
                 ProjectEdit::Begin => {
                     self.doc.begin_gesture();
-                    self.gesture_base = Some(self.doc.project().clone());
-                    continue;
+                    self.project_gesture = Some(ProjectGesture {
+                        base: self.doc.project().clone(),
+                        restart: false,
+                    });
+                    None
                 }
                 ProjectEdit::End => {
                     self.doc.end_gesture();
-                    self.gesture_base = None;
-                    if std::mem::take(&mut self.restart_after_gesture) {
-                        self.restart_scripts();
-                    }
-                    continue;
+                    restart = self.project_gesture.take().is_some_and(|g| g.restart);
+                    None
                 }
                 ProjectEdit::Set(path, value) => {
-                    if RESTART_PATHS.contains(&path.as_str()) {
-                        self.restart_after_gesture = true;
+                    let output = RESTART_PATHS.contains(&path.as_str());
+                    match &mut self.project_gesture {
+                        Some(g) => g.restart |= output,
+                        None => restart = output,
                     }
-                    Command::SetProjectSetting { path, value }
+                    Some(Command::SetProjectSetting { path, value })
                 }
                 ProjectEdit::HeadPadding(head) => {
-                    let base = self.gesture_base.as_ref().unwrap_or(self.doc.project());
-                    base.head_padding_change(head)
+                    let base = self.project_gesture.as_ref().map(|g| &g.base);
+                    Some(base.unwrap_or(self.doc.project()).head_padding_change(head))
                 }
             };
-            if let Err(e) = self.doc.apply(cmd) {
+            if let Some(cmd) = cmd
+                && let Err(e) = self.doc.apply(cmd)
+            {
                 self.messages = vec![format!("Project not changed: {e}")];
             }
-            if !self.doc.in_gesture() && std::mem::take(&mut self.restart_after_gesture) {
+            if restart {
                 self.restart_scripts();
             }
         }
@@ -1763,7 +1782,7 @@ impl App {
         let first_beat = project.audio_time(t);
         let mut bpm = old_bpm;
         let resp = ui
-            .add(project_view::bpm_drag(&mut bpm))
+            .add(crate::form::bpm_drag(&mut bpm))
             .on_hover_text("Drag, or double-click to type");
         let downbeat = ui
             .button("Beat 1 here")

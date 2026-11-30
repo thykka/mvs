@@ -1,9 +1,13 @@
 //! The Project view (`features/project-settings.md`): the inspector when the
 //! Project row is selected. An info block, then the settings saved with the
-//! project, in the inspector's sections ([`crate::form`]).
+//! project, in the inspector's sections and fields ([`crate::form`]).
 //!
 //! Like the inspector, it only reports what the user did as
 //! [`ProjectEdit`]s; the app turns them into commands and gestures.
+//!
+//! Number fields apply a typed value when it's committed (Enter or leaving
+//! the field), not on each keystroke: typing `24` would set fps to 2 first,
+//! and a width can't be rounded to even while it's half typed.
 
 use std::ops::RangeInclusive;
 
@@ -11,8 +15,8 @@ use eframe::egui;
 use mvs_core::project::Project;
 use serde_json::Value;
 
-use crate::form;
-use crate::inspector::{COARSE_STEPS_PER_PX, coarse_value};
+use crate::form::{self, CoarseDrag, Gesture};
+use crate::inspector::value_at;
 use crate::time_field::{self, Grid, Kind};
 
 /// Something the user did in the Project view.
@@ -29,13 +33,32 @@ pub enum ProjectEdit {
     HeadPadding(f64),
 }
 
+impl From<Gesture> for ProjectEdit {
+    fn from(g: Gesture) -> Self {
+        match g {
+            Gesture::Begin => ProjectEdit::Begin,
+            Gesture::End => ProjectEdit::End,
+        }
+    }
+}
+
+/// The decoded song, as the info block shows it.
+#[derive(Clone, Copy, Debug)]
+pub struct SongInfo {
+    /// Seconds.
+    pub len: f64,
+    pub sample_rate: u32,
+    /// The file's own channel count, before the downmix to stereo.
+    pub channels: usize,
+}
+
 /// What the view shows besides the project.
 pub struct ProjectInfo<'a> {
     pub project: &'a Project,
     /// The project file's full path; `None` before the first save.
     pub path: Option<String>,
-    /// The decoded song's length and sample rate, once loaded.
-    pub audio: Option<(f64, u32)>,
+    /// `None` until the song is decoded.
+    pub song: Option<SongInfo>,
     /// The project end in seconds, and its frame count.
     pub end: f64,
     pub frames: u64,
@@ -80,20 +103,29 @@ pub fn clock_text(secs: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
-/// The tempo field, shared with the transport: a drag field in BPM.
-pub fn bpm_drag(bpm: &mut f64) -> egui::DragValue<'_> {
-    egui::DragValue::new(bpm)
-        .range(10.0..=999.0)
-        .speed(0.05)
-        .max_decimals(3)
-        .suffix(" BPM")
+/// A channel count as the info block says it.
+pub fn channels_text(n: usize) -> String {
+    match n {
+        1 => "mono".into(),
+        2 => "stereo".into(),
+        n => format!("{n} channels, mixed to stereo"),
+    }
+}
+
+/// The output size in a project's JSON.
+fn output_size(json: &Value) -> (u32, u32) {
+    let side = |key: &str| {
+        let n = value_at(json, &format!("output.{key}")).and_then(Value::as_u64);
+        n.unwrap_or_default() as u32
+    };
+    (side("width"), side("height"))
 }
 
 /// Shows the view and returns what the user did.
 pub fn show(ui: &mut egui::Ui, info: &ProjectInfo) -> Vec<ProjectEdit> {
     let mut v = View {
-        project: info.project,
-        defaults: Project::default(),
+        json: serde_json::to_value(info.project).unwrap_or_default(),
+        defaults: serde_json::to_value(Project::default()).unwrap_or_default(),
         grid: Grid::of(info.project),
         field_width: 0.0,
         edits: Vec::new(),
@@ -112,15 +144,24 @@ pub fn show(ui: &mut egui::Ui, info: &ProjectInfo) -> Vec<ProjectEdit> {
 }
 
 /// One frame of the view.
-struct View<'a> {
-    project: &'a Project,
-    defaults: Project,
+struct View {
+    /// The project's settings and their defaults, read by path.
+    json: Value,
+    defaults: Value,
     grid: Grid,
     field_width: f32,
     edits: Vec<ProjectEdit>,
 }
 
-impl View<'_> {
+impl View {
+    fn get(&self, path: &str) -> &Value {
+        value_at(&self.json, path).unwrap_or(&Value::Null)
+    }
+
+    fn default(&self, path: &str) -> &Value {
+        value_at(&self.defaults, path).unwrap_or(&Value::Null)
+    }
+
     fn row(
         &mut self,
         ui: &mut egui::Ui,
@@ -132,30 +173,44 @@ impl View<'_> {
         form::row(self, ui, (label, None), width, field, last);
     }
 
+    /// A row whose last column resets `path` to its default.
+    fn row_reset(
+        &mut self,
+        ui: &mut egui::Ui,
+        label: &str,
+        path: &str,
+        field: impl FnOnce(&mut Self, &mut egui::Ui),
+    ) {
+        self.row(ui, label, field, |v, ui| {
+            let default = v.default(path).clone();
+            let tip = format!("Back to the default, {default}");
+            if form::reset_button(ui, *v.get(path) != default, tip) {
+                v.set(path, default);
+            }
+        });
+    }
+
     fn info(&mut self, ui: &mut egui::Ui, info: &ProjectInfo) {
         let text = |v: &mut Self, ui: &mut egui::Ui, label: &str, text: String| {
-            v.row(
-                ui,
-                label,
-                |_, ui| {
-                    ui.add(egui::Label::new(text).wrap());
-                },
-                |_, _| {},
-            );
+            let field = |_: &mut Self, ui: &mut egui::Ui| {
+                ui.add(egui::Label::new(text).wrap());
+            };
+            v.row(ui, label, field, |_, _| {});
         };
         let end = format!(
-            "{} ({})",
+            "{} bars ({})",
             time_field::format(info.end, Kind::Duration, &self.grid),
             clock_text(info.end)
         );
         text(self, ui, "Duration", end);
-        if let Some((len, rate)) = info.audio {
-            text(
-                self,
-                ui,
-                "Audio",
-                format!("{} at {rate} Hz", clock_text(len)),
+        if let Some(s) = info.song {
+            let song = format!(
+                "{}, {} Hz, {}",
+                clock_text(s.len),
+                s.sample_rate,
+                channels_text(s.channels)
             );
+            text(self, ui, "Audio", song);
         }
         text(self, ui, "Frames", info.frames.to_string());
         let path = info.path.clone().unwrap_or_else(|| "Not saved yet".into());
@@ -163,85 +218,63 @@ impl View<'_> {
     }
 
     fn sections(&mut self, ui: &mut egui::Ui) {
-        let o = self.project.output.clone();
         form::section(self, ui, "Output", true, |v, ui| {
-            v.size_row(ui, &o);
-            v.side_row(ui, "Width", "output.width", o.width);
-            v.side_row(ui, "Height", "output.height", o.height);
-            v.fps_row(ui, o.fps);
-            v.row(
-                ui,
-                "Linear",
-                |v, ui| {
-                    let mut on = o.linear_blending;
-                    if ui
-                        .checkbox(&mut on, "")
-                        .on_hover_text("Composite in linear light (on) or classic sRGB (off)")
-                        .changed()
-                    {
-                        v.set("output.linear_blending", on.into());
-                    }
-                },
-                |v, ui| {
-                    let default = v.defaults.output.linear_blending;
-                    if v.reset(ui, o.linear_blending != default, &default.to_string()) {
-                        v.set("output.linear_blending", default.into());
-                    }
-                },
-            );
+            v.size_row(ui);
+            v.side_row(ui, "Width", "output.width");
+            v.side_row(ui, "Height", "output.height");
+            v.fps_row(ui);
+            let path = "output.linear_blending";
+            v.row_reset(ui, "Linear", path, |v, ui| {
+                let mut on = v.get(path).as_bool().unwrap_or_default();
+                if ui
+                    .checkbox(&mut on, "")
+                    .on_hover_text("Composite in linear light (on) or classic sRGB (off)")
+                    .changed()
+                {
+                    v.set(path, on.into());
+                }
+            });
         });
-        let p = self.project.padding.clone();
         form::section(self, ui, "Padding", true, |v, ui| {
-            v.seconds_row(ui, "Head", "padding.head", p.head, 0.0..=MAX_PADDING);
-            v.seconds_row(ui, "Tail", "padding.tail", p.tail, 0.0..=MAX_PADDING);
+            let range = 0.0..=MAX_PADDING;
+            v.seconds_row(ui, "Head", "padding.head", range.clone(), |s| {
+                ProjectEdit::HeadPadding(s)
+            });
+            v.seconds_row(ui, "Tail", "padding.tail", range, |s| {
+                ProjectEdit::Set("padding.tail".into(), s.into())
+            });
         });
-        let t = self.project.tempo.clone();
         form::section(self, ui, "Tempo", true, |v, ui| {
-            v.row(
-                ui,
-                "BPM",
-                |v, ui| {
-                    let mut bpm = t.bpm;
-                    let resp = ui
-                        .add(bpm_drag(&mut bpm))
-                        .on_hover_text("Drag, or double-click to type");
-                    v.drag(&resp, "tempo.bpm", (bpm != t.bpm).then(|| bpm.into()));
-                },
-                |v, ui| {
-                    let default = v.defaults.tempo.bpm;
-                    if v.reset(ui, t.bpm != default, &format!("{default}")) {
-                        v.set("tempo.bpm", default.into());
-                    }
-                },
-            );
+            let path = "tempo.bpm";
+            v.row_reset(ui, "BPM", path, |v, ui| {
+                let bpm = v.get(path).as_f64().unwrap_or_default();
+                let mut new = bpm;
+                let resp = ui
+                    .add(form::bpm_drag(&mut new).update_while_editing(false))
+                    .on_hover_text("Drag, or double-click to type");
+                v.drag(&resp, path, (new != bpm).then(|| new.into()));
+            });
             let range = -MAX_PADDING..=MAX_PADDING;
-            v.seconds_row(ui, "First beat", "tempo.first_beat", t.first_beat, range);
-            v.row(
-                ui,
-                "Beats/bar",
-                |v, ui| {
-                    let mut n = t.beats_per_bar;
-                    let resp = ui.add(
-                        egui::DragValue::new(&mut n)
-                            .range(1..=16)
-                            .speed(0.2)
-                            .clamp_existing_to_range(false),
-                    );
-                    let path = "tempo.beats_per_bar";
-                    v.drag(&resp, path, (n != t.beats_per_bar).then(|| n.into()));
-                },
-                |v, ui| {
-                    let default = v.defaults.tempo.beats_per_bar;
-                    if v.reset(ui, t.beats_per_bar != default, &default.to_string()) {
-                        v.set("tempo.beats_per_bar", default.into());
-                    }
-                },
-            );
+            v.seconds_row(ui, "First beat", "tempo.first_beat", range, |s| {
+                ProjectEdit::Set("tempo.first_beat".into(), s.into())
+            });
+            let path = "tempo.beats_per_bar";
+            v.row_reset(ui, "Beats/bar", path, |v, ui| {
+                let n = v.get(path).as_u64().unwrap_or(1);
+                let mut new = n;
+                let resp = ui.add(
+                    egui::DragValue::new(&mut new)
+                        .range(1..=16)
+                        .speed(0.2)
+                        .update_while_editing(false)
+                        .clamp_existing_to_range(false),
+                );
+                v.drag(&resp, path, (new != n).then(|| new.into()));
+            });
         });
-        let a = self.project.analysis.clone();
         form::section(self, ui, "Analysis", true, |v, ui| {
-            v.hz_row(ui, "Bass/mid", "analysis.bass_mid_hz", a.bass_mid_hz);
-            v.hz_row(ui, "Mid/treble", "analysis.mid_treble_hz", a.mid_treble_hz);
+            v.hz_row(ui, "Bass/mid", "analysis.bass_mid_hz");
+            v.hz_row(ui, "Mid/treble", "analysis.mid_treble_hz");
         });
     }
 
@@ -249,84 +282,74 @@ impl View<'_> {
         self.edits.push(ProjectEdit::Set(path.into(), value));
     }
 
-    /// A drag field's edits: one undo step per drag. `value` is the new
-    /// value when it changed.
+    /// A drag field's edits ([`form::drag_edits`]): `edit` when the value
+    /// changed, if it gives one.
+    fn drag_with(&mut self, resp: &egui::Response, edit: Option<ProjectEdit>) {
+        let mark = |v: &mut Self, g: Gesture| v.edits.push(g.into());
+        form::drag_edits(self, resp, mark, |v| v.edits.extend(edit));
+    }
+
+    /// [`View::drag_with`] setting `path`.
     fn drag(&mut self, resp: &egui::Response, path: &str, value: Option<Value>) {
-        if resp.drag_started() {
-            self.edits.push(ProjectEdit::Begin);
-        }
-        if let Some(value) = value.filter(|_| resp.changed()) {
-            self.set(path, value);
-        }
-        if resp.drag_stopped() {
-            self.edits.push(ProjectEdit::End);
-        }
+        self.drag_with(resp, value.map(|v| ProjectEdit::Set(path.into(), v)));
     }
 
-    /// The reset button, enabled when the value isn't the default. Returns
-    /// whether it was clicked.
-    fn reset(&mut self, ui: &mut egui::Ui, differs: bool, default: &str) -> bool {
-        ui.add_enabled(differs, egui::Button::new("reset").small())
-            .on_hover_text(format!("Back to the default, {default}"))
-            .clicked()
-    }
-
-    /// Several settings in one undo step.
-    fn set_all(&mut self, values: &[(&str, Value)]) {
+    /// The output size, in one undo step.
+    fn set_size(&mut self, (w, h): (u32, u32)) {
         self.edits.push(ProjectEdit::Begin);
-        for (path, value) in values {
-            self.set(path, value.clone());
-        }
+        self.set("output.width", w.into());
+        self.set("output.height", h.into());
         self.edits.push(ProjectEdit::End);
     }
 
-    fn size_row(&mut self, ui: &mut egui::Ui, o: &mvs_core::project::Output) {
+    fn size_row(&mut self, ui: &mut egui::Ui) {
         self.row(
             ui,
             "Size",
             |v, ui| {
-                let current = size_preset(o.width, o.height).unwrap_or("Custom");
+                let (w, h) = output_size(&v.json);
+                let current = size_preset(w, h).unwrap_or("Custom");
                 let mut picked = None;
                 egui::ComboBox::from_id_salt("output_size")
                     .selected_text(current)
                     .show_ui(ui, |ui| {
-                        for &(name, w, h) in SIZE_PRESETS {
-                            let label = format!("{name} ({w}×{h})");
+                        for &(name, pw, ph) in SIZE_PRESETS {
+                            let label = format!("{name} ({pw}×{ph})");
                             if ui.selectable_label(name == current, label).clicked() {
-                                picked = Some((w, h));
+                                picked = Some((pw, ph));
                             }
                         }
                     });
-                if let Some((w, h)) = picked.filter(|&s| s != (o.width, o.height)) {
-                    v.set_all(&[("output.width", w.into()), ("output.height", h.into())]);
+                if let Some(size) = picked.filter(|&s| s != (w, h)) {
+                    v.set_size(size);
                 }
             },
             |v, ui| {
-                let d = v.defaults.output.clone();
-                let differs = (o.width, o.height) != (d.width, d.height);
-                if v.reset(ui, differs, &format!("{}×{}", d.width, d.height)) {
-                    v.set_all(&[
-                        ("output.width", d.width.into()),
-                        ("output.height", d.height.into()),
-                    ]);
+                let (size, default) = (output_size(&v.json), output_size(&v.defaults));
+                let tip = format!("Back to the default, {}×{}", default.0, default.1);
+                if form::reset_button(ui, size != default, tip) {
+                    v.set_size(default);
                 }
             },
         );
     }
 
-    /// A width or height: even values only, dragging by 2.
-    fn side_row(&mut self, ui: &mut egui::Ui, label: &str, path: &str, side: u32) {
+    /// A width or height: even values only, dragging by 2 and rounding odd
+    /// typed values up. The Size row resets both.
+    fn side_row(&mut self, ui: &mut egui::Ui, label: &str, path: &str) {
         self.row(
             ui,
             label,
             |v, ui| {
+                let side = v.get(path).as_u64().unwrap_or_default() as u32;
                 let mut n = side;
                 let resp = ui
                     .add(
                         egui::DragValue::new(&mut n)
                             .range(2..=MAX_SIDE)
                             .speed(2.0)
-                            .suffix(" px"),
+                            .suffix(" px")
+                            .update_while_editing(false),
                     )
                     .on_hover_text("Drag, or double-click to type; odd values round up");
                 let n = even_side(n);
@@ -336,150 +359,112 @@ impl View<'_> {
         );
     }
 
-    fn fps_row(&mut self, ui: &mut egui::Ui, fps: u32) {
-        self.row(
-            ui,
-            "fps",
-            |v, ui| {
-                let current = if FPS_PRESETS.contains(&fps) {
-                    fps.to_string()
-                } else {
-                    "Custom".into()
-                };
-                let mut picked = None;
-                egui::ComboBox::from_id_salt("output_fps")
-                    .selected_text(current)
-                    .width(56.0)
-                    .show_ui(ui, |ui| {
-                        for &p in FPS_PRESETS {
-                            if ui.selectable_label(p == fps, p.to_string()).clicked() {
-                                picked = Some(p);
-                            }
+    fn fps_row(&mut self, ui: &mut egui::Ui) {
+        let path = "output.fps";
+        self.row_reset(ui, "fps", path, |v, ui| {
+            let fps = v.get(path).as_u64().unwrap_or_default() as u32;
+            let current = if FPS_PRESETS.contains(&fps) {
+                fps.to_string()
+            } else {
+                "Custom".into()
+            };
+            let mut picked = None;
+            egui::ComboBox::from_id_salt("output_fps")
+                .selected_text(current)
+                .width(56.0)
+                .show_ui(ui, |ui| {
+                    for &p in FPS_PRESETS {
+                        if ui.selectable_label(p == fps, p.to_string()).clicked() {
+                            picked = Some(p);
                         }
-                    });
-                if let Some(p) = picked.filter(|&p| p != fps) {
-                    v.set("output.fps", p.into());
-                }
-                let mut n = fps;
-                let resp = ui
-                    .add(egui::DragValue::new(&mut n).range(1..=240).speed(0.2))
-                    .on_hover_text("Drag, or double-click to type");
-                v.drag(&resp, "output.fps", (n != fps).then(|| n.into()));
-            },
-            |v, ui| {
-                let default = v.defaults.output.fps;
-                if v.reset(ui, fps != default, &default.to_string()) {
-                    v.set("output.fps", default.into());
-                }
-            },
-        );
+                    }
+                });
+            if let Some(p) = picked.filter(|&p| p != fps) {
+                v.set(path, p.into());
+            }
+            let mut n = fps;
+            let resp = ui
+                .add(
+                    egui::DragValue::new(&mut n)
+                        .range(1..=240)
+                        .speed(0.2)
+                        .update_while_editing(false),
+                )
+                .on_hover_text("Drag, or double-click to type");
+            v.drag(&resp, path, (n != fps).then(|| n.into()));
+        });
     }
 
     /// Seconds to the millisecond: 10 ms per pixel, Shift 1 ms, Ctrl steps
-    /// of one beat. Head padding moves the layers along.
+    /// of one beat. `edit` is what a new value sends: head padding moves
+    /// the layers along.
     fn seconds_row(
         &mut self,
         ui: &mut egui::Ui,
         label: &str,
         path: &str,
-        secs: f64,
         range: RangeInclusive<f64>,
+        edit: impl Fn(f64) -> ProjectEdit,
     ) {
         let beat = self.grid.beat_len;
+        let secs = self.get(path).as_f64().unwrap_or_default();
         self.row(
             ui,
             label,
             |v, ui| {
-                let coarse = ui.input(|i| i.modifiers.command);
-                let speed = if coarse {
-                    beat * COARSE_STEPS_PER_PX
-                } else {
-                    0.01
-                };
+                let coarse = CoarseDrag::new(ui, Some(beat));
                 let mut s = secs;
                 let resp = ui
                     .add(
                         egui::DragValue::new(&mut s)
                             .range(range.clone())
-                            .speed(speed)
+                            .speed(coarse.speed(0.01))
                             .fixed_decimals(3)
                             .suffix(" s")
+                            .update_while_editing(false)
                             .clamp_existing_to_range(false),
                     )
                     .on_hover_text(
                         "Drag (Shift: finer, Ctrl: steps of a beat), or double-click to type",
                     );
-                if coarse && resp.dragged() && resp.changed() {
-                    s = coarse_value(s, beat, Some(&range));
-                }
-                v.seconds_edits(Some(&resp), path, (s != secs).then_some(s));
+                let s = coarse.snap(&resp, s, Some(&range));
+                v.drag_with(&resp, (s != secs).then(|| edit(s)));
             },
             |v, ui| {
-                if v.reset(ui, secs != 0.0, "0 s") {
-                    v.seconds_edits(None, path, Some(0.0));
+                let default = v.default(path).as_f64().unwrap_or_default();
+                let tip = format!("Back to the default, {default} s");
+                if form::reset_button(ui, secs != default, tip) {
+                    v.edits.push(edit(default));
                 }
             },
         );
-    }
-
-    /// [`View::drag`] for a seconds field, sending head padding as its own
-    /// edit. `resp` is `None` for a click.
-    fn seconds_edits(&mut self, resp: Option<&egui::Response>, path: &str, secs: Option<f64>) {
-        let (started, changed, stopped) = match resp {
-            Some(r) => (r.drag_started(), r.changed(), r.drag_stopped()),
-            None => (false, true, false),
-        };
-        if started {
-            self.edits.push(ProjectEdit::Begin);
-        }
-        if let Some(s) = secs.filter(|_| changed) {
-            self.edits.push(match path {
-                "padding.head" => ProjectEdit::HeadPadding(s),
-                _ => ProjectEdit::Set(path.into(), s.into()),
-            });
-        }
-        if stopped {
-            self.edits.push(ProjectEdit::End);
-        }
     }
 
     /// A crossover in Hz, dragged on a log scale (about 1 % per pixel).
-    fn hz_row(&mut self, ui: &mut egui::Ui, label: &str, path: &str, hz: f64) {
-        self.row(
-            ui,
-            label,
-            |v, ui| {
-                let mut log = hz.ln();
-                let range = HZ.start().ln()..=HZ.end().ln();
-                let resp = ui
-                    .add(
-                        egui::DragValue::new(&mut log)
-                            .range(range)
-                            .speed(0.01)
-                            .custom_formatter(|x, _| format!("{:.0} Hz", x.exp()))
-                            .custom_parser(|s| {
-                                let s = s.trim().trim_end_matches("Hz").trim();
-                                s.parse::<f64>().ok().filter(|v| *v > 0.0).map(f64::ln)
-                            })
-                            .clamp_existing_to_range(false),
-                    )
-                    .on_hover_text("Drag, or double-click to type");
-                // Not rounded: a drag of 1 % at 20 Hz would round back.
-                let new = log.exp();
-                let changed = (new - hz).abs() > 1e-9 * hz;
-                v.drag(&resp, path, changed.then(|| new.into()));
-            },
-            |v, ui| {
-                let d = &v.defaults.analysis;
-                let default = match path {
-                    "analysis.bass_mid_hz" => d.bass_mid_hz,
-                    _ => d.mid_treble_hz,
-                };
-                if v.reset(ui, hz != default, &format!("{default} Hz")) {
-                    v.set(path, default.into());
-                }
-            },
-        );
+    fn hz_row(&mut self, ui: &mut egui::Ui, label: &str, path: &str) {
+        self.row_reset(ui, label, path, |v, ui| {
+            let hz = v.get(path).as_f64().unwrap_or(1.0);
+            let mut log = hz.ln();
+            let range = HZ.start().ln()..=HZ.end().ln();
+            let resp = ui
+                .add(
+                    egui::DragValue::new(&mut log)
+                        .range(range)
+                        .speed(0.01)
+                        .custom_formatter(|x, _| format!("{:.0} Hz", x.exp()))
+                        .custom_parser(|s| {
+                            let s = s.trim().trim_end_matches("Hz").trim();
+                            s.parse::<f64>().ok().filter(|v| *v > 0.0).map(f64::ln)
+                        })
+                        .update_while_editing(false)
+                        .clamp_existing_to_range(false),
+                )
+                .on_hover_text("Drag, or double-click to type");
+            // Not rounded: a drag of 1 % at 20 Hz would round back.
+            let new = log.exp();
+            let changed = (new - hz).abs() > 1e-9 * hz;
+            v.drag(&resp, path, changed.then(|| new.into()));
+        });
     }
 }
 
@@ -513,5 +498,32 @@ mod tests {
         assert_eq!(clock_text(65.9), "1:05");
         assert_eq!(clock_text(3600.0), "60:00");
         assert_eq!(clock_text(-1.0), "0:00");
+    }
+
+    #[test]
+    fn channel_counts_read_plainly() {
+        assert_eq!(channels_text(1), "mono");
+        assert_eq!(channels_text(2), "stereo");
+        assert_eq!(channels_text(6), "6 channels, mixed to stereo");
+    }
+
+    /// Every path the view reads and resets has a default.
+    #[test]
+    fn setting_paths_have_defaults() {
+        let defaults = serde_json::to_value(Project::default()).unwrap();
+        assert_eq!(output_size(&defaults), (1920, 1080));
+        for path in [
+            "output.fps",
+            "output.linear_blending",
+            "padding.head",
+            "padding.tail",
+            "tempo.bpm",
+            "tempo.first_beat",
+            "tempo.beats_per_bar",
+            "analysis.bass_mid_hz",
+            "analysis.mid_treble_hz",
+        ] {
+            assert!(value_at(&defaults, path).is_some(), "{path}");
+        }
     }
 }
