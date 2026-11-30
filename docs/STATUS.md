@@ -8,6 +8,8 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
+- Project settings, stage 1 (`ui/project-settings`, 2026-11-30): checked under Xvfb, not yet on Windows. To try: click the project's row at the top of the layer list. Drag head padding with a layer placed on a bar (the layer stays on its bar, and one Ctrl+Z undoes the drag). Pick the vertical size preset, change fps with a stateful script in the project (it restarts once the edit ends), and drag a crossover (analysis reruns once, on release). The top bar no longer shows the project path; it's in the view's info block.
+
 - Three small Future ideas (`ui/small-ideas`, 2026-11-30): unit and render tests pass and the preview size was checked under Xvfb; nothing yet on Windows. To try:
   - **Reverse saw:** a `mod` → LFO → shape `reverse saw` falls from 1 to 0 each period.
   - **Preview size** (top bar, left of Settings…): 1:1 shows the 1080p output pixel for pixel and scrolls (wheel, scrollbars, drag); ½ fits at half size; the choice is kept across restarts. Worth a look at 150 % display scaling, where 1:1 should still be one output pixel per screen pixel.
@@ -23,7 +25,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 - The rest of the user shader items in `ROADMAP.md` (designed 2026-11-29, `filter-layers.md` → User shaders): device-loss recovery, which also updates `SHADERS.md` → GPU hangs (it says a lost device needs a restart today). Then Phase 3.
 
-- Project settings, designed 2026-11-30 (`project-settings.md`): stage 1 is the Project view. Not scheduled ahead of the items above unless the user says so.
+- Project settings stage 2, Audio Replace… (`project-settings.md`).
 
 ## Known issues
 

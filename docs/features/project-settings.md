@@ -19,7 +19,7 @@ Edit the settings saved with the project (output, padding, tempo, analysis, audi
 - The layer list starts with a **Project** row, above the layers, scrolling with them. Selecting it shows the Project view in the inspector.
 - Selection stays `Option<LayerId>`: `None` *is* the Project row. So an empty project, removing the last layer, and an undo that removes the last layer all land on the Project view with no extra rule.
 - The row is styled like a layer row, with no hide toggle, drag handle or buttons. Its label follows the window title's name: the project file name, or `<song> (unsaved)` before the first save.
-- **Keys:** Up/Down move between the Project row and the layers (Up from the topmost layer reaches it). Delete, Ctrl+D and S do nothing while it's selected.
+- **Keys:** Delete, Ctrl+D, S and the Ctrl+arrow moves do nothing while it's selected. (Up/Down moving the selection was planned here, but the list has no such keys for layers either; it comes with them, if ever.)
 - **No deselect gesture.** Esc and a click on empty list space don't change the selection (this drops the earlier plan for them).
 - Opening a project still selects the topmost layer (`layer-list-inspector.md` → Shared rules).
 
@@ -27,8 +27,7 @@ Edit the settings saved with the project (output, padding, tempo, analysis, audi
 
 Read-only, at the top of the Project view, always shown:
 - duration, in the bar format and as m:ss
-- audio length
-- sample rate and channels
+- audio length and sample rate (not channels: decoding always downmixes to stereo, and the source's count isn't kept)
 - frame count
 - the project file's full path, selectable for copying (`layer-list-inspector.md` → Copy and paste)
 
@@ -74,7 +73,14 @@ The inspector's collapsible section headers, all open at first; whether each is 
 - After an output size or fps change, script layers have restarted.
 - Stage 2: Replace…, undo and redo each leave the loaded song matching `audio.path`.
 
+## Implementation notes
+
+Stage 1 (`ui/project-settings`, 2026-11-30):
+- **Core** (`mvs-core`): `Timing::follow_song` and `Project::head_padding_change` build the head padding command from the project as it was when the drag began (`App::gesture_base`), so a drag past 0 and back restores what it cut. Each step has the same shape (every layer, changed or not), and `Document` now coalesces repeated batches of the same targets in a gesture (`history::same_target`), so the drag keeps one inverse. That also slims the history of earlier batch drags, such as a video's trim. `validate` takes crossed crossovers; analysis handles them (the mid band collapses to a point).
+- **App:** `project_view.rs` draws the view and reports `ProjectEdit`s, which `App::project_edits` turns into commands. The inspector's row layout moved to `form.rs`, which both use. `bpm_drag` is the transport's BPM field too. `sync_audio` skips starting a re-analysis while a gesture is open. Script layers restart through `FramePipeline::restart_script`, after an edit of `RESTART_PATHS` ends.
+- **Checked under Xvfb** (2026-11-30): the Project row and view, a head padding drag (the layer stays on its bar; one Ctrl+Z restores both), the vertical preset (the canvas follows), and a crossover drag. Not checked: the script restart (no script layer in the test project), and anything on Windows.
+
 ## Guardrails and tests
 
-- Unit tests: the head-padding batch (shift, `in = 0` kept, `null` kept, clamp at 0, undo in one step); the even-size rounding; the relaxed crossover validation.
+- Unit tests: the head-padding batch (shift, `in = 0` kept, `null` kept, clamp at 0, a clipped video's `source_in`, undo in one step); a batch drag keeping one inverse; the even-size rounding and presets; the relaxed crossover validation.
 - Stage 2: a test that undo of a replace restores the old path (the reload itself is app code, untested like other UI).
