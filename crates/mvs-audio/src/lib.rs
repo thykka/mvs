@@ -24,6 +24,9 @@ pub struct DecodedAudio {
     pub sample_rate: u32,
     pub left: Vec<f32>,
     pub right: Vec<f32>,
+    /// The file's own channel count, before the downmix: shown in the
+    /// Project view (`features/project-settings.md`). 2 unless set.
+    pub source_channels: usize,
 }
 
 impl DecodedAudio {
@@ -38,6 +41,15 @@ impl DecodedAudio {
             sample_rate,
             left,
             right,
+            source_channels: 2,
+        }
+    }
+
+    /// The same audio, noting how many channels the file had.
+    pub fn with_source_channels(self, source_channels: usize) -> Self {
+        Self {
+            source_channels,
+            ..self
         }
     }
 

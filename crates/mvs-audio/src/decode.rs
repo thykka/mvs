@@ -168,8 +168,9 @@ pub fn decode_file(
     if rate == 0 {
         return Err(fail("unknown sample rate", &0));
     }
+    let channels = planes.len();
     let (left, right) = downmix_to_stereo(planes);
-    Ok(DecodedAudio::new(rate, left, right))
+    Ok(DecodedAudio::new(rate, left, right).with_source_channels(channels))
 }
 
 /// Decoded audio with its peak overview, ready for playback and drawing.
