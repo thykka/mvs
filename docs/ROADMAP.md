@@ -116,3 +116,5 @@ Each phase begins with a short design interview, and its results are written int
 - A plan for the transport toolbar once its controls no longer fit a narrow window (wrapping, overflow, or moving some elsewhere); not a problem yet
 - Vertical scrolling for the timeline's layer rows, and a vertically resizable bottom panel, so a project with many layers can still give the preview most of the window
 - A shortcut that pauses and returns the playhead to where playback started, for homing in on a spot by previewing a longer stretch without losing the starting point
+- A toggle that stops the timeline strip from following the playhead, so the view stays where it is during playback (today it pages while playing and scrolls to keep the playhead in view while paused, `timeline-strip.md` → Follow) (the user, 2026-11-30)
+- A button near Play that rewinds the playhead to the start, like Home (the user, 2026-11-30)
