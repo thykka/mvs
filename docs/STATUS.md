@@ -8,7 +8,7 @@ Phase 0 and the checked Phase 1 items in `ROADMAP.md`. How each is built, and wh
 
 ## Not yet checked
 
-- Project settings, stage 1 (`ui/project-settings`, 2026-11-30): checked under Xvfb, not yet on Windows. To try: click the project's row at the top of the layer list. Drag head padding with a layer placed on a bar (the layer stays on its bar, and one Ctrl+Z undoes the drag). Pick the vertical size preset, change fps with a stateful script in the project (it restarts once the edit ends), and drag a crossover (analysis reruns once, on release). The top bar no longer shows the project path; it's in the view's info block.
+- Project settings, stage 1 (`ui/project-settings`, 2026-11-30): checked under Xvfb, not yet on Windows. To try: click **Project settings** at the bottom of the layer list. Drag head padding with a layer placed on a bar (the layer stays on its bar, and one Ctrl+Z undoes the drag). Pick the vertical size preset, change fps with a stateful script in the project (it restarts once the edit ends), and drag a crossover (analysis reruns once, on release). The top bar no longer shows the project path; it's in the view's info block.
 
 - Three small Future ideas (`ui/small-ideas`, 2026-11-30): unit and render tests pass and the preview size was checked under Xvfb; nothing yet on Windows. To try:
   - **Reverse saw:** a `mod` → LFO → shape `reverse saw` falls from 1 to 0 each period.

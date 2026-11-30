@@ -6,7 +6,7 @@ How to make a video with mvs. This page moves to the repository's wiki once the 
 
 1. **Open a song:** Open… (Ctrl+O) takes an MP3 or FLAC and starts a new project around it.
 2. **Set the tempo:** type the BPM in the transport row, then put the playhead on the first downbeat and click **Beat 1 here**. The timeline's beat and bar grid, beat snapping and tempo-synced modulation all follow it.
-   The project's own settings are under the **project row** at the top of the layer list: output size and frame rate, silence before and after the song (padding, where layers move with the song), the tempo and beats per bar, and the bass/mid/treble crossovers.
+   The project's own settings are under **Project settings** at the bottom of the layer list: output size and frame rate, silence before and after the song (padding, where layers move with the song), the tempo and beats per bar, and the bass/mid/treble crossovers.
 3. **Add layers** with **Add…** above the layer list. A new layer goes above the selected one.
 4. **Edit the selected layer** in the inspector, below the list. Most values can be keyframed with the key button next to a field, and numbers can be **modulated** with `mod`.
 5. **Save** with Ctrl+S. A new project is saved next to its song as `<song name>.mvs.json`. The window title shows `*` while there are unsaved changes, and closing or opening another project asks first.

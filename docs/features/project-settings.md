@@ -16,9 +16,9 @@ Edit the settings saved with the project (output, padding, tempo, analysis, audi
 
 ### Selecting the project (stage 1)
 
-- The layer list starts with a **Project** row, above the layers, scrolling with them. Selecting it shows the Project view in the inspector.
+- The layer list ends with a **Project settings** row, below the layers (everything is built on it), scrolling with them. Selecting it shows the Project view in the inspector. Changed after the user tried it (2026-11-30): it was at the top and showed the file name.
 - Selection stays `Option<LayerId>`: `None` *is* the Project row. So an empty project, removing the last layer, and an undo that removes the last layer all land on the Project view with no extra rule.
-- The row is styled like a layer row, with no hide toggle, drag handle or buttons. Its label follows the window title's name: the project file name, or `<song> (unsaved)` before the first save.
+- The row is styled like a layer row, with no hide toggle, drag handle or buttons. Its label is always "Project settings".
 - **Keys:** Delete, Ctrl+D, S and the Ctrl+arrow moves do nothing while it's selected. (Up/Down moving the selection was planned here, but the list has no such keys for layers either; it comes with them, if ever.)
 - **No deselect gesture.** Esc and a click on empty list space don't change the selection (this drops the earlier plan for them).
 - Opening a project still selects the topmost layer (`layer-list-inspector.md` → Shared rules).

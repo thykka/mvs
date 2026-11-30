@@ -145,4 +145,4 @@ The #7 undo property test already covers the commands the UI issues. The impleme
 
 ## Later: project settings
 
-Moved to its own spec, `project-settings.md` (2026-11-30). It replaces the earlier plan here: the project is selected through a Project row at the top of the list instead of by clearing the selection, and padding is in seconds instead of the bar format.
+Moved to its own spec, `project-settings.md` (2026-11-30). It replaces the earlier plan here: the project is selected through a Project settings row at the bottom of the list instead of by clearing the selection, and padding is in seconds instead of the bar format.
