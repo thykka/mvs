@@ -18,13 +18,26 @@ Make music videos that move with the song. Stack images, text, video clips and L
 
 ## Getting started
 
-mvs runs on Windows and macOS, and is (currently) built from source.
+mvs works on Windows and macOS. Linux has not been tested.
+
+### Download
+
+1. Open terminal to install ffmpeg: `winget install ffmpeg` on Windows, `brew install ffmpeg` on macOS.
+2. Download the zip from [latest release](https://github.com/thykka/mvs/releases/latest) (under _Assets_)
+3. Unzip and run the app.
+4. On first run your OS will probably complain about the app not being safe. It is, but it's ad-hoc signed. Bypass:
+   - Windows: Click _More info_ then _Run anyway_
+   - macOS: Open _System Settings_, click _Privacy & Security_, scroll down and click _Open anyway_
+
+Then open a song (MP3 or FLAC) and start adding layers. The [user guide](docs/user/guide.md) walks through the rest, and the [shortcuts](docs/user/shortcuts.md) page lists the keys.
+
+### Building from source
+
+(entirely optional; this is for those who know what they're doing)
 
 1. Install [Rust](https://rustup.rs), and a C compiler: the Visual Studio Build Tools (C++ workload) on Windows, or `xcode-select --install` on macOS.
 2. Install ffmpeg: `winget install ffmpeg` on Windows, `brew install ffmpeg` on macOS.
 3. Build it: `cargo xtask dist`. The app is in `dist/`.
-
-Then open a song (MP3 or FLAC) and start adding layers. The [user guide](docs/user/guide.md) walks through the rest, and the [shortcuts](docs/user/shortcuts.md) page lists the keys.
 
 ## Development
 
